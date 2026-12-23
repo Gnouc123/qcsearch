@@ -1,0 +1,378 @@
+//! Chạy truy vấn trên chỉ mục.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+use crate::index::{EntryId, Index};
+use crate::matcher::{DirSet, Plan, dirs_in_path};
+use crate::query::{Atom, PathFilter, Query, Test};
+
+/// Số mục trong một phần việc. Giữa hai phần có kiểm tra lệnh hủy.
+const BLOCK: usize = 8192;
+/// Dưới mức này, tạo thêm luồng tốn hơn là lợi.
+const PARALLEL_FROM: usize = 40_000;
+/// Chỉ nhớ tập kết quả khi không quá lớn, để không tốn RAM.
+const MAX_REMEMBERED: usize = 200_000;
+
+/// Số thứ tự của truy vấn mới nhất. Có truy vấn mới thì truy vấn cũ tự dừng.
+#[derive(Clone, Default)]
+pub struct CancelToken(Arc<AtomicU64>);
+
+pub struct Ticket {
+    number: u64,
+    latest: Arc<AtomicU64>,
+}
+
+impl CancelToken {
+    pub fn begin(&self) -> Ticket {
+        Ticket { number: self.0.fetch_add(1, Ordering::Relaxed) + 1, latest: Arc::clone(&self.0) }
+    }
+}
+
+impl Ticket {
+    pub fn is_cancelled(&self) -> bool {
+        self.latest.load(Ordering::Relaxed) != self.number
+    }
+}
+
+pub struct Request<'a> {
+    pub query: &'a Query,
+    pub limit: usize,
+    /// Điểm cộng cho mục hay mở, xếp theo mã tăng dần. Xem [`crate::rank::usage_boost`].
+    pub boosts: &'a [(EntryId, u16)],
+    pub ticket: Option<&'a Ticket>,
+}
+
+impl<'a> Request<'a> {
+    pub fn new(query: &'a Query, limit: usize) -> Self {
+        Self { query, limit, boosts: &[], ticket: None }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hit {
+    pub id: EntryId,
+    pub score: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Results {
+    /// Tốt nhất trước.
+    pub hits: Vec<Hit>,
+    /// Tổng số mục khớp, kể cả phần không trả về.
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileInfo {
+    /// WTF-8, xem [`crate::text::wtf8_to_utf16`].
+    pub path: Vec<u8>,
+    pub is_dir: bool,
+    pub size: u64,
+    pub mtime: u32,
+}
+
+/// Bộ máy tìm tên file. Tách thành trait để có thể thay bằng Everything (SPEC mục 1).
+pub trait SearchEngine {
+    /// `None` nếu truy vấn bị hủy giữa chừng.
+    fn search(&mut self, request: &Request) -> Option<Results>;
+    /// `None` nếu mục không còn hoặc không dựng được đường dẫn.
+    fn info(&self, id: EntryId) -> Option<FileInfo>;
+}
+
+struct Remembered {
+    alternative: Vec<Atom>,
+    /// Tăng dần.
+    ids: Vec<EntryId>,
+}
+
+pub struct LocalEngine {
+    index: Index,
+    threads: usize,
+    last: Option<Remembered>,
+    path_sets: Vec<(PathFilter, Arc<DirSet>)>,
+}
+
+impl LocalEngine {
+    pub fn new(index: Index) -> Self {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        Self::with_threads(index, cores - 1)
+    }
+
+    pub fn with_threads(index: Index, threads: usize) -> Self {
+        Self { index, threads: threads.max(1), last: None, path_sets: Vec::new() }
+    }
+
+    pub fn index(&self) -> &Index {
+        &self.index
+    }
+
+    /// Lấy quyền sửa chỉ mục. Mọi kết quả đã nhớ bị bỏ.
+    pub fn index_mut(&mut self) -> &mut Index {
+        self.last = None;
+        self.path_sets.clear();
+        &mut self.index
+    }
+
+    /// Tập thư mục cho mọi bộ lọc `path:` trong truy vấn, dùng lại của lần gõ trước.
+    fn prepare_paths(&mut self, query: &Query) -> Vec<Arc<DirSet>> {
+        let mut old = std::mem::take(&mut self.path_sets);
+        let mut out = Vec::new();
+        for atom in query.alternatives.iter().flatten() {
+            let Test::Path(filter) = &atom.test else { continue };
+            let known = self.path_sets.iter().chain(&old).find(|(f, _)| f == filter).map(|(_, s)| Arc::clone(s));
+            old.retain(|(f, _)| f != filter);
+            let set = known.unwrap_or_else(|| Arc::new(dirs_in_path(&self.index, filter)));
+            if !self.path_sets.iter().any(|(f, _)| f == filter) {
+                self.path_sets.push((filter.clone(), Arc::clone(&set)));
+            }
+            out.push(set);
+        }
+        out
+    }
+}
+
+impl SearchEngine for LocalEngine {
+    fn search(&mut self, request: &Request) -> Option<Results> {
+        self.index.refresh();
+        let paths = self.prepare_paths(request.query);
+        let mut paths = paths.iter().map(Arc::as_ref);
+        let plans: Vec<Plan> = request.query.alternatives.iter().map(|alt| Plan::new(alt, &mut paths)).collect();
+        if plans.is_empty() {
+            return Some(Results { hits: Vec::new(), total: 0 });
+        }
+
+        let only = match request.query.alternatives.as_slice() {
+            [one] if one.iter().all(|a| !a.negated) => Some(one),
+            _ => None,
+        };
+        let last = self.last.take();
+        let narrowed = last.as_ref().filter(|l| only.is_some_and(|new| narrows(&l.alternative, new)));
+        let job = Job {
+            index: &self.index,
+            plans: &plans,
+            request,
+            from: narrowed.map(|l| l.ids.as_slice()),
+            remember: only.is_some(),
+            remembered: AtomicUsize::new(0),
+            next: AtomicUsize::new(0),
+        };
+        let mut parts = job.run(self.threads);
+        if request.ticket.is_some_and(Ticket::is_cancelled) {
+            self.last = last;
+            return None;
+        }
+
+        let total = parts.iter().map(|p| p.total).sum();
+        let mut top = Top::new(request.limit);
+        for key in parts.iter_mut().flat_map(|p| p.top.heap.drain()) {
+            top.push(key.0);
+        }
+        if let Some(alt) = only.filter(|_| total <= MAX_REMEMBERED) {
+            let mut blocks: Vec<_> = parts.into_iter().flat_map(|p| p.blocks).collect();
+            blocks.sort_unstable_by_key(|(unit, _)| *unit);
+            let mut ids = Vec::with_capacity(total);
+            ids.extend(blocks.into_iter().flat_map(|(_, ids)| ids));
+            self.last = Some(Remembered { alternative: alt.clone(), ids });
+        }
+        Some(Results { hits: top.into_hits(), total })
+    }
+
+    fn info(&self, id: EntryId) -> Option<FileInfo> {
+        Some(FileInfo {
+            path: self.index.path(id)?,
+            is_dir: self.index.is_dir(id),
+            size: self.index.size(id),
+            mtime: self.index.mtime(id),
+        })
+    }
+}
+
+/// Mọi mục khớp `new` có chắc chắn đã khớp `old` không.
+fn narrows(old: &[Atom], new: &[Atom]) -> bool {
+    old.iter().all(|o| {
+        new.iter().any(|n| match (&o.test, &n.test) {
+            (Test::Text(a), Test::Text(b)) => b.fold.contains(&a.fold),
+            (a, b) => a == b,
+        })
+    })
+}
+
+/// Thứ tự kết quả: điểm cao, rồi mới sửa, rồi mã nhỏ.
+type Key = (i32, u32, Reverse<EntryId>);
+
+/// Giữ `limit` kết quả tốt nhất.
+struct Top {
+    limit: usize,
+    heap: BinaryHeap<Reverse<Key>>,
+}
+
+impl Top {
+    fn new(limit: usize) -> Self {
+        Self { limit, heap: BinaryHeap::new() }
+    }
+
+    /// Điểm thấp nhất còn có thể lọt vào danh sách.
+    fn floor(&self) -> Option<i32> {
+        if self.limit == 0 {
+            return Some(i32::MAX);
+        }
+        if self.heap.len() < self.limit { None } else { self.heap.peek().map(|k| k.0.0) }
+    }
+
+    fn push(&mut self, key: Key) {
+        if self.heap.len() < self.limit {
+            self.heap.push(Reverse(key));
+        } else if let Some(mut worst) = self.heap.peek_mut()
+            && key > worst.0
+        {
+            worst.0 = key;
+        }
+    }
+
+    fn into_hits(self) -> Vec<Hit> {
+        let keys = self.heap.into_sorted_vec();
+        keys.into_iter().map(|Reverse((score, _, Reverse(id)))| Hit { id, score }).collect()
+    }
+}
+
+/// Kết quả của một luồng.
+struct Part {
+    top: Top,
+    total: usize,
+    blocks: Vec<(usize, Vec<EntryId>)>,
+}
+
+struct Job<'a> {
+    index: &'a Index,
+    plans: &'a [Plan<'a>],
+    request: &'a Request<'a>,
+    /// Chỉ lọc trong các mục này; `None` là quét toàn bộ.
+    from: Option<&'a [EntryId]>,
+    remember: bool,
+    remembered: AtomicUsize,
+    next: AtomicUsize,
+}
+
+impl Job<'_> {
+    fn run(&self, threads: usize) -> Vec<Part> {
+        let work = self.from.map_or(self.index.capacity(), <[_]>::len);
+        let threads = if work < PARALLEL_FROM { 1 } else { threads };
+        std::thread::scope(|scope| {
+            let others: Vec<_> = (1..threads).map(|_| scope.spawn(|| self.work(work))).collect();
+            let mut parts = vec![self.work(work)];
+            for t in others {
+                match t.join() {
+                    Ok(p) => parts.push(p),
+                    Err(panic) => std::panic::resume_unwind(panic),
+                }
+            }
+            parts
+        })
+    }
+
+    fn work(&self, work: usize) -> Part {
+        let mut part = Part { top: Top::new(self.request.limit), total: 0, blocks: Vec::new() };
+        loop {
+            let unit = self.next.fetch_add(1, Ordering::Relaxed);
+            let start = unit * BLOCK;
+            if start >= work || self.request.ticket.is_some_and(Ticket::is_cancelled) {
+                return part;
+            }
+            let end = (start + BLOCK).min(work);
+            let [plan] = self.plans else {
+                part.total += self.several(self.plans, start..end, &mut part.top);
+                continue;
+            };
+            let keep = self.remember && self.remembered.load(Ordering::Relaxed) <= MAX_REMEMBERED;
+            let (count, ids) = self.single(plan, start..end, &mut part.top, keep);
+            part.total += count;
+            if keep {
+                self.remembered.fetch_add(count, Ordering::Relaxed);
+                part.blocks.push((unit, ids));
+            }
+        }
+    }
+
+    fn single(&self, plan: &Plan, range: Range<usize>, top: &mut Top, keep: bool) -> (usize, Vec<EntryId>) {
+        let mut ids = Vec::new();
+        let mut count = 0;
+        self.visit(plan, range, |id, name| {
+            count += 1;
+            if keep {
+                ids.push(id);
+            }
+            if let Some(score) = plan.score(self.index, id, name, self.boost(id), top.floor()) {
+                top.push((score, self.index.mtime(id), Reverse(id)));
+            }
+        });
+        // Mục vừa đổi tên được xét sau cùng nên có thể sai thứ tự.
+        if !ids.is_sorted() {
+            ids.sort_unstable();
+        }
+        (count, ids)
+    }
+
+    /// Truy vấn có `|`: một mục khớp nhiều phương án chỉ tính một lần, lấy điểm cao nhất.
+    fn several(&self, plans: &[Plan], range: Range<usize>, top: &mut Top) -> usize {
+        let mut found = Vec::new();
+        for plan in plans {
+            self.visit(plan, range.clone(), |id, name| {
+                let score = plan.score(self.index, id, name, self.boost(id), None).unwrap_or(i32::MIN);
+                found.push((id, Reverse(score)));
+            });
+        }
+        found.sort_unstable();
+        found.dedup_by_key(|(id, _)| *id);
+        for (id, Reverse(score)) in &found {
+            top.push((*score, self.index.mtime(*id), Reverse(*id)));
+        }
+        found.len()
+    }
+
+    /// Gọi `found` cho mọi mục trong `range` khớp `plan`.
+    fn visit(&self, plan: &Plan, range: Range<usize>, mut found: impl FnMut(EntryId, &[u8])) {
+        let ix = self.index;
+        if let Some(from) = self.from {
+            for &id in &from[range] {
+                let name = ix.fold(id);
+                if plan.holds(ix, id, name, false) {
+                    found(id, name);
+                }
+            }
+            return;
+        }
+        if let Some(driver) = &plan.driver {
+            ix.names().find_all(driver, range.clone(), |id, name| {
+                if plan.holds(ix, id, name, true) {
+                    found(id, name);
+                }
+            });
+        } else {
+            for id in range.start as u32..range.end as u32 {
+                if ix.in_main(id) {
+                    let name = ix.names().fold(id as usize);
+                    if plan.holds(ix, id, name, true) {
+                        found(id, name);
+                    }
+                }
+            }
+        }
+        for (id, name) in ix.moved_in(range.start as u32..range.end as u32) {
+            if plan.holds(ix, id, name, false) {
+                found(id, name);
+            }
+        }
+    }
+
+    fn boost(&self, id: EntryId) -> u16 {
+        let boosts = self.request.boosts;
+        if boosts.is_empty() {
+            return 0;
+        }
+        boosts.binary_search_by_key(&id, |b| b.0).map_or(0, |i| boosts[i].1)
+    }
+}

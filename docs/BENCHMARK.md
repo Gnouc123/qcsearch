@@ -1,0 +1,72 @@
+# Số đo hiệu năng
+
+## Giai đoạn 1: lõi tìm kiếm (v0.1.0, 23/12/2026)
+
+**Đo ở đâu:** máy ảo **Linux**, Intel Xeon 2,30 GHz, 4 nhân ảo, 15 GB RAM, rustc 1.97.0, bản release.
+**Dữ liệu:** 1.000.000 mục giả lập (`qc-bench`, hạt giống 2026), khoảng 12% là thư mục, gồm tên hệ thống, mã nguồn, tài liệu tiếng Việt, ảnh, file tạm.
+
+**Chưa đo trên Windows thật.** Mã chỉ mới qua bước kiểm tra biên dịch cho `x86_64-pc-windows-msvc`. Tên file thật có thể dài ngắn khác dữ liệu giả lập, nên số RAM trên máy thật sẽ khác.
+
+| Chỉ tiêu (SPEC mục 3) | Mục tiêu | Đo được | Đạt? |
+|---|---|---|---|
+| Truy vấn trong engine, gõ từng chữ, p95 | ≤ 10 ms | 7,56 ms | Đạt |
+| Truy vấn nguội từng câu, p95 | ≤ 10 ms | 0,7 đến 11,6 ms | 16/18 câu đạt; `á` 10,5 ms và `loai:tailieu` 11,6 ms vượt nhẹ |
+| RAM, riêng phần chỉ mục | ≤ 100 MB (cả dịch vụ) | 46 MB lúc nạp xong, 49 MB sau khi đo | Mới là một phần của dịch vụ |
+
+Các chỉ tiêu còn lại (thời gian hiện cửa sổ, RAM giao diện, CPU khi rảnh, tự cập nhật, snapshot) thuộc giai đoạn sau.
+
+**Chưa tính vào RAM:** bảng đổi mã file NTFS sang vị trí (ước tính 6 MB cho 1 triệu file, chưa đo), dịch vụ và pipe.
+
+**Khoảng dừng đã biết:** cứ khoảng 8.000 lần đổi tên hoặc dùng lại mã thì chỉ mục gộp lại một lần, mất khoảng 40 ms và cần thêm tạm thời khoảng 30 MB.
+
+"Nguội" là bỏ hết kết quả đã nhớ trước mỗi lần đo. Mỗi câu đo 100 lần; mỗi chuỗi gõ từng chữ đo 20 lượt. Thời gian gồm cả dựng đường dẫn cho 50 dòng kết quả.
+
+Số luồng (p95 khi gõ từng chữ): 1 luồng 19,4 ms; 2 luồng 11,2 ms; 3 luồng 7 đến 7,6 ms; 4 luồng 6,0 ms. Vì vậy dùng nhiều luồng, tối đa số nhân trừ 1.
+
+### Đầu ra đầy đủ
+
+Số mục: 1000000; nhân CPU: 4; luồng tìm: 3
+Sinh dữ liệu và dựng chỉ mục: 301 ms
+RAM chỉ mục (tự tính): 45.8 MB
+RAM tiến trình tăng thêm (hệ điều hành báo): 46.4 MB
+
+| Truy vấn | Loại | Kết quả | p50 (ms) | p95 (ms) | Chậm nhất (ms) |
+|---|---|---:|---:|---:|---:|
+| `a` | 1 ký tự, khớp rất nhiều | 604801 | 8.57 | 9.36 | 14.56 |
+| `e` | 1 ký tự, khớp rất nhiều | 776588 | 8.75 | 9.95 | 11.43 |
+| `in` | 2 ký tự, khớp nhiều | 231520 | 5.61 | 6.21 | 6.42 |
+| `hoa don` | tiếng Việt không dấu | 8859 | 1.97 | 2.34 | 2.58 |
+| `hóa đơn` | tiếng Việt có dấu | 8859 | 2.28 | 2.52 | 2.63 |
+| `hoà` | có dấu, không file nào đúng dấu | 11669 | 5.22 | 6.21 | 6.59 |
+| `á` | 1 ký tự có dấu | 604801 | 9.42 | 10.48 | 11.18 |
+| `invoice budget 12` | 3 từ | 3 | 0.82 | 1.12 | 1.87 |
+| `khongcofilenaonhuthe` | không có kết quả | 0 | 0.56 | 0.73 | 1.21 |
+| `windows \| hoa don` | hoặc | 121550 | 5.05 | 5.75 | 9.17 |
+| `bao cao !pdf` | loại trừ | 4514 | 1.41 | 2.11 | 3.37 |
+| `img*2024*.jpg` | ký tự đại diện | 1472 | 2.24 | 3.13 | 5.48 |
+| `*1*` | ký tự đại diện, khớp nhiều | 428895 | 6.19 | 6.88 | 8.91 |
+| `ext:pdf` | chỉ bộ lọc đuôi file | 24854 | 2.44 | 2.75 | 3.00 |
+| `loai:tailieu` | chỉ bộ lọc loại | 123727 | 10.64 | 11.56 | 12.39 |
+| `size:>1gb` | chỉ bộ lọc dung lượng | 48 | 3.16 | 3.75 | 3.83 |
+| `path:"D:\Công việc" hoa don` | đường dẫn + chữ | 8300 | 6.71 | 7.52 | 8.51 |
+| `loai:anh ngay:30ngay` | loại + ngày | 229 | 2.42 | 2.85 | 6.51 |
+
+| Gõ từng chữ | p50 (ms) | p95 (ms) | Chậm nhất (ms) |
+|---|---:|---:|---:|
+| `hoa don thang 12` | 0.77 | 5.99 | 7.23 |
+| `hóa đơn công ty` | 1.29 | 6.11 | 8.52 |
+| `bao cao quy ext:pdf` | 0.88 | 5.93 | 8.12 |
+| `invoice` | 0.76 | 7.77 | 8.53 |
+| `img_2024` | 2.05 | 7.94 | 9.06 |
+| `readme` | 3.02 | 8.11 | 8.67 |
+| `windows update` | 4.24 | 5.87 | 8.59 |
+| `package.json` | 1.97 | 7.30 | 8.06 |
+| `a b c` | 8.14 | 11.98 | 12.64 |
+| `report final !draft` | 0.98 | 6.06 | 8.92 |
+| **Tất cả** | 1.63 | 7.56 | 12.64 |
+
+| Đổi tên 8859 file, mỗi file | 0.00 | 0.00 | 40.36 |
+
+RAM tiến trình sau khi đo xong: 49.4 MB
+
+Đo lại: `cargo run --release -p qc-bench -- [số mục] [số luồng]`

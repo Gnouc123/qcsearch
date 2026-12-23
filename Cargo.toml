@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/qc-core", "crates/qc-bench"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# Bản thử vẫn giữ mọi kiểm tra (tràn số, debug_assert) nhưng chạy nhanh hơn nhiều.
+[profile.dev]
+opt-level = 2

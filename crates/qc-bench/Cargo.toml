@@ -1,0 +1,11 @@
+[package]
+name = "qc-bench"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+qc-core = { path = "../qc-core" }

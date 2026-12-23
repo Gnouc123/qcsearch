@@ -1,0 +1,12 @@
+[package]
+name = "qc-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+memchr = "2.8.4"
+unicode-normalization = "0.1.26"

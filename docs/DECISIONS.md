@@ -1,0 +1,34 @@
+# Quyết định kỹ thuật
+
+## Crate bên ngoài
+
+| Crate | Bản | Giấy phép | Lý do |
+|---|---|---|---|
+| `memchr` | 2.8.4 | Unlicense hoặc MIT | Tìm chuỗi bằng SIMD, SPEC mục 6.4 yêu cầu |
+| `unicode-normalization` | 0.1.26 | (MIT hoặc Apache-2.0) và Unicode-3.0 | Đổi giữa dấu dựng sẵn (NFC) và tổ hợp (NFD); tự viết bảng dễ sai |
+
+`tinyvec` đi kèm `unicode-normalization`. Bộ sinh số ngẫu nhiên và bộ đo được tự viết, không cần thêm crate.
+
+## Chỉ mục
+
+- **Tên file:** lưu bản bỏ dấu của mọi tên trong một vùng liền nhau để quét. Tên gốc không lưu lại nguyên bản nếu chỉ khác chữ hoa: chỉ lưu 1 bit mỗi ký tự. Tên có dấu mới lưu thêm nguyên bản. Khác gợi ý ở SPEC 6.3 (lưu thêm bản không dấu) nhưng cùng mục đích và tốn ít RAM hơn.
+- **Không có cột đuôi file** (khác gợi ý SPEC 6.2): đọc đuôi từ tên đủ nhanh và bớt 2 MB.
+- **Đổi tên:** tên cũ bị xóa tại chỗ, tên mới nằm tạm bên ngoài; sau 8.192 lần thì gộp lại.
+- **Mã file đã xóa được dùng lại**, để file tạm sinh ra liên tục không làm RAM phình. Mã thư mục không dùng lại vì mục con có thể còn trỏ tới.
+- **Bảng mã file NTFS (FRN)** để sang Giai đoạn 2, khi có dữ liệu thật.
+- Không có khối `unsafe`; trình biên dịch chặn từ cấu hình workspace.
+
+## Cú pháp (những chỗ SPEC chưa nói rõ)
+
+- `|` tách cả câu: `hoa don | bien ban` là (hoa VÀ don) HOẶC (bien VÀ ban). Bộ lọc chỉ có tác dụng ở bên nó đứng.
+- `*` và `?` so với cả tên file: `*.pdf`, `hoa*`. Trong ngoặc kép, chúng là ký tự thường.
+- Cụm trong ngoặc kép vẫn tìm không dấu; nếu gõ dấu thì kết quả đúng dấu đứng trước.
+- `size:2mb` nghĩa là khoảng 2 MB (từ 1,5 đến dưới 2,5 MB). Thư mục không có dung lượng nên không khớp `size:`.
+- `ngay:7ngay` tính từ đúng 7 × 24 giờ trước.
+- `path:D:\Kho` khớp mọi thứ bên trong thư mục đó. `path:kho` khớp mọi thư mục cha có chữ "kho".
+- Có thêm `loai:nhac` vì là nhóm file thông dụng.
+- `hoá` và `hóa` được coi là cùng dấu.
+
+## Xếp hạng
+
+Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớp đầu từ, khớp giữa từ. Mục hay mở được cộng tối đa 1,5 bậc. Mục trong `Windows` (ngay dưới gốc ổ), `WinSxS`, `node_modules`, `$Recycle.Bin`, `Temp`, `Tmp` bị trừ 2,5 bậc. Cùng bậc thì tên ngắn trước, rồi mới sửa trước. Khi chỉ gõ bộ lọc hoặc ký tự đại diện: mới nhất trước.

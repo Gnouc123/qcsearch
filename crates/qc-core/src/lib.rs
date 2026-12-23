@@ -1,0 +1,9 @@
+//! Lõi tìm kiếm của QCsearch: thuần Rust, không gọi Windows API.
+
+pub mod engine;
+pub mod index;
+mod matcher;
+mod names;
+pub mod query;
+pub mod rank;
+pub mod text;
