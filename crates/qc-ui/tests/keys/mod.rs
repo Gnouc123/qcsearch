@@ -169,6 +169,23 @@ impl Window {
         }
     }
 
+    /// Hai ô con đầu tiên đè lên nhau, nếu có.
+    pub fn overlap(&self) -> Option<(RECT, RECT)> {
+        let mut areas = Vec::new();
+        // SAFETY: handle sai cũng chỉ trả về rỗng; `r` là nơi nhận.
+        unsafe {
+            let mut child = GetWindow(self.0, GW_CHILD);
+            while !child.is_null() {
+                let mut r = RECT::default();
+                GetWindowRect(child, &mut r);
+                areas.push(r);
+                child = GetWindow(child, GW_HWNDNEXT);
+            }
+        }
+        let meet = |a: &RECT, b: &RECT| a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        areas.iter().enumerate().find_map(|(i, a)| Some((*a, *areas[i + 1..].iter().find(|b| meet(a, b))?)))
+    }
+
     pub fn is_checked(&self, id: i32) -> bool {
         // SAFETY: tin nhắn không mang con trỏ.
         unsafe { SendMessageW(self.item(id).expect("không có ô này"), BM_GETCHECK, 0, 0) == 1 }

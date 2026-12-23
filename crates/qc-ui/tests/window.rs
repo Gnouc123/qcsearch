@@ -214,6 +214,9 @@ fn the_window_works_from_the_keyboard() {
             d.eventually(|| d.item(DRIVE + i32::from(b'D')).is_some() && d.item(dialog::CLOSE).is_some()),
             "chưa hiện các ổ"
         );
+        if let Some((a, b)) = d.overlap() {
+            panic!("hai ô đè lên nhau: {:?} {:?}", (a.left, a.top), (b.left, b.top));
+        }
         d.click(dialog::ADD);
         let picker = d.popup();
         std::thread::sleep(Duration::from_secs(1));

@@ -47,7 +47,7 @@ const MARGIN: i32 = 20;
 const DRIVES_PER_ROW: usize = 7;
 const DRIVE_WIDTH: i32 = 62;
 
-const STYLE: WINDOW_STYLE = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+const STYLE: WINDOW_STYLE = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
 
 const SAVING: &str = "Đang lưu...";
 
@@ -218,6 +218,8 @@ impl Dialog {
             }
         };
         let label = |text: &str, y: i32| add("STATIC", text, 0, -1, [MARGIN, y, inner, 18]);
+        // Nhãn không được lấn sang ô chọn cùng hàng: Windows sẽ vẽ nhãn đè lên ô đó.
+        let name = |text: &str, y: i32| add("STATIC", text, 0, -1, [MARGIN, y + 3, half - 10, 18]);
         let check = |text: &str, id: i32, on: bool, area: [i32; 4]| {
             add("BUTTON", text, WS_TABSTOP | BS_AUTOCHECKBOX as u32, id, area);
             // SAFETY: cửa sổ còn sống.
@@ -237,7 +239,7 @@ impl Dialog {
         let c = &form.choices;
 
         let mut y = 18;
-        label("Phím mở QCsearch", y + 3);
+        name("Phím mở QCsearch", y);
         choose(HOTKEY, &Hotkey::ALL.map(Hotkey::name), position(&Hotkey::ALL, &c.hotkey), y);
         y += 36;
         check("Tự chạy khi mở máy", STARTUP, c.startup, [MARGIN, y, inner, 20]);
@@ -267,7 +269,7 @@ impl Dialog {
         button("Bỏ", REMOVE, [WIDTH - MARGIN - 90, y + 34, 90, 28]);
         y += 98;
 
-        label("Công cụ tìm web", y + 3);
+        name("Công cụ tìm web", y);
         choose(ENGINE, &Engine::ALL.map(Engine::name), position(&Engine::ALL, &c.engine), y);
         y += 34;
         check("Gợi ý web khi gõ", SUGGEST, c.suggest, [MARGIN, y, inner, 20]);
