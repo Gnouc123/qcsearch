@@ -25,7 +25,7 @@ use windows_sys::Win32::System::Pipes::{
 
 use crate::catalog::Catalog;
 use crate::security::{Permissions, wide};
-use crate::session::{Channel, read_exact, serve};
+use crate::session::{Channel, PATIENCE, read_exact, serve};
 
 pub const PIPE_NAME: &str = r"\\.\pipe\QCsearch";
 /// Số kết nối cùng lúc. Giao diện chỉ dùng một.
@@ -159,13 +159,27 @@ impl Client {
     }
 
     pub fn send(&self, request: &Request) -> io::Result<()> {
-        self.0.write_all(&request.encode(), Duration::from_secs(5))
+        self.0.write_all(&request.encode(), PATIENCE)
     }
 
+    /// Chờ một câu trả lời; quá vài giây thì báo lỗi.
     pub fn receive(&self) -> io::Result<Response> {
+        self.next(Some(PATIENCE))
+    }
+
+    /// Như [`Self::receive`] nhưng chờ bao lâu cũng được, cho luồng chỉ chuyên nhận.
+    pub fn wait(&self) -> io::Result<Response> {
+        self.next(None)
+    }
+
+    fn next(&self, patience: Option<Duration>) -> io::Result<Response> {
         let bad = |e| io::Error::new(io::ErrorKind::InvalidData, e);
         let mut head = [0; 4];
-        read_exact(&self.0, &mut head)?;
+        let first = self.0.read(&mut head, patience)?;
+        if first == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        read_exact(&self.0, &mut head[first..])?;
         let mut frame = vec![0; frame_len(head).map_err(bad)?];
         read_exact(&self.0, &mut frame)?;
         Response::decode(&frame).map_err(bad)

@@ -1,0 +1,166 @@
+//! Bấm phím và quan sát cửa sổ từ bên ngoài.
+#![allow(dead_code, unsafe_code)]
+
+use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
+
+use qc_service::security::wide;
+use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+/// Bài thử hỏng thì cửa sổ và dịch vụ giả vẫn chạy mãi; phải dừng hẳn tiến trình.
+pub fn exit_on_panic() {
+    let show = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        show(info);
+        std::process::exit(101);
+    }));
+}
+
+fn send(inputs: &[INPUT]) {
+    // SAFETY: mảng sống hết lời gọi, cỡ phần tử đúng kiểu.
+    let n = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
+    assert_eq!(n as usize, inputs.len(), "Windows không nhận phím");
+}
+
+fn key(vk: u16, scan: u16, flags: u32) -> INPUT {
+    let ki = KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 };
+    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }
+}
+
+/// Giữ lần lượt các phím rồi nhả theo thứ tự ngược lại.
+pub fn press(keys: &[u16]) {
+    let down = keys.iter().map(|k| key(*k, 0, 0));
+    let up = keys.iter().rev().map(|k| key(*k, 0, KEYEVENTF_KEYUP));
+    send(&down.chain(up).collect::<Vec<_>>());
+}
+
+/// Gửi chữ như các bộ gõ tiếng Việt.
+pub fn write(text: &str) {
+    let inputs: Vec<_> = text
+        .encode_utf16()
+        .flat_map(|u| [key(0, u, KEYEVENTF_UNICODE), key(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)])
+        .collect();
+    send(&inputs);
+}
+
+pub struct Window(HWND);
+
+impl Window {
+    pub fn find(class: &str) -> Self {
+        let mut found = null_mut();
+        // SAFETY: tên lớp kết thúc bằng 0.
+        let ok = eventually(|| {
+            found = unsafe { FindWindowW(wide(class).as_ptr(), null()) };
+            !found.is_null()
+        });
+        assert!(ok, "không thấy cửa sổ");
+        Self(found)
+    }
+
+    pub fn is_visible(&self) -> bool {
+        // SAFETY: handle sai cũng chỉ trả về 0.
+        unsafe { IsWindowVisible(self.0) != 0 }
+    }
+
+    fn rect(&self) -> RECT {
+        let mut r = RECT::default();
+        // SAFETY: `r` là nơi nhận.
+        unsafe { GetWindowRect(self.0, &mut r) };
+        r
+    }
+
+    pub fn height(&self) -> i32 {
+        let r = self.rect();
+        r.bottom - r.top
+    }
+
+    pub fn eventually(&self, f: impl FnMut() -> bool) -> bool {
+        eventually(f)
+    }
+
+    pub fn wait_visible(&self, visible: bool) {
+        assert!(eventually(|| self.is_visible() == visible), "chờ cửa sổ {}", if visible { "hiện" } else { "ẩn" });
+    }
+
+    pub fn wait_height(&self, want: impl Fn(i32) -> bool) {
+        assert!(eventually(|| want(self.height())), "chiều cao {}", self.height());
+    }
+
+    fn edit(&self) -> HWND {
+        // SAFETY: tên lớp kết thúc bằng 0.
+        unsafe { FindWindowExW(self.0, null_mut(), wide("EDIT").as_ptr(), null()) }
+    }
+
+    pub fn has_focus(&self) -> bool {
+        // SAFETY: `info` là nơi nhận và đã khai đúng cỡ.
+        unsafe {
+            let thread = GetWindowThreadProcessId(self.0, null_mut());
+            let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            GetGUIThreadInfo(thread, &mut info) != 0 && info.hwndFocus == self.edit() && GetForegroundWindow() == self.0
+        }
+    }
+
+    pub fn wait_focus(&self) {
+        assert!(eventually(|| self.has_focus()), "ô nhập không nhận được phím");
+    }
+
+    pub fn text(&self) -> String {
+        let mut buf = [0u16; 512];
+        // SAFETY: bộ đệm đủ dài như đã báo.
+        let n = unsafe { SendMessageW(self.edit(), WM_GETTEXT, buf.len(), buf.as_mut_ptr() as isize) };
+        String::from_utf16_lossy(&buf[..n as usize])
+    }
+
+    pub fn quit(&self) {
+        // SAFETY: tin nhắn không mang con trỏ.
+        unsafe { PostMessageW(self.0, RegisterWindowMessageW(wide(qc_ui::app::QUIT).as_ptr()), 0, 0) };
+    }
+}
+
+fn eventually(mut f: impl FnMut() -> bool) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(5) {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    f()
+}
+
+/// Chụp vùng màn hình của cửa sổ vào thư mục `QC_PICTURES`, nếu có đặt.
+pub fn save_picture(w: &Window, name: &str) {
+    let Ok(folder) = std::env::var("QC_PICTURES") else { return };
+    std::thread::sleep(Duration::from_millis(400));
+    let r = w.rect();
+    let (width, height) = (r.right - r.left, r.bottom - r.top);
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    // SAFETY: các handle được tạo và trả lại trong khối này; bộ đệm đúng cỡ của ảnh 32 bit.
+    unsafe {
+        let screen = GetDC(null_mut());
+        let memory = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let old = SelectObject(memory, bitmap);
+        BitBlt(memory, 0, 0, width, height, screen, r.left, r.top, SRCCOPY);
+        SelectObject(memory, old);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        (info.bmiHeader.biWidth, info.bmiHeader.biHeight) = (width, height);
+        (info.bmiHeader.biPlanes, info.bmiHeader.biBitCount) = (1, 32);
+        GetDIBits(memory, bitmap, 0, height as u32, pixels.as_mut_ptr().cast(), &mut info, DIB_RGB_COLORS);
+        DeleteObject(bitmap);
+        DeleteDC(memory);
+        ReleaseDC(null_mut(), screen);
+    }
+    let mut file = b"BM".to_vec();
+    file.extend((54 + pixels.len() as u32).to_le_bytes());
+    file.extend([0; 4]);
+    for n in [54, 40, width as u32, height as u32, 32 << 16 | 1, 0, pixels.len() as u32, 0, 0, 0, 0] {
+        file.extend(n.to_le_bytes());
+    }
+    file.extend(pixels);
+    std::fs::write(std::path::Path::new(&folder).join(format!("{name}.bmp")), file).unwrap();
+}

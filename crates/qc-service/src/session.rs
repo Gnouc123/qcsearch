@@ -11,7 +11,7 @@ use qc_core::query::{Clock, Input, parse};
 use crate::catalog::{Catalog, locked};
 
 /// Đã bắt đầu gửi một gói thì phải gửi xong trong thời gian này; nhận câu trả lời cũng vậy.
-const PATIENCE: Duration = Duration::from_secs(5);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(5);
 const MAX_RESULTS: usize = 200;
 
 /// Kênh hai chiều, đọc và ghi được cùng lúc từ hai luồng.

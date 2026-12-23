@@ -1,5 +1,16 @@
 # Nhật ký thay đổi
 
+## 0.3.0 (23/12/2026)
+
+Bản dùng thử đầu tiên có cửa sổ tìm file.
+
+- Alt+Space mở hoặc ẩn cửa sổ; gõ là thấy kết quả, không cần gõ dấu.
+- Bộ lọc `loai:`, `ext:`, `size:`, `ngay:`, `path:`; gõ sai thì có dòng giải thích.
+- Enter mở file, Ctrl+Enter mở thư mục chứa file; dùng chuột cũng được.
+- Biểu tượng cạnh đồng hồ: đổi phím tắt, bật/tắt tự chạy khi mở máy, gỡ, thoát.
+- Cài bằng cách mở `qcsearch.exe`; cài đè được khi bản cũ đang chạy.
+- Chưa có: tìm trong nội dung file, mở ứng dụng, lịch sử, máy tính, đổi đơn vị, từ điển, web.
+
 ## 0.2.0 (23/12/2026)
 
 Giai đoạn 2 và 3: đọc ổ NTFS, dịch vụ nền. Chưa có giao diện.
