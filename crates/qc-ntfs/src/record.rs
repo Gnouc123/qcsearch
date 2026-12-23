@@ -209,8 +209,8 @@ fn file_name(v: &[u8]) -> Option<(FileRef, Vec<u8>)> {
     let bytes = v.get(0x42..0x42 + usize::from(v[0x40]) * 2)?;
     let mut units = [0; 255];
     let units = &mut units[..bytes.len() / 2];
-    for (u, b) in units.iter_mut().zip(bytes.chunks_exact(2)) {
-        *u = u16::from_le_bytes([b[0], b[1]]);
+    for (u, b) in units.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        *u = u16::from_le_bytes(*b);
     }
     Some((FileRef::new(u64_at(v, 0)?)?, qc_core::text::wtf8_from_utf16(units)))
 }
