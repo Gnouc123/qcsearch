@@ -48,6 +48,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "qc-service"
+version = "0.1.0"
+dependencies = [
+ "qc-core",
+ "qc-ntfs",
+ "windows-sys",
+]
+
+[[package]]
 name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

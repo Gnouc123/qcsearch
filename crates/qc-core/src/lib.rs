@@ -4,6 +4,7 @@ pub mod engine;
 pub mod index;
 mod matcher;
 mod names;
+pub mod protocol;
 pub mod query;
 pub mod rank;
 pub mod store;

@@ -145,7 +145,7 @@ fn run_drive(letter: char, o: &Options) -> Result<(), Failure> {
     show(&mut volume, started, o)?;
     if o.watch {
         let shared = Mutex::new(volume);
-        let ended = follow(&open, &shared, &mut at, || {
+        let ended = follow(&open, &shared, &mut at, |_| {
             if let Ok(v) = shared.lock() {
                 println!("{} mục", v.index().len());
             }

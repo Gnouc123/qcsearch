@@ -84,7 +84,7 @@ impl<V: LiveVolume> FileSource for Source<'_, V> {
 type States = BTreeMap<u32, Option<FileState>>;
 
 impl VolumeIndex {
-    pub(crate) fn new(index: Index, map: FileMap) -> Self {
+    pub fn new(index: Index, map: FileMap) -> Self {
         Self { engine: LocalEngine::new(index), map }
     }
 
@@ -298,7 +298,7 @@ pub fn follow<V: LiveVolume>(
     vol: &V,
     shared: &Mutex<VolumeIndex>,
     at: &mut Position,
-    mut after: impl FnMut(),
+    mut after: impl FnMut(&Position),
 ) -> io::Result<Ended> {
     /// Gộp tối đa chừng này file trong một đợt, để truy vấn không phải chờ lâu.
     const BATCH: usize = 4096;
@@ -320,7 +320,7 @@ pub fn follow<V: LiveVolume>(
         } else if end || dirty.0.len() >= BATCH {
             update(vol, shared, std::mem::take(&mut dirty))?;
             at.next = next;
-            after();
+            after(at);
         }
     }
 }

@@ -4,7 +4,7 @@ pub mod check;
 pub mod disk;
 pub mod file;
 pub mod live;
-mod map;
+pub mod map;
 mod record;
 pub mod scan;
 pub mod usn;

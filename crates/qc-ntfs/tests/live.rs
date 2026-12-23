@@ -30,7 +30,7 @@ fn start(f: &Fake) -> (Mutex<VolumeIndex>, Position) {
 
 /// Xử lý mọi thay đổi đang có.
 fn sync(f: &Fake, v: &Mutex<VolumeIndex>, at: &mut Position) {
-    assert_eq!(follow(f, v, at, || ()).unwrap(), Ended::Stopped);
+    assert_eq!(follow(f, v, at, |_| ()).unwrap(), Ended::Stopped);
 }
 
 #[test]
@@ -169,10 +169,10 @@ fn a_lost_journal_asks_for_a_rescan() {
     f.create(40, file(5, "x", 1, 1));
     f.create(41, file(5, "y", 1, 1));
     f.first_usn = 200;
-    assert_eq!(follow(&f, &v, &mut at, || ()).unwrap(), Ended::Lost);
+    assert_eq!(follow(&f, &v, &mut at, |_| ()).unwrap(), Ended::Lost);
     f.first_usn = 0;
     f.journal_id = 78;
-    assert_eq!(follow(&f, &v, &mut at, || ()).unwrap(), Ended::Lost);
+    assert_eq!(follow(&f, &v, &mut at, |_| ()).unwrap(), Ended::Lost);
 }
 
 #[test]

@@ -1,0 +1,290 @@
+//! Giao thức giữa giao diện và dịch vụ.
+//!
+//! Mỗi gói: 4 byte độ dài, rồi phiên bản, loại, số thứ tự và nội dung. Số theo thứ tự byte thấp trước.
+
+pub const VERSION: u8 = 1;
+/// Giới hạn mỗi gói, không tính 4 byte độ dài.
+pub const MAX_FRAME: usize = 1 << 20;
+/// Giới hạn chữ trong một truy vấn.
+pub const MAX_QUERY: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BadMessage;
+
+impl std::fmt::Display for BadMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("gói tin không hợp lệ")
+    }
+}
+
+impl std::error::Error for BadMessage {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    /// Do giao diện đặt, câu trả lời mang lại đúng số này.
+    pub id: u32,
+    pub body: Ask,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    /// Hủy lượt tìm trước nếu còn đang chạy.
+    Search {
+        limit: u16,
+        utc_offset: i32,
+        text: String,
+    },
+    Status,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    pub id: u32,
+    pub body: Answer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Files {
+        total: u64,
+        /// Có ổ chưa quét xong nên kết quả có thể thiếu hoặc cũ.
+        updating: bool,
+        hits: Vec<FileHit>,
+    },
+    BadQuery(String),
+    Status(Vec<DriveStatus>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHit {
+    /// WTF-8, xem [`crate::text::wtf8_to_utf16`].
+    pub path: Vec<u8>,
+    pub is_dir: bool,
+    pub size: u64,
+    pub mtime: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriveStatus {
+    pub letter: char,
+    pub state: DriveState,
+    pub entries: u32,
+    /// Lỗi gần nhất, rỗng nếu không có.
+    pub problem: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DriveState {
+    /// Đang quét lần đầu, chưa tìm được.
+    Scanning = 0,
+    Ready = 1,
+    /// Đang quét lại; vẫn tìm được trên chỉ mục cũ.
+    Updating = 2,
+    Failed = 3,
+}
+
+impl DriveState {
+    pub fn from_u8(n: u8) -> Option<Self> {
+        [Self::Scanning, Self::Ready, Self::Updating, Self::Failed].into_iter().find(|s| *s as u8 == n)
+    }
+}
+
+/// Độ dài phần còn lại của gói.
+pub fn frame_len(head: [u8; 4]) -> Result<usize, BadMessage> {
+    Some(u32::from_le_bytes(head) as usize).filter(|n| (1..=MAX_FRAME).contains(n)).ok_or(BadMessage)
+}
+
+struct Writer(Vec<u8>);
+
+impl Writer {
+    fn new(kind: u8, id: u32) -> Self {
+        let mut w = Self(vec![0; 4]);
+        w.0.extend([VERSION, kind]);
+        w.0.extend(id.to_le_bytes());
+        w
+    }
+
+    /// Độ dài 4 byte rồi nội dung.
+    fn bytes(&mut self, b: &[u8]) {
+        self.0.extend((b.len() as u32).to_le_bytes());
+        self.0.extend(b);
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        let len = (self.0.len() - 4) as u32;
+        self.0[..4].copy_from_slice(&len.to_le_bytes());
+        self.0
+    }
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], BadMessage> {
+        let (now, later) = self.0.split_at_checked(n).ok_or(BadMessage)?;
+        self.0 = later;
+        Ok(now)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], BadMessage> {
+        self.take(N)?.try_into().map_err(|_| BadMessage)
+    }
+
+    fn u8(&mut self) -> Result<u8, BadMessage> {
+        Ok(self.array::<1>()?[0])
+    }
+
+    fn flag(&mut self) -> Result<bool, BadMessage> {
+        match self.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(BadMessage),
+        }
+    }
+
+    fn u32(&mut self) -> Result<u32, BadMessage> {
+        self.array().map(u32::from_le_bytes)
+    }
+
+    fn u64(&mut self) -> Result<u64, BadMessage> {
+        self.array().map(u64::from_le_bytes)
+    }
+
+    fn bytes(&mut self) -> Result<&'a [u8], BadMessage> {
+        let n = self.u32()?;
+        self.take(n as usize)
+    }
+
+    fn text(&mut self) -> Result<String, BadMessage> {
+        String::from_utf8(self.bytes()?.to_vec()).map_err(|_| BadMessage)
+    }
+
+    /// Kiểm tra phiên bản; trả về loại và số thứ tự.
+    fn head(&mut self) -> Result<(u8, u32), BadMessage> {
+        if self.u8()? != VERSION {
+            return Err(BadMessage);
+        }
+        Ok((self.u8()?, self.u32()?))
+    }
+
+    fn end<T>(self, value: T) -> Result<T, BadMessage> {
+        if self.0.is_empty() { Ok(value) } else { Err(BadMessage) }
+    }
+}
+
+const SEARCH: u8 = 1;
+const STATUS: u8 = 2;
+const FILES: u8 = 1;
+const BAD_QUERY: u8 = 2;
+const DRIVES: u8 = 3;
+
+impl Request {
+    /// Cả gói, gồm 4 byte độ dài.
+    pub fn encode(&self) -> Vec<u8> {
+        match &self.body {
+            Ask::Search { limit, utc_offset, text } => {
+                let mut w = Writer::new(SEARCH, self.id);
+                w.0.extend(limit.to_le_bytes());
+                w.0.extend(utc_offset.to_le_bytes());
+                w.bytes(text.as_bytes());
+                w.finish()
+            }
+            Ask::Status => Writer::new(STATUS, self.id).finish(),
+        }
+    }
+
+    /// `frame` không gồm 4 byte độ dài.
+    pub fn decode(frame: &[u8]) -> Result<Self, BadMessage> {
+        let mut r = Reader(frame);
+        let (kind, id) = r.head()?;
+        let body = match kind {
+            SEARCH => Ask::Search {
+                limit: u16::from_le_bytes(r.array()?),
+                utc_offset: i32::from_le_bytes(r.array()?),
+                text: r.text()?,
+            },
+            STATUS => Ask::Status,
+            _ => return Err(BadMessage),
+        };
+        r.end(Self { id, body })
+    }
+}
+
+impl Response {
+    /// Cả gói, gồm 4 byte độ dài. Danh sách file quá dài thì bỏ bớt phần cuối cho vừa một gói.
+    pub fn encode(&self) -> Vec<u8> {
+        match &self.body {
+            Answer::Files { total, updating, hits } => {
+                let mut w = Writer::new(FILES, self.id);
+                w.0.extend(total.to_le_bytes());
+                w.0.push(u8::from(*updating));
+                for h in hits {
+                    if w.0.len() + h.path.len() + 17 > MAX_FRAME {
+                        break;
+                    }
+                    w.0.push(u8::from(h.is_dir));
+                    w.0.extend(h.size.to_le_bytes());
+                    w.0.extend(h.mtime.to_le_bytes());
+                    w.bytes(&h.path);
+                }
+                // Byte kết thúc, để gói bị cắt giữa hai mục cũng bị phát hiện.
+                w.0.push(END);
+                w.finish()
+            }
+            Answer::BadQuery(why) => {
+                let mut w = Writer::new(BAD_QUERY, self.id);
+                w.bytes(why.as_bytes());
+                w.finish()
+            }
+            Answer::Status(drives) => {
+                let mut w = Writer::new(DRIVES, self.id);
+                w.0.push(drives.len() as u8);
+                for d in drives {
+                    w.0.extend([d.letter as u8, d.state as u8]);
+                    w.0.extend(d.entries.to_le_bytes());
+                    w.bytes(d.problem.as_bytes());
+                }
+                w.finish()
+            }
+        }
+    }
+
+    /// `frame` không gồm 4 byte độ dài.
+    pub fn decode(frame: &[u8]) -> Result<Self, BadMessage> {
+        let mut r = Reader(frame);
+        let (kind, id) = r.head()?;
+        let body = match kind {
+            FILES => {
+                let (total, updating) = (r.u64()?, r.flag()?);
+                let mut hits = Vec::new();
+                loop {
+                    let is_dir = match r.u8()? {
+                        END => break,
+                        0 => false,
+                        1 => true,
+                        _ => return Err(BadMessage),
+                    };
+                    let (size, mtime) = (r.u64()?, r.u32()?);
+                    hits.push(FileHit { path: r.bytes()?.to_vec(), is_dir, size, mtime });
+                }
+                Answer::Files { total, updating, hits }
+            }
+            BAD_QUERY => Answer::BadQuery(r.text()?),
+            DRIVES => {
+                let count = r.u8()?;
+                let mut drives = Vec::new();
+                for _ in 0..count {
+                    let letter = Some(r.u8()? as char).filter(char::is_ascii_uppercase).ok_or(BadMessage)?;
+                    let state = DriveState::from_u8(r.u8()?).ok_or(BadMessage)?;
+                    drives.push(DriveStatus { letter, state, entries: r.u32()?, problem: r.text()? });
+                }
+                Answer::Status(drives)
+            }
+            _ => return Err(BadMessage),
+        };
+        r.end(Self { id, body })
+    }
+}
+
+const END: u8 = 0xFF;
