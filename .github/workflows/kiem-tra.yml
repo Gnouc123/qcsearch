@@ -27,3 +27,5 @@ jobs:
           }
           Copy-Item target/release/qcsearch-svc.exe thu/
           ./scripts/thu-tren-windows.ps1 -Tests thu -Service
+      - name: Đo tốc độ lõi với 1 triệu file giả lập
+        run: target/release/qc-bench.exe

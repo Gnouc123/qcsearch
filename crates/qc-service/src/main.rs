@@ -19,6 +19,7 @@ fn main() -> std::process::ExitCode {
 #[cfg(windows)]
 mod windows {
     use std::io;
+    use std::time::Instant;
 
     use qc_core::protocol::{Answer, Ask, Request};
     use qc_service::pipe::{Client, PIPE_NAME};
@@ -73,10 +74,13 @@ mod windows {
 
     fn ask(body: Ask) -> io::Result<()> {
         let client = Client::connect(PIPE_NAME)?;
+        let started = Instant::now();
         client.send(&Request { id: 1, body })?;
-        match client.receive()?.body {
+        let answer = client.receive()?.body;
+        let time = started.elapsed().as_secs_f64() * 1000.0;
+        match answer {
             Answer::Files { total, updating, hits } => {
-                println!("{total} kết quả{}", if updating { " (đang cập nhật)" } else { "" });
+                println!("{total} kết quả trong {time:.1} ms{}", if updating { " (đang cập nhật)" } else { "" });
                 for h in hits {
                     println!("  {}", String::from_utf8_lossy(&h.path));
                 }

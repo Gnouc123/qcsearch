@@ -57,6 +57,14 @@ try {
             $found = & $exe --query 'QCSEARCH-O-THU'
             if (-not ($found -match 'QCSEARCH-O-THU.txt')) { throw 'KHÔNG ĐẠT: dịch vụ không tìm thấy file' }
             Write-Host 'ĐẠT: dịch vụ tìm thấy file'
+            foreach ($text in 'a', 'hoa don', 'windows update', 'ext:dll', 'size:>100mb') {
+                1..5 | ForEach-Object { & $exe --query $text } | Where-Object { $_ -match 'kết quả' } |
+                    ForEach-Object { "  $text -> $_" }
+            }
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            Restart-Service QCsearch
+            do { Start-Sleep -Milliseconds 20; $status = & $exe --status 2>$null } while (-not $status -or $status -match 'Scanning')
+            Write-Host "Dừng, lưu, khởi động lại và sẵn sàng sau $($clock.ElapsedMilliseconds) ms"
             $id = (Get-CimInstance Win32_Service -Filter "Name='QCsearch'").ProcessId
             $ram = (Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$id").WorkingSetPrivate
             Write-Host ("RAM dịch vụ (private working set): {0:N1} MB" -f ($ram / 1MB))
@@ -72,7 +80,9 @@ try {
         Write-Host 'ĐẠT: gỡ sạch'
     }
 } finally {
-    Invoke-DiskPart "select vdisk file=`"$vhd`"", 'detach vdisk'
+    # diskpart đôi khi báo nhầm là ổ ảo đã được tháo, nên dùng lệnh của PowerShell.
+    Dismount-DiskImage -ImagePath $vhd | Out-Null
     Remove-Item $vhd
+    if (Test-Path "${letter}:\") { throw "Ổ ảo ${letter}: chưa được tháo" }
 }
 Write-Host 'TẤT CẢ ĐẠT'
