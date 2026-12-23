@@ -1,0 +1,28 @@
+name: Phát hành
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked
+      - name: Đóng gói và đăng
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("v$version" -ne $env:TAG) { throw "Thẻ $env:TAG không khớp phiên bản $version" }
+          $zip = "qcsearch-$env:TAG-windows-x64.zip"
+          Compress-Archive target/release/qcsearch-svc.exe, target/release/qcscan.exe, CHANGELOG.md $zip
+          $hash = (Get-FileHash $zip).Hash.ToLower()
+          "Bản cho nhà phát triển thử, chưa có giao diện. Xem CHANGELOG.md trong file zip.`n`nSHA-256: ``$hash``" | Set-Content ghi-chu.md
+          gh release create $env:TAG $zip --verify-tag --title "QCsearch $env:TAG" --notes-file ghi-chu.md
+          if ($LASTEXITCODE -ne 0) { throw 'Không đăng được bản phát hành' }
