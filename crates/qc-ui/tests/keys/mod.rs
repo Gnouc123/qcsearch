@@ -60,6 +60,13 @@ impl Window {
         Self(found)
     }
 
+    /// Cửa sổ đã lộ ra: nó nhận phím trước khi nền mờ kịp xong.
+    pub fn wait_shown(&self) {
+        let mut r = RECT::default();
+        // SAFETY: `r` là nơi nhận.
+        assert!(eventually(|| unsafe { GetWindowRgnBox(self.0, &mut r) } > NULLREGION), "cửa sổ không lộ ra");
+    }
+
     pub fn is_visible(&self) -> bool {
         // SAFETY: handle sai cũng chỉ trả về 0.
         unsafe { IsWindowVisible(self.0) != 0 }

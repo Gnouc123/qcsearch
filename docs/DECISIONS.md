@@ -71,6 +71,8 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 ## Nền mờ, góc bo, các nút chọn mục (v0.9.0)
 
 - **Nền mờ tự làm:** chụp phần màn hình sắp bị che ngay trước khi cửa sổ hiện, làm mờ và phủ màu trong bộ nhớ (`glass.rs`). Không dùng acrylic của Windows vì hai hệ điều hành cần hai cách khác nhau, cách trên Windows 10 không có tài liệu chính thức, và cả hai đều làm hỏng chữ do GDI vẽ (ô nhập của Windows vẽ bằng GDI). Đổi lại, nền không đổi theo nếu phía sau đang chuyển động; cửa sổ tự ẩn khi mất tiêu điểm nên hiếm khi thấy.
+- Chụp màn hình mất vài chục ms trên máy không có card đồ họa, nên cửa sổ nhận phím trước rồi mới lộ ra: không mất chữ gõ nhanh.
+- Chỉ làm mờ một lần mỗi khi cửa sổ hiện, trên bản thu nhỏ, bằng CPU: không tốn gì trong lúc gõ hay khi ẩn. Lớp phủ được làm tròn theo ô 4x4 để dải màu chuyển không lộ vạch.
 - Ảnh chụp chỉ nằm trong RAM và bị bỏ khi cửa sổ ẩn. Lớp phủ đậm 78% để chữ đọc được trên mọi hình nền.
 - **Góc bo** cũng dùng ảnh chụp đó để vẽ mép cong mịn, vì Windows 10 chỉ cắt được cửa sổ thành hình có răng cưa.
 - **Các nút chọn mục** chỉ thêm bộ lọc có sẵn vào câu tìm, nên dịch vụ không phải đổi. Chữ trong ô nhập giữ nguyên.

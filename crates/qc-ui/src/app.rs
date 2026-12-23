@@ -13,8 +13,8 @@ use qc_core::protocol::{Answer, Ask, Request, Response};
 use qc_service::security::wide;
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, HDC, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, OPAQUE, SetBkColor,
-    SetBkMode, SetTextColor, TRANSPARENT,
+    GetMonitorInfoW, HDC, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, OPAQUE,
+    RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::MK_LBUTTON;
@@ -436,17 +436,11 @@ impl App {
         let y = (work.top + (work.bottom - work.top) / 4).min(work.bottom - tallest).max(work.top);
         let height = scale(draw::height(self.view.borrow().len()), dpi);
         self.restyle(dpi);
-        // Cửa sổ đang hiện thì che mất cảnh phía sau; giữ cảnh cũ.
-        if !self.is_visible() {
-            let mut look = self.look.borrow_mut();
-            if self.choices.get().blur {
-                look.look_through(x, y, width, tallest);
-            } else {
-                look.forget_scene();
-            }
+        let was_visible = self.is_visible();
+        if !was_visible {
+            // Chụp màn hình có thể mất vài chục ms. Cửa sổ trong suốt hoàn toàn nhận phím trước, rồi mới lộ ra.
+            draw::veil(self.window);
         }
-        self.look.borrow().shape(self.window, width, height);
-        self.place_edit(width, dpi);
         // SAFETY: các handle còn sống cùng `self`.
         unsafe {
             SetWindowPos(self.window, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
@@ -458,7 +452,20 @@ impl App {
             }
             SetFocus(self.edit);
         }
+        if !was_visible {
+            // Cửa sổ đang hiện sẵn thì che mất cảnh phía sau nên giữ cảnh cũ.
+            let mut look = self.look.borrow_mut();
+            if self.choices.get().blur {
+                look.look_through(x, y, width, tallest);
+            } else {
+                look.forget_scene();
+            }
+        }
+        self.place_edit(width, dpi);
+        self.look.borrow().shape(self.window, width, height);
         self.update();
+        // SAFETY: cửa sổ còn sống cùng `self`.
+        unsafe { RedrawWindow(self.window, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW) };
     }
 
     fn hide(&self) {

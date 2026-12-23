@@ -12,7 +12,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, GetClie
 
 use crate::content::needle::Snippet;
 use crate::format::{date, size, split_path};
-use crate::glass::{Area, Picture};
+use crate::glass::{Area, Picture, Tint};
 use crate::history::Past;
 use crate::view::{Line, ROWS, Scope, Symbol};
 
@@ -41,6 +41,8 @@ const PLACEHOLDER: &str = "Tìm file, ứng dụng, chữ trong file, nghĩa c�
 const HAZE: i32 = 56;
 /// Độ đậm của lớp màu phủ lên nền mờ: đủ để đọc được chữ trên hình nền bất kỳ.
 const TINT: u32 = 200;
+/// Ánh sáng từ mép trên phủ xuống chừng này.
+const SHEEN: i32 = 190;
 
 /// Chiều cao cửa sổ khi có `rows` dòng, ở 96 DPI.
 pub fn height(rows: usize) -> i32 {
@@ -72,12 +74,30 @@ pub struct Colors {
     /// Màu phủ và độ đậm của dòng, của nút đang chọn.
     selected: (u32, u32),
     line: (u32, u32),
+    /// Viền quanh cửa sổ: màu, độ đậm ở trên và ở dưới.
+    rim: (u32, u32, u32),
+    /// Độ sáng thêm ở mép trên.
+    sheen: u32,
 }
 
-const LIGHT: Colors =
-    Colors { back: 0xF8F8F8, text: rgb(0x1B1B1B), dim: rgb(0x4F4F4F), selected: (0x2F6FE0, 45), line: (0x000000, 45) };
-const DARK: Colors =
-    Colors { back: 0x202020, text: rgb(0xF5F5F5), dim: rgb(0xC6C6C6), selected: (0xFFFFFF, 38), line: (0xFFFFFF, 50) };
+const LIGHT: Colors = Colors {
+    back: 0xF8F8F8,
+    text: rgb(0x1B1B1B),
+    dim: rgb(0x4F4F4F),
+    selected: (0x2F6FE0, 45),
+    line: (0x000000, 45),
+    rim: (0x000000, 40, 70),
+    sheen: 90,
+};
+const DARK: Colors = Colors {
+    back: 0x202020,
+    text: rgb(0xF5F5F5),
+    dim: rgb(0xC6C6C6),
+    selected: (0xFFFFFF, 38),
+    line: (0xFFFFFF, 50),
+    rim: (0xFFFFFF, 105, 35),
+    sheen: 26,
+};
 
 pub struct Font(HFONT);
 
@@ -251,8 +271,10 @@ impl Look {
 
     /// Chụp và làm mờ phần màn hình sắp bị cửa sổ che. Chỉ gọi khi cửa sổ đang ẩn.
     pub fn look_through(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        let tint =
+            Tint { color: self.colors.back, alpha: TINT, sheen: self.colors.sheen, fade: self.px(SHEEN) as usize };
         self.scene = capture(x, y, width, height).map(|sharp| {
-            let hazy = sharp.blurred(self.px(HAZE) as usize, self.colors.back, TINT);
+            let hazy = sharp.blurred(self.px(HAZE) as usize, tint);
             Scene { sharp, hazy }
         });
     }
@@ -316,6 +338,12 @@ impl Look {
             _ => None,
         }
     }
+}
+
+/// Làm cửa sổ hoàn toàn không nhìn thấy, cho đến khi gọi [`Look::shape`].
+pub fn veil(window: HWND) {
+    // SAFETY: Windows giữ và tự hủy vùng này.
+    unsafe { SetWindowRgn(window, CreateRectRgn(0, 0, 0, 0), 0) };
 }
 
 /// Nút thứ `i` tính từ bên phải.
@@ -453,7 +481,7 @@ impl Canvas<'_> {
             let line = Area { left: px(MARGIN), top: px(HEAD) - px(5), right: client.right - px(MARGIN), bottom: 0 };
             p.cover(Area { bottom: line.top + 1, ..line }, 0, colors.line.0, colors.line.1 / 2);
         }
-        p.round(px(CORNER), colors.line, look.scene.as_ref().map(|s| &s.sharp));
+        p.round(px(CORNER), colors.rim, look.scene.as_ref().map(|s| &s.sharp));
         p
     }
 

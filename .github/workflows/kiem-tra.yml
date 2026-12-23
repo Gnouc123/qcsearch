@@ -46,6 +46,8 @@ jobs:
           }
           Copy-Item target/release/qcsearch-svc.exe, target/release/qcsearch.exe, target/release/tu-dien.qcd thu/
           $env:QC_PICTURES = (New-Item -ItemType Directory anh).FullName
+          # Để ảnh chụp có hình nền phía sau thay vì cửa sổ dòng lệnh.
+          (New-Object -ComObject Shell.Application).MinimizeAll()
           ./scripts/thu-tren-windows.ps1 -Tests thu -Service
       - name: Đo tốc độ lõi với 1 triệu file giả lập
         run: target/release/qc-bench.exe

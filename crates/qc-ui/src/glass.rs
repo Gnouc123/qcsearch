@@ -20,6 +20,17 @@ pub struct Picture {
     pub pixels: Vec<u32>,
 }
 
+/// Lớp màu phủ lên nền mờ.
+#[derive(Debug, Clone, Copy)]
+pub struct Tint {
+    pub color: u32,
+    /// Độ đậm, từ 0 đến 255.
+    pub alpha: u32,
+    /// Độ sáng thêm ở mép trên, nhạt dần xuống đến hết [`Self::fade`] hàng.
+    pub sheen: u32,
+    pub fade: usize,
+}
+
 /// Vùng chữ nhật, tính `left`, `top`, không tính `right`, `bottom`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Area {
@@ -34,8 +45,8 @@ impl Picture {
         Self { width, height, pixels: vec![color; width * height] }
     }
 
-    /// Bản làm mờ, phủ thêm `tint` với độ đậm `alpha`. `radius` là khoảng loang, tính bằng điểm ảnh.
-    pub fn blurred(&self, radius: usize, tint: u32, alpha: u32) -> Self {
+    /// Bản làm mờ, phủ thêm `tint`. `radius` là khoảng loang, tính bằng điểm ảnh.
+    pub fn blurred(&self, radius: usize, tint: Tint) -> Self {
         if self.pixels.is_empty() {
             return self.clone();
         }
@@ -46,7 +57,9 @@ impl Picture {
             small.smear_rows((radius / step / 2).max(1));
             small.smear_columns((radius / step / 2).max(1));
         }
-        small.stretched(self.width, self.height, step, tint, alpha)
+        // Làm mờ khiến màu xỉn đi; tăng lại cho tươi.
+        small.pixels.iter_mut().for_each(|p| *p = vivid(*p));
+        small.stretched(self.width, self.height, step, tint)
     }
 
     fn shrunk(&self, step: usize) -> Small {
@@ -69,19 +82,20 @@ impl Picture {
         Small { width, height, pixels }
     }
 
-    /// Bo góc và viền một điểm ảnh. Phần ngoài góc bo lấy từ `behind`, nên mép cong không bị răng cưa.
-    pub fn round(&mut self, radius: i32, line: (u32, u32), behind: Option<&Picture>) {
+    /// Bo góc và viền một điểm ảnh: màu, độ đậm ở mép trên và ở mép dưới. Phần ngoài góc bo lấy từ `behind`, nên mép cong không bị răng cưa.
+    pub fn round(&mut self, radius: i32, line: (u32, u32, u32), behind: Option<&Picture>) {
         let (w, h) = (self.width as i32, self.height as i32);
         let whole = Area { left: 0, top: 0, right: w, bottom: h };
         let behind = behind.filter(|b| b.width == self.width && b.height >= self.height);
         for y in 0..h {
             let near = y < radius || y >= h - radius;
+            let line_alpha = (line.1 * (h - y) as u32 + line.2 * y as u32) / h as u32;
             let mut x = 0;
             while x < w {
                 let at = (y * w + x) as usize;
                 let away = distance(whole, radius, x, y);
                 let edge = covered((away + 0.5).abs() - 0.5);
-                let inside = mix(self.pixels[at], line.0, line.1 * edge / 255);
+                let inside = mix(self.pixels[at], line.0, line_alpha * edge / 255);
                 let outside = behind.map_or(inside, |b| b.pixels[at]);
                 self.pixels[at] = mix(outside, inside, covered(away));
                 // Giữa hai mép trái phải thì không có gì để vẽ.
@@ -186,31 +200,45 @@ impl Small {
     }
 
     /// Phóng lên cho mượt, đồng thời phủ màu.
-    fn stretched(&self, width: usize, height: usize, step: usize, tint: u32, alpha: u32) -> Picture {
+    fn stretched(&self, width: usize, height: usize, step: usize, tint: Tint) -> Picture {
         // Vị trí trên bản nhỏ, phần lẻ tính bằng 1/256.
         let place = |at: usize, len: usize| {
             let p = ((2 * at + 1) * 128 / step).saturating_sub(128).min((len - 1) * 256);
             (p / 256, (p / 256 + 1).min(len - 1), (p % 256) as u32)
         };
         let columns: Vec<_> = (0..width).map(|x| place(x, self.width)).collect();
-        let cover = channels(tint).map(|c| c * alpha);
         let mut pixels = Vec::with_capacity(width * height);
         for y in 0..height {
             let (top, bottom, down) = place(y, self.height);
+            // Trộn màu phủ với ánh sáng của hàng này trước, để mỗi điểm chỉ phải trộn một lần.
+            let light = tint.sheen * tint.fade.saturating_sub(y) as u32 / tint.fade.max(1) as u32;
+            let keep = (255 - tint.alpha) * (255 - light) / 255;
+            let color = channels(tint.color);
+            let cover = color.map(|c| (c * tint.alpha * (255 - light) + 255 * 255 * light) / 255);
             let (top, bottom) = (&self.pixels[top * self.width..], &self.pixels[bottom * self.width..]);
-            for &(left, right, across) in &columns {
+            for (x, &(left, right, across)) in columns.iter().enumerate() {
                 let mut out = [0; 3];
+                // Làm tròn theo ô 4x4, nếu không dải màu chuyển nhẹ sẽ lộ thành từng vạch.
+                let round = u32::from(DITHER[y % 4][x % 4]) * 16 + 7;
                 for (i, slot) in out.iter_mut().enumerate() {
                     let upper = top[left][i] * (256 - across) + top[right][i] * across;
                     let lower = bottom[left][i] * (256 - across) + bottom[right][i] * across;
                     let color = (upper * (256 - down) + lower * down) >> 16;
-                    *slot = (color * (255 - alpha) + cover[i] + 127) / 255;
+                    *slot = ((color * keep + cover[i] + round) / 255).min(255);
                 }
                 pixels.push(joined(out));
             }
         }
         Picture { width, height, pixels }
     }
+}
+
+const DITHER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
+/// Tăng độ tươi của màu thêm một nửa, giữ nguyên độ sáng.
+fn vivid(p: [u32; 3]) -> [u32; 3] {
+    let gray = ((p[0] * 3 + p[1] * 6 + p[2]) / 10) as i32;
+    p.map(|c| (gray + (c as i32 - gray) * 3 / 2).clamp(0, 255) as u32)
 }
 
 /// Trung bình trượt trên một hàng; ngoài hai đầu coi như lặp lại điểm cuối.

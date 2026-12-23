@@ -4,7 +4,7 @@
 
 Giao diện mới, và không còn phải nhớ từ khóa.
 
-- Nền mờ, bốn góc bo tròn, dòng đang chọn và các nút cũng bo tròn. Chạy trên cả Windows 10 và 11. Tắt được nền mờ trong Cài đặt.
+- Nền mờ giữ màu tươi của hình phía sau, ánh sáng nhạt dần từ trên xuống, viền sáng mảnh. Bốn góc bo tròn, dòng đang chọn và các nút cũng bo tròn. Chạy trên cả Windows 10 và 11. Tắt được nền mờ trong Cài đặt.
 - Gõ một lần, tìm mọi thứ: tên file, ứng dụng, chữ bên trong file, nghĩa của từ và web cùng nằm trong một danh sách. Phần bên trong file bắt đầu khi ngừng gõ 0,7 giây, cần ít nhất 3 chữ, tìm ở Desktop, Documents, Downloads và nêu tối đa 20 file.
 - Hàng nút dưới ô nhập: Tất cả, Ứng dụng, Tài liệu, Ảnh, Video, Nhạc, Thư mục, Trong file, Từ điển, Web. Bấm chuột, hoặc Tab và Shift+Tab. Chưa gõ gì mà chọn Ảnh thì hiện các ảnh mới nhất; chọn Ứng dụng thì hiện mọi ứng dụng.
 - Nút lọc bên phải ô nhập: theo ngày, dung lượng, kiểu file, thư mục. Các từ khóa cũ (`ext:pdf`, `td `, `g `...) vẫn dùng được.
