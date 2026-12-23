@@ -606,6 +606,9 @@ impl App {
             for h in Hotkey::ALL {
                 add(keys, checked(h == self.hotkey.get()), MENU_HOTKEY + h as usize, h.name());
             }
+            let about = concat!("QCsearch ", env!("CARGO_PKG_VERSION"), " - ", env!("CARGO_PKG_AUTHORS"));
+            add(menu, MF_GRAYED, 0, about);
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
             add(menu, 0, MENU_OPEN, "Mở");
             add(menu, MF_POPUP, keys as usize, "Phím tắt");
             add(menu, checked(settings::starts_with_windows()), MENU_STARTUP, "Tự chạy khi mở máy");

@@ -98,12 +98,13 @@ pub fn install() -> io::Result<()> {
         return Ok(());
     }
     let question = format!(
-        "Cài QCsearch {} vào máy này?\n\n\
+        "Cài QCsearch {} vào máy này?\nTác giả: {}\n\n\
          • Windows sẽ hỏi quyền admin một lần.\n\
          • QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.\n\
          • QCsearch tự chạy khi mở máy (tắt được ở biểu tượng cạnh đồng hồ).\n\
          • Lưu ý: ai dùng tài khoản Windows này đều tìm thấy tên mọi file trên ổ, kể cả file họ không có quyền mở.",
-        env!("CARGO_PKG_VERSION")
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_AUTHORS")
     );
     if dialog(&question, MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());

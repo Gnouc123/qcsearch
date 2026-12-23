@@ -8,7 +8,7 @@
 | `unicode-normalization` | 0.1.26 | (MIT hoặc Apache-2.0) và Unicode-3.0 | Đổi giữa dấu dựng sẵn (NFC) và tổ hợp (NFD); tự viết bảng dễ sai |
 | `crc32fast` | 1.5.6 | MIT hoặc Apache-2.0 | Checksum của snapshot |
 | `windows-sys` | 0.101.0 | MIT hoặc Apache-2.0 | Khai báo hàm Windows, do Microsoft phát hành |
-| `embed-resource` | 3.0.12 | MIT | Chỉ dùng lúc biên dịch: gắn icon và manifest (nét trên mọi DPI) vào `qcsearch.exe` |
+| `embed-resource` | 3.0.12 | MIT | Chỉ dùng lúc biên dịch: gắn icon, manifest (nét trên mọi DPI) và thông tin tác giả, phiên bản vào file .exe |
 
 `tinyvec` đi kèm `unicode-normalization`. Bộ sinh số ngẫu nhiên và bộ đo được tự viết, không cần thêm crate.
 

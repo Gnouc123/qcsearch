@@ -118,6 +118,7 @@ dependencies = [
 name = "qc-service"
 version = "0.3.0"
 dependencies = [
+ "embed-resource",
  "qc-core",
  "qc-ntfs",
  "windows-sys 0.101.0",

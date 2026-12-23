@@ -9,6 +9,7 @@ Bản dùng thử đầu tiên có cửa sổ tìm file.
 - Enter mở file, Ctrl+Enter mở thư mục chứa file; dùng chuột cũng được.
 - Biểu tượng cạnh đồng hồ: đổi phím tắt, bật/tắt tự chạy khi mở máy, gỡ, thoát.
 - Cài bằng cách mở `qcsearch.exe`; cài đè được khi bản cũ đang chạy.
+- Ghi tên tác giả Trương Quốc Cường ở hộp thoại cài, menu cạnh đồng hồ và thuộc tính của file .exe.
 - Chưa có: tìm trong nội dung file, mở ứng dụng, lịch sử, máy tính, đổi đơn vị, từ điển, web.
 
 ## 0.2.0 (23/12/2026)

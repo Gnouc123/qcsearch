@@ -4,6 +4,7 @@ members = ["crates/qc-core", "crates/qc-ntfs", "crates/qc-service", "crates/qc-u
 
 [workspace.package]
 version = "0.3.0"
+authors = ["Trương Quốc Cường"]
 edition = "2024"
 publish = false
 
