@@ -20,6 +20,7 @@ const REPEATS: usize = 100;
 const QUERIES: &[(&str, &str)] = &[
     ("a", "1 ký tự, khớp rất nhiều"),
     ("e", "1 ký tự, khớp rất nhiều"),
+    ("1", "1 chữ số, khớp nhiều"),
     ("in", "2 ký tự, khớp nhiều"),
     ("hoa don", "tiếng Việt không dấu"),
     ("hóa đơn", "tiếng Việt có dấu"),

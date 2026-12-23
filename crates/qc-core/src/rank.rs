@@ -50,11 +50,17 @@ impl Phrase<'_> {
     pub fn score(&self, name: &[u8], boost: u16, floor: Option<i32>, noisy: impl FnOnce() -> bool) -> Option<i32> {
         let extra = i32::from(boost) - name.len().min(255) as i32;
         let hopeless = |tier: i32| floor.is_some_and(|f| tier * TIER + extra < f);
+        // Chỉ xem một hai byte và độ dài; `equals_phrase` không thể đúng khi `whole` sai.
+        let whole = name.len() == self.joined.len() || name.get(self.joined.len()) == Some(&b'.');
+        let first = self.terms.iter().any(|t| name.first() == t.needle().first());
+        if !whole && hopeless(1 + i32::from(first)) {
+            return None;
+        }
         // Thử phần rẻ trước: phần lớn mục khớp bị loại ngay tại đây khi truy vấn chỉ có 1-2 ký tự.
         let tier = if equals_phrase(name, &self.joined) {
             3
         } else {
-            let prefix = self.terms.iter().any(|t| name.starts_with(t.needle()));
+            let prefix = self.terms.iter().any(|t| starts_with(name, t.needle()));
             let best = if prefix { 2 } else { 1 };
             if hopeless(best) {
                 return None;
@@ -68,8 +74,13 @@ impl Phrase<'_> {
     }
 }
 
+/// Như `name.starts_with(term)`, nhưng xem byte đầu trước: phần lớn tên bị loại ngay tại đó.
+fn starts_with(name: &[u8], term: &[u8]) -> bool {
+    name.first() == term.first() && name.starts_with(term)
+}
+
 fn starts_some_word(name: &[u8], term: &memchr::memmem::Finder) -> bool {
-    if name.starts_with(term.needle()) {
+    if starts_with(name, term.needle()) {
         return true;
     }
     let mut from = 0;

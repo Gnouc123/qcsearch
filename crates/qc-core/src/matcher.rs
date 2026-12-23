@@ -3,6 +3,7 @@
 use memchr::memmem::Finder;
 
 use crate::index::{EntryId, Index};
+use crate::names::{equal_bytes, letters};
 use crate::query::{Accent, Atom, Kind, PathFilter, Test};
 use crate::rank::{ACCENT, Phrase, accents_match};
 
@@ -119,13 +120,26 @@ impl<'q> Extensions<'q> {
     }
 
     fn contains_extension_of(&self, name: &[u8]) -> bool {
-        let tail = &name[name.len().saturating_sub(9)..];
-        match tail.iter().rposition(|b| *b == b'.') {
-            Some(dot) if name.len() - tail.len() + dot == 0 => false,
-            Some(dot) => {
-                let ext = pack(&tail[dot + 1..]);
-                self.buckets >> bucket(ext) & 1 == 1 && self.short.contains(&ext)
+        let (dot, ext) = match name.last_chunk::<8>() {
+            // Phần lớn tên: tìm dấu chấm cuối cùng trong 8 byte cuối bằng một phép tính.
+            Some(tail) => {
+                let word = u64::from_be_bytes(*tail);
+                match equal_bytes(word, b'.') {
+                    0 => (name.len().checked_sub(9).filter(|i| name[*i] == b'.'), word),
+                    dots => {
+                        let len = dots.trailing_zeros() as usize / 8;
+                        (Some(name.len() - 1 - len), word & ((1 << (8 * len)) - 1))
+                    }
+                }
             }
+            None => {
+                let dot = name.iter().rposition(|b| *b == b'.');
+                (dot, dot.map_or(0, |d| pack(&name[d + 1..])))
+            }
+        };
+        match dot {
+            Some(0) => false,
+            Some(_) => self.buckets >> bucket(ext) & 1 == 1 && self.short.contains(&ext),
             None if self.long.is_empty() => false,
             None => memchr::memrchr(b'.', name).is_some_and(|dot| dot > 0 && self.long.contains(&&name[dot + 1..])),
         }
@@ -179,6 +193,8 @@ fn wildcard(pattern: &[u8], name: &[u8]) -> bool {
 pub(crate) struct Plan<'q> {
     /// Chuỗi dài nhất chắc chắn có trong tên, dùng để quét cả vùng tên một mạch.
     pub driver: Option<Finder<'q>>,
+    /// Các ký tự mà tên phải có, xem [`letters`].
+    pub letters: u32,
     /// Điều kiện còn phải thử khi đã khớp `driver`.
     rest: Vec<(bool, Check<'q>)>,
     /// Điều kiện mà `driver` đã bảo đảm; chỉ thử khi không quét bằng `driver`.
@@ -248,9 +264,10 @@ impl<'q> Plan<'q> {
             Check::Text(_) | Check::Contains(_) => 3,
             Check::Wildcard(_) => 4,
         });
+        let letters = terms.iter().fold(0, |bits, t| bits | letters(t));
         let phrase = (!terms.is_empty())
             .then(|| Phrase { joined: terms.join(&b' '), terms: terms.into_iter().map(Finder::new).collect() });
-        Plan { driver: best.map(|(_, s)| Finder::new(s)), rest: checks, driven, phrase, accents }
+        Plan { driver: best.map(|(_, s)| Finder::new(s)), letters, rest: checks, driven, phrase, accents }
     }
 
     /// Mục có thỏa mọi điều kiện không. `by_driver` khi mục vừa được tìm thấy nhờ `driver`.

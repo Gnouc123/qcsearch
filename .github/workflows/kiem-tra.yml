@@ -25,7 +25,7 @@ jobs:
       - name: Tạo file từ điển
         run: |
           cargo run --release -p qc-core --example tao_tu_dien -- tu-dien target/release/tu-dien.qcd
-          Copy-Item tu-dien/GIAY-PHEP.txt target/release/
+          Copy-Item tu-dien/GIAY-PHEP.txt, HUONG-DAN.txt target/release/
       - name: Thử trên ổ NTFS ảo và cài dịch vụ
         shell: pwsh
         run: |
@@ -72,3 +72,4 @@ jobs:
             target/release/qcsearch-svc.exe
             target/release/tu-dien.qcd
             target/release/GIAY-PHEP.txt
+            target/release/HUONG-DAN.txt

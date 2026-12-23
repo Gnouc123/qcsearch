@@ -37,11 +37,47 @@ fn reserve_tight<T>(v: &mut Vec<T>, extra: usize) {
     }
 }
 
+/// Bit cao của mỗi byte bằng `b` trong 8 byte `word`; chính xác, không báo nhầm byte bên cạnh.
+pub(crate) fn equal_bytes(word: u64, b: u8) -> u64 {
+    const LOW: u64 = 0x7F7F_7F7F_7F7F_7F7F;
+    let x = word ^ u64::from_ne_bytes([b; 8]);
+    !(((x & LOW) + LOW) | x | LOW)
+}
+
+/// Bit ứng với từng byte. Chữ cái và số 0, 1, 2 (hay gặp trong ngày tháng) có bit riêng; phần còn lại dùng chung.
+const LETTER: [u32; 256] = {
+    let mut bits = [1 << 31; 256];
+    let mut i = 0;
+    while i < 26 {
+        bits[b'a' as usize + i] = 1 << i;
+        i += 1;
+    }
+    let mut i = 0;
+    while i < 10 {
+        let group = if i < 3 { i } else { 3 + i / 6 };
+        bits[b'0' as usize + i] = 1 << (26 + group);
+        i += 1;
+    }
+    bits
+};
+
+/// Byte có bit riêng trong [`LETTER`].
+fn has_own_bit(b: u8) -> bool {
+    matches!(b, b'a'..=b'z' | b'0'..=b'2')
+}
+
+/// Các bit của những ký tự có trong `text`. Tên chứa `text` thì có đủ các bit này.
+pub(crate) fn letters(text: &[u8]) -> u32 {
+    text.iter().fold(0, |bits, b| bits | LETTER[usize::from(*b)])
+}
+
 #[derive(Default)]
 pub(crate) struct Names {
     fold: Vec<u8>,
     /// Vị trí bắt đầu của từng tên. Luôn tăng dần.
     starts: Vec<u32>,
+    /// [`letters`] của từng tên, để tìm 1 ký tự mà không phải đọc tên. Dựng lại khi nạp, không lưu.
+    letters: Vec<u32>,
     extra: Vec<u8>,
     extra_at: Vec<u32>,
 }
@@ -70,6 +106,7 @@ impl Names {
         let start = self.fold.len();
         reserve_tight(&mut self.fold, name.len() * 3 + 1);
         fold_wtf8(name, &mut self.fold);
+        push_tight(&mut self.letters, letters(&self.fold[start..]));
         let kind = if self.fold[start..] == *name {
             PLAIN
         } else if name.is_ascii() {
@@ -102,7 +139,11 @@ impl Names {
     }
 
     /// Gọi `found` cho mỗi tên trong `range` có chứa chuỗi của `needle`, theo thứ tự.
-    pub fn find_all(&self, needle: &Finder, range: Range<usize>, mut found: impl FnMut(u32, &[u8])) {
+    /// `with` là các ký tự mà tên cần có thêm, dạng [`letters`].
+    pub fn find_all(&self, needle: &Finder, with: u32, range: Range<usize>, mut found: impl FnMut(u32, &[u8])) {
+        if let [b] = *needle.needle() {
+            return self.find_byte(b, with, range, found);
+        }
         let limit = self.start(range.end);
         let mut i = range.start;
         let mut from = self.start(i);
@@ -115,6 +156,28 @@ impl Names {
             found(i as u32, self.fold(i));
             i += 1;
             from = self.start(i);
+        }
+    }
+
+    /// Một ký tự khớp rất nhiều tên, nên tìm trong `letters` thay vì quét vùng tên.
+    fn find_byte(&self, b: u8, with: u32, range: Range<usize>, mut found: impl FnMut(u32, &[u8])) {
+        const GROUP: usize = 256;
+        let with = with | LETTER[usize::from(b)];
+        let exact = has_own_bit(b);
+        let mut ids = [0; GROUP];
+        for first in range.clone().step_by(GROUP) {
+            let mut n = 0;
+            // Không rẽ nhánh theo từng tên: bộ xử lý không đoán trước được tên nào khớp.
+            for (id, has) in (first as u32..).zip(&self.letters[first..range.end.min(first + GROUP)]) {
+                ids[n] = id;
+                n += usize::from(has & with == with);
+            }
+            for id in &ids[..n] {
+                let name = self.fold(*id as usize);
+                if exact || memchr::memchr(b, name).is_some() {
+                    found(*id, name);
+                }
+            }
         }
     }
 
@@ -160,6 +223,7 @@ impl Names {
         let name = &other.fold[other.start(i)..other.start(i + 1)];
         reserve_tight(&mut self.fold, name.len());
         self.fold.extend_from_slice(name);
+        push_tight(&mut self.letters, other.letters[i]);
         reserve_tight(&mut self.extra, len);
         self.extra.extend_from_slice(&other.extra[at..at + len]);
         at + len
@@ -175,6 +239,7 @@ impl Names {
         Self {
             fold: Vec::with_capacity(other.fold.len()),
             starts: Vec::with_capacity(other.starts.len()),
+            letters: Vec::with_capacity(other.letters.len()),
             extra: Vec::with_capacity(other.extra.len()),
             extra_at: Vec::with_capacity(other.extra_at.len()),
         }
@@ -188,6 +253,7 @@ impl Names {
             return 0;
         }
         bytes.fill(ERASED);
+        self.letters[i] = 0;
         end - start
     }
 
@@ -199,12 +265,13 @@ impl Names {
 
     /// Nạp và kiểm tra để mọi hàm khác không thể đọc ra ngoài mảng.
     pub fn load<R: Read>(from: &mut Loader<R>) -> io::Result<Self> {
-        let mut names = Self { fold: from.array()?, starts: from.array()?, extra: from.array()?, extra_at: Vec::new() };
+        let mut names = Self { fold: from.array()?, starts: from.array()?, extra: from.array()?, ..Self::default() };
         let ends = names.starts.iter().skip(1).map(|s| *s as usize).chain([names.fold.len()]);
         let tight = names.starts.first().is_none_or(|s| *s == 0);
         if !tight || names.starts.iter().zip(ends).any(|(s, end)| *s as usize >= end || end > names.fold.len()) {
             return Err(corrupt("vị trí tên sai"));
         }
+        names.letters = (0..names.len()).map(|i| letters(names.fold(i))).collect();
         let mut at = 0;
         names.extra_at.reserve_exact(names.len().div_ceil(STRIDE));
         for i in 0..names.len() {
@@ -225,11 +292,26 @@ impl Names {
     pub fn shrink(&mut self) {
         self.fold.shrink_to_fit();
         self.starts.shrink_to_fit();
+        self.letters.shrink_to_fit();
         self.extra.shrink_to_fit();
         self.extra_at.shrink_to_fit();
     }
 
     pub fn heap_bytes(&self) -> usize {
-        self.fold.capacity() + self.extra.capacity() + 4 * (self.starts.capacity() + self.extra_at.capacity())
+        let words = self.starts.capacity() + self.letters.capacity() + self.extra_at.capacity();
+        self.fold.capacity() + self.extra.capacity() + 4 * words
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_byte_has_its_own_bit_only_if_no_other_byte_shares_it() {
+        for b in 0..=u8::MAX {
+            let alone = (0..=u8::MAX).filter(|c| LETTER[usize::from(*c)] == LETTER[usize::from(b)]).count() == 1;
+            assert_eq!(has_own_bit(b), alone, "{b}");
+        }
     }
 }

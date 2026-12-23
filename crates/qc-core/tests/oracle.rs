@@ -365,3 +365,70 @@ fn random_garbage_never_panics() {
         }
     }
 }
+
+/// Đuôi file được đọc 8 byte một lần nên thử mọi độ dài quanh mốc đó.
+#[test]
+fn extensions_of_every_length_equal_the_naive_scan() {
+    let mut ix = Index::new();
+    let root = ix.add_root("C:").unwrap();
+    let mut all = vec![Entry { id: root, name: "C:".into(), parent: 0, is_dir: true, size: 0, mtime: 0, alive: true }];
+    let exts: Vec<String> = (0..12).map(|n| "abcdefghijkl"[..n].to_owned()).collect();
+    for stem in ["", "x", "tên dài hơn", "a.b", ".."] {
+        for ext in &exts {
+            for name in [format!("{stem}.{ext}"), format!("{stem}{ext}"), format!("{stem}/{ext}")] {
+                if !name.is_empty() {
+                    all.push(Entry { name, is_dir: false, ..all[0].clone() });
+                    add(&mut ix, &mut all, usize::MAX);
+                }
+            }
+        }
+    }
+    let mut e = LocalEngine::with_threads(ix, 1);
+    for ext in &exts[1..] {
+        for query in [format!("ext:{ext}"), format!("ext:{ext};zz"), format!("!ext:{ext}")] {
+            check(&mut e, &all, &query, 50);
+        }
+    }
+}
+
+/// Một ký tự được tìm bằng bảng riêng, không phải trong vùng tên.
+#[test]
+fn every_single_character_equals_the_naive_scan() {
+    let mut r = Rng(11);
+    let (ix, mut all) = build(&mut r, 1500);
+    let mut e = LocalEngine::with_threads(ix, 1);
+    for _ in 0..2 {
+        for c in ('0'..='9').chain('a'..='z').chain("._- đơảß日".chars().filter(|c| *c != ' ')) {
+            for query in [format!("{c}"), format!("{c} a"), format!("*{c}*"), format!("{c} !1")] {
+                // `g a` là tìm trên web.
+                if matches!(parse(&query, &CLOCK), Ok(Input::Files(_))) {
+                    check(&mut e, &all, &query, 50);
+                }
+            }
+        }
+        mutate(&mut r, e.index_mut(), &mut all);
+    }
+}
+
+/// Điểm cộng của mục hay mở phải tới đúng mục, kể cả mục vừa đổi tên (được xét sai thứ tự).
+#[test]
+fn boosts_reach_exactly_their_entries() {
+    let mut r = Rng(21);
+    let (ix, mut all) = build(&mut r, 1500);
+    let mut e = LocalEngine::with_threads(ix, 1);
+    mutate(&mut r, e.index_mut(), &mut all);
+    let boosts: Vec<(EntryId, u16)> = e.index().ids().filter(|id| id % 7 == 3).map(|id| (id, 1 + id as u16)).collect();
+    for text in ["a", "hoa", "1", "hoa | bao"] {
+        let Ok(Input::Files(q)) = parse(text, &CLOCK) else { panic!("{text}") };
+        let scores = |e: &mut LocalEngine, boosts: &[(EntryId, u16)]| {
+            let mut hits = e.search(&Request { boosts, ..Request::new(&q, usize::MAX) }).unwrap().hits;
+            hits.sort_by_key(|h| h.id);
+            hits.into_iter().map(|h| (h.id, h.score)).collect::<Vec<_>>()
+        };
+        let mut want = scores(&mut e, &[]);
+        for (id, score) in &mut want {
+            *score += boosts.iter().find(|b| b.0 == *id).map_or(0, |b| i32::from(b.1));
+        }
+        assert_eq!(scores(&mut e, &boosts), want, "{text}");
+    }
+}

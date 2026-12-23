@@ -78,6 +78,21 @@ fn measure() {
         report(&format!("Gõ `{first}` đến khi danh sách hiện"), answered);
     }
     report("Win+Space đến khi gõ được", shown);
+    // Phần của Windows trong các số trên: từ lúc gửi phím đến khi chữ vào ô nhập.
+    let mut typed = Vec::new();
+    for _ in 0..ROUNDS {
+        press(&[VK_LWIN, VK_SPACE]);
+        w.wait_visible(true);
+        w.wait_focus();
+        std::thread::sleep(Duration::from_millis(30));
+        let started = Instant::now();
+        write("a");
+        assert!(w.eventually(|| w.text() == "a"));
+        typed.push(started.elapsed());
+        press(&[VK_LWIN, VK_SPACE]);
+        w.wait_visible(false);
+    }
+    report("Gõ `a` đến khi chữ vào ô nhập", typed);
     for (text, name) in [("windows update", "tim"), ("loai:anh size:>100kb", "loc"), ("size:abc", "loi"), ("", "trong")]
     {
         press(&[VK_LWIN, VK_SPACE]);

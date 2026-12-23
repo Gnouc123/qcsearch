@@ -300,12 +300,13 @@ impl Job<'_> {
     fn single(&self, plan: &Plan, range: Range<usize>, top: &mut Top, keep: bool) -> (usize, Vec<EntryId>) {
         let mut ids = Vec::new();
         let mut count = 0;
+        let mut boosts = Boosts::new(self.request.boosts);
         self.visit(plan, range, |id, name| {
             count += 1;
             if keep {
                 ids.push(id);
             }
-            if let Some(score) = plan.score(self.index, id, name, self.boost(id), top.floor()) {
+            if let Some(score) = plan.score(self.index, id, name, boosts.of(id), top.floor()) {
                 top.push((score, self.index.mtime(id), Reverse(id)));
             }
         });
@@ -319,9 +320,10 @@ impl Job<'_> {
     /// Truy vấn có `|`: một mục khớp nhiều phương án chỉ tính một lần, lấy điểm cao nhất.
     fn several(&self, plans: &[Plan], range: Range<usize>, top: &mut Top) -> usize {
         let mut found = Vec::new();
+        let mut boosts = Boosts::new(self.request.boosts);
         for plan in plans {
             self.visit(plan, range.clone(), |id, name| {
-                let score = plan.score(self.index, id, name, self.boost(id), None).unwrap_or(i32::MIN);
+                let score = plan.score(self.index, id, name, boosts.of(id), None).unwrap_or(i32::MIN);
                 found.push((id, Reverse(score)));
             });
         }
@@ -346,7 +348,7 @@ impl Job<'_> {
             return;
         }
         if let Some(driver) = &plan.driver {
-            ix.names().find_all(driver, range.clone(), |id, name| {
+            ix.names().find_all(driver, plan.letters, range.clone(), |id, name| {
                 if plan.holds(ix, id, name, true) {
                     found(id, name);
                 }
@@ -367,12 +369,30 @@ impl Job<'_> {
             }
         }
     }
+}
 
-    fn boost(&self, id: EntryId) -> u16 {
-        let boosts = self.request.boosts;
-        if boosts.is_empty() {
-            return 0;
+/// Tra điểm cộng. Các mục được hỏi hầu như theo mã tăng dần nên chỉ việc đi tới.
+struct Boosts<'a> {
+    list: &'a [(EntryId, u16)],
+    /// Mọi phần tử trước vị trí này có mã nhỏ hơn mã vừa hỏi.
+    at: usize,
+}
+
+impl<'a> Boosts<'a> {
+    fn new(list: &'a [(EntryId, u16)]) -> Self {
+        Self { list, at: 0 }
+    }
+
+    fn of(&mut self, id: EntryId) -> u16 {
+        if self.at > 0 && self.list[self.at - 1].0 >= id {
+            self.at = 0;
         }
-        boosts.binary_search_by_key(&id, |b| b.0).map_or(0, |i| boosts[i].1)
+        while let Some((next, boost)) = self.list.get(self.at) {
+            if *next >= id {
+                return if *next == id { *boost } else { 0 };
+            }
+            self.at += 1;
+        }
+        0
     }
 }

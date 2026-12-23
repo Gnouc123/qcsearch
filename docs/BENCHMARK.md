@@ -1,5 +1,34 @@
 # Số đo hiệu năng
 
+## Tìm chữ đầu tiên (0.8.0)
+
+**Chưa có số đo trên máy của người dùng.** Hai nơi đo: máy ảo Linux 4 nhân (3 luồng tìm) và máy ảo Windows của GitHub Actions (2 nhân, 1 luồng tìm).
+
+**Linux, cùng một máy, trước và sau khi sửa** (`qc-bench`, 1 triệu mục giả lập, ms):
+
+| Câu | p50 trước | p50 sau | p95 trước | p95 sau |
+|---|---:|---:|---:|---:|
+| `a` | 6,6 | 4,3 | 7,4 | 5,4 |
+| `e` | 6,7 | 4,1 | 7,6 | 5,1 |
+| `*1*` | 5,5 | 2,3 | 6,0 | 2,7 |
+| `loai:tailieu` | 10,5 | 8,8 | 11,6 | 9,9 |
+| Gõ từng chữ, mọi câu | 1,2 | 1,1 | 6,4 | 3,8 |
+
+Trên máy này mọi câu trong bộ đo đều dưới 10 ms (p95). Đổi lại, chỉ mục tăng từ 45,8 lên 49,6 MB, nạp bản lưu từ 33 lên 54 ms.
+
+**Windows, dịch vụ thật, 1,46 triệu mục.** Máy GitHub cấp mỗi lần nhanh chậm khác nhau nên không so trực tiếp được giữa các lần chạy; ghi cả hai:
+
+| p95 (ms), mục tiêu 20 | [Lần 1](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51272942744) | [Lần 2](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51299398693) |
+|---|---:|---:|
+| Gõ `a` đến khi danh sách hiện | 36,3 | 18,1 |
+| Gõ `h` | 27,8 | 15,6 |
+| Gõ `e` | 36,6 | 22,9 |
+| Gõ `1` | 27,9 | 16,9 |
+
+Chỉ tiêu 20 ms vì vậy **chưa đạt chắc chắn trên máy 2 nhân**. Truy vấn trong lõi khi gõ từng chữ ở lần 1 có p95 10,0 ms (mục tiêu 10); `loai:tailieu` vẫn chậm nhất, p95 27,0 ms. RAM dịch vụ 78 đến 79 MB (trước là 73 MB, mục tiêu 100).
+
+Dịch vụ bị tắt ngang: Windows tự chạy lại và sẵn sàng tìm sau 5,2 đến 5,3 giây.
+
 ## Ứng dụng và lịch sử (0.5.0)
 
 **Đo ở đâu:** máy ảo Windows của GitHub Actions (2 nhân ảo), bản release, [lần chạy 51257513079](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51257513079). Chưa đo trên máy của người dùng.

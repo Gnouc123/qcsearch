@@ -16,6 +16,7 @@
 ## Chỉ mục
 
 - **Tên file:** lưu bản bỏ dấu của mọi tên trong một vùng liền nhau để quét. Tên gốc không lưu lại nguyên bản nếu chỉ khác chữ hoa: chỉ lưu 1 bit mỗi ký tự. Tên có dấu mới lưu thêm nguyên bản. Khác gợi ý ở SPEC 6.3 (lưu thêm bản không dấu) nhưng cùng mục đích và tốn ít RAM hơn.
+- **Tìm một ký tự bằng bảng riêng** (`letters` trong `names.rs`): mỗi tên có một số 32 bit cho biết nó chứa những chữ cái nào, nên câu chỉ có một ký tự không phải đọc vùng tên. Tốn 4 byte mỗi file. Chọn cách này vì phím đầu tiên là lúc chậm nhất, và SPEC đặt phản hồi trước RAM. Bảng được dựng lại khi nạp nên định dạng snapshot không đổi. Đã thử quét từng tên bằng phép so 8 byte một lần: chậm hơn cách cũ nên bỏ.
 - **Không có cột đuôi file** (khác gợi ý SPEC 6.2): đọc đuôi từ tên đủ nhanh và bớt 2 MB.
 - **Đổi tên:** tên cũ bị xóa tại chỗ, tên mới nằm tạm bên ngoài; sau 8.192 lần thì gộp lại.
 - **Mã file đã xóa được dùng lại**, để file tạm sinh ra liên tục không làm RAM phình. Mã thư mục không dùng lại vì mục con có thể còn trỏ tới.
