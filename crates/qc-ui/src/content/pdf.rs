@@ -7,7 +7,6 @@ use std::marker::PhantomData;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
-use std::sync::OnceLock;
 
 use qc_service::security::wide;
 use windows_sys::Win32::Storage::IndexServer::{
@@ -19,13 +18,12 @@ use windows_sys::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CLSIDFromString, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
     STGM_READ, STGM_SHARE_DENY_NONE,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END,
 };
 use windows_sys::Win32::UI::Shell::SHCreateStreamOnFileEx;
-use windows_sys::core::{GUID, HRESULT, PCWSTR};
+use windows_sys::core::{GUID, HRESULT};
 
 use super::Sink;
 
@@ -35,8 +33,6 @@ const IID_PERSIST_STREAM: GUID = GUID::from_u128(0x00000109_0000_0000_c000_00000
 const BUFFER: usize = 4096;
 /// Chống bộ lọc hỏng trả lời mãi không hết.
 const MAX_CHUNKS: usize = 1_000_000;
-
-type LoadIFilter = unsafe extern "system" fn(PCWSTR, *mut c_void, *mut *mut c_void) -> HRESULT;
 
 type Query = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
 type Count = unsafe extern "system" fn(*mut c_void) -> u32;
@@ -104,40 +100,14 @@ fn check(code: HRESULT) -> io::Result<()> {
     if code < 0 { Err(io::Error::from_raw_os_error(code)) } else { Ok(()) }
 }
 
-/// Chỉ nạp thư viện khi có PDF cần đọc, để không tốn RAM lúc bình thường.
-fn load_ifilter() -> Option<LoadIFilter> {
-    static FOUND: OnceLock<Option<LoadIFilter>> = OnceLock::new();
-    *FOUND.get_or_init(|| {
-        // SAFETY: tên kết thúc bằng 0; chỉ tìm trong System32; thư viện không bao giờ bị gỡ ra;
-        // hàm có đúng kiểu đã khai trong tài liệu của Windows.
-        unsafe {
-            let library = LoadLibraryExW(wide("query.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
-            if library.is_null() {
-                return None;
-            }
-            let f = GetProcAddress(library, c"LoadIFilter".as_ptr().cast())?;
-            Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, LoadIFilter>(f))
-        }
-    })
-}
-
-/// Để Windows tự chọn và nạp bộ lọc.
-fn by_windows(path: &[u16]) -> io::Result<Object> {
-    let load = load_ifilter().ok_or(io::ErrorKind::Unsupported)?;
-    let mut out = null_mut();
-    // SAFETY: đường dẫn kết thúc bằng 0; `out` là nơi nhận.
-    let code = unsafe { load(path.as_ptr(), null_mut(), &mut out) };
-    Object::take(code, out)?.cast(&IID_IFILTER)
-}
-
-/// Tự tìm bộ lọc trong registry và đưa file cho nó dưới dạng luồng: nhiều bộ lọc không nhận đường dẫn.
-fn by_stream(path: &[u16]) -> io::Result<Object> {
+/// Tự tìm bộ lọc trong registry và đưa file cho nó dưới dạng luồng. Hàm `LoadIFilter` của Windows
+/// chỉ đưa đường dẫn, mà bộ lọc PDF có sẵn không nhận đường dẫn.
+fn open(path: &[u16]) -> io::Result<Object> {
     let class = filter_class().ok_or(io::ErrorKind::Unsupported)?;
     let (mut made, mut stream) = (null_mut(), null_mut());
     // SAFETY: `made` là nơi nhận.
     let code = unsafe { CoCreateInstance(&class, null_mut(), CLSCTX_INPROC_SERVER, &IID_IFILTER, &mut made) };
     let filter = Object::take(code, made)?;
-    eprintln!("CHẨN ĐOÁN đã tạo bộ lọc");
     // SAFETY: đường dẫn kết thúc bằng 0; `stream` là nơi nhận.
     let code = unsafe {
         SHCreateStreamOnFileEx(path.as_ptr(), STGM_READ | STGM_SHARE_DENY_NONE, 0, 0, null_mut(), &mut stream)
@@ -186,12 +156,7 @@ fn class_value(key: &str) -> Option<String> {
 /// Phải gọi trong luồng đang có [`Quiet`], vì cần COM.
 pub fn read(path: &Path, sink: Sink) -> io::Result<()> {
     let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let filter = by_windows(&path)
-        .or_else(|e| {
-            eprintln!("CHẨN ĐOÁN LoadIFilter: {e}");
-            by_stream(&path)
-        })
-        .inspect_err(|e| eprintln!("CHẨN ĐOÁN by_stream: {e}"))?;
+    let filter = open(&path)?;
     // SAFETY: đối tượng đã nhận là IFilter.
     let table = unsafe { &**filter.0.cast::<*const FilterTable>() };
     let flags = IFILTER_INIT_CANON_PARAGRAPHS
@@ -204,13 +169,10 @@ pub fn read(path: &Path, sink: Sink) -> io::Result<()> {
     check(unsafe { (table.init)(filter.0, flags as u32, 0, null(), &mut extra) })?;
     let mut buffer = vec![0u16; BUFFER];
     let mut empty = true;
-    eprintln!("CHẨN ĐOÁN init xong");
     for _ in 0..MAX_CHUNKS {
         let mut chunk = STAT_CHUNK::default();
         // SAFETY: `chunk` là nơi nhận.
-        let code = unsafe { (table.get_chunk)(filter.0, &mut chunk) };
-        eprintln!("CHẨN ĐOÁN chunk {code:x} flags {} break {}", chunk.flags, chunk.breakType);
-        match code {
+        match unsafe { (table.get_chunk)(filter.0, &mut chunk) } {
             FILTER_E_END_OF_CHUNKS if empty => return Err(io::ErrorKind::InvalidData.into()),
             FILTER_E_END_OF_CHUNKS => return Ok(()),
             // Phần nhúng không đọc được thì bỏ qua, đọc tiếp phần sau.
@@ -233,7 +195,6 @@ pub fn read(path: &Path, sink: Sink) -> io::Result<()> {
                 break;
             }
             let text = String::from_utf16_lossy(&buffer[..(len as usize).min(BUFFER)]);
-            eprintln!("CHẨN ĐOÁN text {code:x} {text:?}");
             empty &= text.trim().is_empty();
             if sink(&text).is_break() {
                 return Ok(());

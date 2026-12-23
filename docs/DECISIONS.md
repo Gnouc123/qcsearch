@@ -75,5 +75,5 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - Chờ 300 ms sau phím cuối mới bắt đầu, để không đọc ổ đĩa theo từng phím. Tìm tên file không bị chờ.
 - Hai luồng đọc chạy ở chế độ nền của Windows (nhường CPU và ổ đĩa).
 - File Office: chỉ giải nén tối đa 200 MB mỗi file. Bảng tính: tìm cả số trong ô, theo dạng Excel lưu (ngày tháng là số nên không tìm được theo ngày).
-- PDF: dùng bộ lọc có sẵn của Windows, chỉ nạp khi gặp PDF đầu tiên. PDF không có chữ được tính là "không đọc được".
+- PDF: dùng bộ lọc mà máy đang đăng ký (có sẵn trong Windows), chỉ nạp khi gặp PDF đầu tiên. Đưa file dưới dạng luồng, vì hàm `LoadIFilter` của Windows không dùng được bộ lọc có sẵn (đã thử, báo lỗi E_NOINTERFACE). PDF không có chữ được tính là "không đọc được".
 - File chữ không rõ bảng mã: UTF-8 nếu hợp lệ, không thì Windows-1258. Chưa hỗ trợ phông cũ VNI, TCVN3 (.VnTime).
