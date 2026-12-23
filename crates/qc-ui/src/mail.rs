@@ -4,6 +4,7 @@
 use std::io;
 use std::sync::Mutex;
 
+use qc_core::dictionary::Entry;
 use qc_core::protocol::Response;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -24,6 +25,10 @@ pub enum Event {
     Answer(Response),
     /// Tin từ lượt tìm nội dung mang số này.
     Progress(u32, Progress),
+    /// Kết quả tra từ điển mang số này; `None` nếu không có file từ điển.
+    Words(u32, Option<Vec<Entry>>),
+    /// Gợi ý từ web cho câu mang số này.
+    Suggestions(u32, Vec<String>),
     /// Danh sách ứng dụng mới.
     Apps(Vec<App>),
     Icon(IconKey, Option<Icon>),

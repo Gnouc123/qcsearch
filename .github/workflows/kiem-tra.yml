@@ -18,7 +18,14 @@ jobs:
         run: cargo test -p qc-ui --test open --test start_menu -- --ignored --nocapture --test-threads 1
       - name: Win+Space khi đang dùng chương trình khác
         run: cargo test -p qc-ui --test win_space -- --ignored
+      - name: Gợi ý web thật (địa chỉ không chính thức nên hỏng thì chỉ báo)
+        continue-on-error: true
+        run: cargo test -p qc-ui --test web -- --ignored --nocapture
       - run: cargo build --release
+      - name: Tạo file từ điển
+        run: |
+          cargo run --release -p qc-core --example tao_tu_dien -- tu-dien target/release/tu-dien.qcd
+          Copy-Item tu-dien/GIAY-PHEP.txt target/release/
       - name: Thử trên ổ NTFS ảo và cài dịch vụ
         shell: pwsh
         run: |
@@ -31,7 +38,7 @@ jobs:
             if ($b.target.name -eq 'qc_service') { Copy-Item $b.executable thu/pipe-quyen.exe }
             if ($b.target.name -eq 'real_service') { Copy-Item $b.executable thu/real_service.exe }
           }
-          Copy-Item target/release/qcsearch-svc.exe, target/release/qcsearch.exe thu/
+          Copy-Item target/release/qcsearch-svc.exe, target/release/qcsearch.exe, target/release/tu-dien.qcd thu/
           $env:QC_PICTURES = (New-Item -ItemType Directory anh).FullName
           ./scripts/thu-tren-windows.ps1 -Tests thu -Service
       - name: Đo tốc độ lõi với 1 triệu file giả lập
@@ -63,3 +70,5 @@ jobs:
           path: |
             target/release/qcsearch.exe
             target/release/qcsearch-svc.exe
+            target/release/tu-dien.qcd
+            target/release/GIAY-PHEP.txt

@@ -12,7 +12,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, GetClie
 use crate::content::needle::Snippet;
 use crate::format::{date, size, split_path};
 use crate::history::Past;
-use crate::view::{Line, ROWS};
+use crate::view::{Line, ROWS, Symbol};
 
 /// Kích thước ở 96 DPI.
 pub const WIDTH: i32 = 680;
@@ -279,7 +279,14 @@ impl Canvas<'_> {
         };
         let (path, hit, snippet) = match row.line {
             Line::App(a) => return app(&a.name),
-            Line::Offer(label) => return sentence(0xE721, label),
+            Line::Offer(c) | Line::Card(c) if c.note.is_empty() => return sentence(symbol(c.symbol), &c.main),
+            Line::Offer(c) | Line::Card(c) => {
+                let side = RECT { left: area.left + px(MARGIN), right: area.left + px(MARGIN + ICON), ..area };
+                self.text(&[symbol(c.symbol)], side, &look.symbol, colors.dim, DT_CENTER);
+                let wide = |r: RECT| RECT { right, ..words(r) };
+                self.text(&utf16(&c.main), wide(upper), &look.name, colors.text, DT_LEFT | DT_END_ELLIPSIS);
+                return self.text(&utf16(&c.note), wide(lower), &look.small, colors.dim, DT_LEFT | DT_END_ELLIPSIS);
+            }
             // Ký hiệu đồng hồ quay ngược.
             Line::Past(Past::Query(text)) => return sentence(0xE81C, text),
             Line::Past(Past::Opened(item, last)) => {
@@ -313,6 +320,16 @@ impl Canvas<'_> {
         if hit.mtime > 0 {
             self.text(&utf16(&date(hit.mtime, utc_offset)), details(lower), &look.small, colors.dim, DT_RIGHT);
         }
+    }
+}
+
+/// Mã trong font Segoe MDL2 Assets.
+fn symbol(s: Symbol) -> u16 {
+    match s {
+        Symbol::Search => 0xE721,
+        Symbol::Web => 0xE774,
+        Symbol::Calculator => 0xE8EF,
+        Symbol::Dictionary => 0xE82D,
     }
 }
 

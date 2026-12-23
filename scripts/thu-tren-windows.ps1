@@ -76,6 +76,8 @@ try {
                     if ($info.CompanyName -ne 'Trương Quốc Cường') { throw "KHÔNG ĐẠT: sai tên tác giả '$($info.CompanyName)' trong $file" }
                 }
                 Write-Host 'ĐẠT: tên tác giả trong hai file .exe'
+                if (-not (Test-Path "$env:ProgramFiles\QCsearch\tu-dien.qcd")) { throw 'KHÔNG ĐẠT: thiếu file từ điển trong bản đã cài' }
+                Write-Host 'ĐẠT: có file từ điển'
                 $ui = Start-Process $installed '--startup' -PassThru
                 Start-Sleep -Seconds 5
                 if ($ui.HasExited) { throw 'KHÔNG ĐẠT: giao diện tự thoát' }

@@ -3,10 +3,11 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 
 use qc_service::security::wide;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
+use windows_sys::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL};
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW,
     RegGetValueW, RegSetKeyValueW,
@@ -56,6 +57,14 @@ fn read_number(key: &str, name: &str) -> Option<u32> {
 /// Giao diện sáng hay tối của Windows.
 pub fn is_dark() -> bool {
     read_number(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0)
+}
+
+/// Dấu thập phân đang chọn trong Windows, để số được chép dán đúng vào Excel.
+pub fn decimal_mark() -> char {
+    let mut text = [0u16; 4];
+    // SAFETY: tên rỗng là người dùng hiện tại; `text` là nơi nhận, độ dài đúng như đã báo.
+    let n = unsafe { GetLocaleInfoEx(null(), LOCALE_SDECIMAL, text.as_mut_ptr(), text.len() as i32) };
+    if n > 1 && text[0] == u16::from(b'.') { '.' } else { ',' }
 }
 
 pub fn hotkey() -> Hotkey {

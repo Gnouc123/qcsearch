@@ -164,3 +164,28 @@ pub fn save_picture(w: &Window, name: &str) {
     file.extend(pixels);
     std::fs::write(std::path::Path::new(&folder).join(format!("{name}.bmp")), file).unwrap();
 }
+
+/// Chữ đang có trong bộ nhớ tạm, trống nếu không đọc được.
+pub fn clipboard() -> String {
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    // SAFETY: vùng nhớ của bộ nhớ tạm là chuỗi kết thúc bằng 0, chỉ đọc khi bộ nhớ tạm đang mở.
+    unsafe {
+        if OpenClipboard(null_mut()) == 0 {
+            return String::new();
+        }
+        let mut text = Vec::new();
+        let memory = GetClipboardData(CF_UNICODETEXT);
+        let mut at = if memory.is_null() { null() } else { GlobalLock(memory).cast_const().cast::<u16>() };
+        if !at.is_null() {
+            while *at != 0 {
+                text.push(*at);
+                at = at.add(1);
+            }
+            GlobalUnlock(memory);
+        }
+        CloseClipboard();
+        String::from_utf16_lossy(&text)
+    }
+}

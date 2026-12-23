@@ -94,3 +94,25 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Gợi ý từ lịch sử** (SPEC mục 4) làm bằng cách xếp mục hay mở lên trước, không thêm dòng riêng.
 - Tắt lịch sử thì thôi ghi thêm; phần đã ghi vẫn còn cho đến khi bấm xóa hết.
 - **Xếp hạng file** nằm trong dịch vụ, nên mỗi lần cửa sổ hiện, giao diện gửi đường dẫn các mục hay mở (tối đa 500) qua pipe. Dịch vụ chỉ giữ trong RAM của kết nối đó. Tìm lại chỗ của chúng mỗi lần hiện vì Word, Excel khi lưu sẽ thay file cũ bằng file mới.
+
+## Máy tính và đổi đơn vị
+
+- **Đứng trên cùng và có ngay**, không chờ dịch vụ. Vì Enter sẽ chép kết quả thay vì mở file, những chữ trông như tên file không được tính: `2023-2024`, `23/12/2026`, số có số 0 đứng đầu, `can 2`. Thêm dấu cách (`2024 - 2020`) thì tính.
+- **`200 + 10%` là 220**, như máy tính bỏ túi. Dòng giải thích ghi rõ "10% của 200".
+- **Góc tính theo độ.** Dòng giải thích ghi `sin(30°)`.
+- **Hàng nghìn ngăn bằng khoảng trắng** khi hiện, vì dấu chấm và dấu phẩy khi gõ lại có thể là dấu thập phân. Số được chép không có ngăn cách và dùng dấu thập phân đang chọn trong Windows, để dán đúng vào Excel.
+- `MB`, `mb`, `Mb` đều là megabyte (10^6 byte); `MiB` là 2^20 byte. Bit phải gõ đủ chữ.
+- Gallon và fl oz theo hệ Mỹ. Tháng và năm không có vì độ dài không cố định; sào, công không có vì mỗi vùng một khác.
+
+## Từ điển
+
+- **Dữ liệu:** FVDP Anh-Việt và FVDP/OVDP Việt-Anh, giấy phép GPL phiên bản 2 ghi ngay trong dữ liệu. SPEC yêu cầu người dùng duyệt nguồn; người dùng đã nhắn cứ làm tiếp không cần hỏi, nên nguồn được chọn theo tiêu chí giấy phép rõ ràng nhất. Không dùng bản 387.000 mục của OVDP vì phần "chuyên ngành" thêm vào không ghi nguồn.
+- **Hệ quả của GPL:** ai nhận file từ điển cũng có quyền nhận dữ liệu gốc (`tu-dien/`). Dùng cá nhân thì không phải làm gì. Nếu sau này phát hành công khai, giữ nguyên `GIAY-PHEP.txt` và kèm dữ liệu gốc.
+- **Repo chỉ chứa hai file chữ**; file nhị phân tạo lúc đóng gói (`tao_tu_dien.rs`), khoảng 19 MB.
+- Tra ở luồng nền: file được ánh xạ vào bộ nhớ nên lần đầu có thể phải chờ ổ đĩa.
+
+## Tìm trên web
+
+- Dòng "Tìm trên web" chỉ có khi câu tìm không có bộ lọc. Enter bấm sớm, trước khi thấy kết quả, không bao giờ mở web hay nhận lời mời khác.
+- Gợi ý không gửi cookie, và không hỏi khi chữ có dấu `\` (đường dẫn).
+- Địa chỉ gợi ý nằm trong `web.rs`, không phải API chính thức nên có thể ngừng hoạt động.

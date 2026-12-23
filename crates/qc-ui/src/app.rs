@@ -40,7 +40,8 @@ use crate::link::Link;
 use crate::lru::Lru;
 use crate::mail::{Event, Mailbox, WM_MAIL};
 use crate::view::{Action, How, Line, ROWS, View};
-use crate::{settings, setup, start_menu};
+use crate::web::Engine;
+use crate::{clipboard, lookup, settings, setup, start_menu};
 
 /// Tên tin nhắn để tiến trình khác yêu cầu QCsearch hiện cửa sổ hoặc thoát.
 pub const SHOW: &str = "QCsearch.Show";
@@ -53,6 +54,9 @@ const RETRY_MS: u32 = 1000;
 const CONTENT_TIMER: usize = 2;
 /// Tìm trong nội dung chỉ bắt đầu khi đã ngừng gõ chừng này, để không đọc ổ đĩa theo từng phím.
 const CONTENT_MS: u32 = 300;
+const SUGGEST_TIMER: usize = 3;
+/// Chỉ hỏi gợi ý web khi đã ngừng gõ chừng này.
+const SUGGEST_MS: u32 = 200;
 const ICONS: usize = 128;
 
 const MENU_OPEN: usize = 1;
@@ -78,6 +82,10 @@ pub struct Options {
     pub folders: Vec<String>,
     /// Lấy danh sách ứng dụng. Chạy trên luồng riêng, gọi lại khi có ứng dụng được cài hay gỡ.
     pub apps: fn() -> Vec<Program>,
+    /// File từ điển. Không có file thì chỉ mất tính năng này.
+    pub dictionary: Option<PathBuf>,
+    /// Lấy gợi ý từ web. Chạy trên luồng riêng.
+    pub suggest: fn(Engine, &str) -> Vec<String>,
     /// File lịch sử; `None` thì chỉ nhớ đến khi thoát.
     pub history: Option<PathBuf>,
     /// Có ghi thêm vào lịch sử không.
@@ -117,6 +125,8 @@ struct App {
     icons: RefCell<Icons>,
     mail: Arc<Mailbox>,
     link: Link,
+    lookup: mpsc::Sender<(u32, String)>,
+    suggest: fn(Engine, &str) -> Vec<String>,
     /// Bắt đầu lượt mới là hủy lượt đọc file đang chạy.
     scans: CancelToken,
     act: Act,
@@ -168,6 +178,8 @@ pub fn run(options: Options) -> io::Result<()> {
         look: RefCell::new(Look::new(96, settings::is_dark())),
         icons: RefCell::new(Icons { known: Lru::new(ICONS), wanted: Vec::new(), ask }),
         link: Link::new(options.pipe, Arc::clone(&mail)),
+        lookup: lookup::start(options.dictionary, Arc::clone(&mail)),
+        suggest: options.suggest,
         mail,
         scans: CancelToken::default(),
         act: options.act,
@@ -257,7 +269,7 @@ fn create_edit(instance: HINSTANCE, window: HWND) -> io::Result<HWND> {
             return Err(io::Error::last_os_error());
         }
         SendMessageW(edit, EM_SETLIMITTEXT, 1000, 0);
-        SendMessageW(edit, EM_SETCUEBANNER, 1, wide("Tìm file, thư mục, ứng dụng").as_ptr() as isize);
+        SendMessageW(edit, EM_SETCUEBANNER, 1, wide("Tìm file, ứng dụng, hoặc gõ phép tính").as_ptr() as isize);
         Ok(edit)
     }
 }
@@ -335,6 +347,7 @@ impl App {
             self.read_text();
         }
         self.view.borrow_mut().forget_drives();
+        self.view.borrow_mut().set_decimal(settings::decimal_mark());
         let usage = self.view.borrow_mut().usage(now());
         self.send(Some(usage));
         if !self.view.borrow().is_connected() {
@@ -378,6 +391,7 @@ impl App {
         unsafe {
             KillTimer(self.window, TIMER);
             KillTimer(self.window, CONTENT_TIMER);
+            KillTimer(self.window, SUGGEST_TIMER);
             ShowWindow(self.window, SW_HIDE);
         }
     }
@@ -444,7 +458,7 @@ impl App {
                 Line::App(a) => Some(IconKey::of_path(&a.path, false)),
                 Line::File(hit, _) => Some(IconKey::of(hit)),
                 Line::Past(Past::Opened(item, _)) => Some(IconKey::of_path(&item.path, item.is_dir)),
-                Line::Past(Past::Query(_)) | Line::Offer(_) => None,
+                Line::Past(Past::Query(_)) | Line::Offer(_) | Line::Card(_) => None,
             };
             Row { icon: key.and_then(|k| icons.get(k)), line, selected: i == view.selected() }
         });
@@ -481,13 +495,22 @@ impl App {
         }
         let request = self.view.borrow_mut().typed(&text);
         self.send(request);
+        if let Some(word) = self.view.borrow_mut().take_lookup() {
+            _ = self.lookup.send(word);
+        }
         let pause = self.view.borrow().is_typing_content();
+        let suggest = self.view.borrow().wants_suggestions().is_some();
         // SAFETY: cửa sổ còn sống cùng `self`. Đặt lại đồng hồ sau mỗi phím.
         unsafe {
             if pause {
                 SetTimer(self.window, CONTENT_TIMER, CONTENT_MS, None);
             } else {
                 KillTimer(self.window, CONTENT_TIMER);
+            }
+            if suggest {
+                SetTimer(self.window, SUGGEST_TIMER, SUGGEST_MS, None);
+            } else {
+                KillTimer(self.window, SUGGEST_TIMER);
             }
         }
         self.update();
@@ -513,6 +536,11 @@ impl App {
                 self.save_history();
             }
             match event {
+                Event::Words(id, found) => {
+                    let action = self.view.borrow_mut().words(id, found);
+                    self.act(action);
+                }
+                Event::Suggestions(id, list) => self.view.borrow_mut().suggestions(id, list),
                 Event::Apps(apps) => self.view.borrow_mut().set_apps(apps),
                 Event::Connected => {
                     let usage = self.view.borrow_mut().usage(now());
@@ -571,6 +599,14 @@ impl App {
         self.update();
     }
 
+    fn ask_suggestions(&self) {
+        // SAFETY: cửa sổ còn sống cùng `self`.
+        unsafe { KillTimer(self.window, SUGGEST_TIMER) };
+        let Some((id, engine, text)) = self.view.borrow().wants_suggestions() else { return };
+        let (suggest, mail) = (self.suggest, Arc::clone(&self.mail));
+        std::thread::spawn(move || mail.post(Event::Suggestions(id, suggest(engine, &text))));
+    }
+
     fn tick(&self) {
         if !self.view.borrow().is_connected() {
             self.link.connect();
@@ -593,6 +629,15 @@ impl App {
                 SendMessageW(self.edit, EM_SETSEL, end, end as isize);
             }
             self.read_text();
+            return;
+        }
+        if let Action::Copy(text) = &action {
+            if let Err(e) = clipboard::copy(self.window, text) {
+                self.view.borrow_mut().notice(format!("Không chép được: {e}"));
+                self.update();
+            } else {
+                self.hide();
+            }
             return;
         }
         // SAFETY: không nhận con trỏ. Phải gọi khi cửa sổ này còn ở trên cùng, để ứng dụng sắp mở được lên trước.
@@ -829,6 +874,7 @@ impl App {
             WM_HOTKEY => self.toggle(),
             WM_MAIL => self.read_mail(),
             WM_TIMER if w == CONTENT_TIMER => self.start_content(),
+            WM_TIMER if w == SUGGEST_TIMER => self.ask_suggestions(),
             WM_TIMER => self.tick(),
             WM_PAINT => self.paint(),
             WM_ERASEBKGND => return Some(1),
