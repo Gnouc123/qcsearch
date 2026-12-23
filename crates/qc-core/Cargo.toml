@@ -8,5 +8,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+crc32fast = "1.5.6"
 memchr = "2.8.4"
 unicode-normalization = "0.1.26"

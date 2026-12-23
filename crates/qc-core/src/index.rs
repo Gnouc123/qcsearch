@@ -1,8 +1,10 @@
 //! Chỉ mục tên file trong RAM: các mảng liền nhau, không cấp phát riêng cho từng file.
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::{self, Read, Write};
 
 use crate::names::{Names, push_tight};
+use crate::store::{Loader, Saver, corrupt};
 use crate::text::fold_wtf8;
 
 /// Vị trí của một mục trong chỉ mục. Không đổi khi file được đổi tên hay di chuyển.
@@ -191,6 +193,11 @@ impl Index {
         self.flags.get(id as usize).is_some_and(|f| f & DELETED == 0)
     }
 
+    /// Mọi mục đang có.
+    pub fn ids(&self) -> impl Iterator<Item = EntryId> + '_ {
+        (0..self.capacity() as EntryId).filter(|id| self.contains(*id))
+    }
+
     /// Tên gốc dạng WTF-8.
     pub fn name(&self, id: EntryId) -> Vec<u8> {
         let mut out = Vec::new();
@@ -248,6 +255,57 @@ impl Index {
         self.mtimes[id as usize]
     }
 
+    /// Ghi toàn bộ chỉ mục. Gộp các tên đang nằm ngoài vùng chính trước khi ghi.
+    pub fn save<W: Write>(&mut self, out: &mut Saver<W>) -> io::Result<()> {
+        self.refresh();
+        if !self.moved.is_empty() || self.garbage > 0 {
+            self.compact();
+        }
+        self.names.save(out)?;
+        out.array(&self.parents)?;
+        out.array(&self.sizes)?;
+        out.array(&self.mtimes)?;
+        out.array(&self.flags)?;
+        let (ids, sizes): (Vec<u32>, Vec<u64>) = self.big_sizes.iter().unzip();
+        out.array(&ids)?;
+        out.array(&sizes)
+    }
+
+    /// Nạp chỉ mục do [`Index::save`] ghi. Dữ liệu mâu thuẫn trả về lỗi.
+    pub fn load<R: Read>(from: &mut Loader<R>) -> io::Result<Self> {
+        let names = Names::load(from)?;
+        let parents: Vec<u32> = from.array()?;
+        let sizes: Vec<u32> = from.array()?;
+        let mtimes: Vec<u32> = from.array()?;
+        let mut flags: Vec<u8> = from.array()?;
+        let (big_ids, big): (Vec<u32>, Vec<u64>) = (from.array()?, from.array()?);
+        let n = names.len();
+        if [parents.len(), sizes.len(), mtimes.len(), flags.len()] != [n; 4] || big_ids.len() != big.len() {
+            return Err(corrupt("các mảng lệch nhau"));
+        }
+        if parents.iter().any(|p| *p != NO_PARENT && *p as usize >= n) {
+            return Err(corrupt("thư mục cha sai"));
+        }
+        let big_sizes: HashMap<_, _> = big_ids.into_iter().zip(big).collect();
+        if sizes.iter().enumerate().any(|(i, s)| *s == BIG && !big_sizes.contains_key(&(i as u32))) {
+            return Err(corrupt("thiếu dung lượng"));
+        }
+        // Mã thư mục đã xóa cũng dùng lại được nếu không còn mục nào trỏ tới.
+        let mut used = vec![false; n];
+        let mut live = 0;
+        for (f, p) in flags.iter_mut().zip(&parents) {
+            *f &= DIR | DELETED | NOISY;
+            if *f & DELETED == 0 {
+                live += 1;
+                if *p != NO_PARENT {
+                    used[*p as usize] = true;
+                }
+            }
+        }
+        let free = (0..n as u32).rev().filter(|i| flags[*i as usize] & DELETED != 0 && !used[*i as usize]).collect();
+        Ok(Self { names, parents, sizes, big_sizes, mtimes, flags, free, live, ..Self::default() })
+    }
+
     /// Số byte RAM các mảng đang giữ.
     pub fn heap_bytes(&self) -> usize {
         let moved: usize = self.moved.values().map(|m| m.fold.len() + m.original.len() + 48).sum();
@@ -291,7 +349,7 @@ impl Index {
     }
 
     /// Thư mục cha. Gốc ổ đĩa trả về chính nó.
-    pub(crate) fn parent(&self, id: EntryId) -> Option<EntryId> {
+    pub fn parent(&self, id: EntryId) -> Option<EntryId> {
         Some(self.parents[id as usize]).filter(|p| *p != NO_PARENT)
     }
 
@@ -389,6 +447,10 @@ impl Index {
         if self.moved.len() <= MAX_MOVED && !wasteful {
             return;
         }
+        self.compact();
+    }
+
+    fn compact(&mut self) {
         let mut names = Names::with_capacity_of(&self.names);
         let mut at = 0;
         for i in 0..self.names.len() {

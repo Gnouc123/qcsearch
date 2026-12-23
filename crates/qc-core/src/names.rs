@@ -10,10 +10,12 @@
 //! Phần lưu thêm nằm nối tiếp trong `extra`. Chỉ ghi vị trí cho mỗi [`STRIDE`] mục,
 //! các mục ở giữa được tính bằng cách cộng dồn.
 
+use std::io::{self, Read, Write};
 use std::ops::Range;
 
 use memchr::memmem::Finder;
 
+use crate::store::{Loader, Saver, corrupt};
 use crate::text::fold_wtf8;
 
 pub(crate) const PLAIN: u8 = 0;
@@ -187,6 +189,37 @@ impl Names {
         }
         bytes.fill(ERASED);
         end - start
+    }
+
+    pub fn save<W: Write>(&self, out: &mut Saver<W>) -> io::Result<()> {
+        out.array(&self.fold)?;
+        out.array(&self.starts)?;
+        out.array(&self.extra)
+    }
+
+    /// Nạp và kiểm tra để mọi hàm khác không thể đọc ra ngoài mảng.
+    pub fn load<R: Read>(from: &mut Loader<R>) -> io::Result<Self> {
+        let mut names = Self { fold: from.array()?, starts: from.array()?, extra: from.array()?, extra_at: Vec::new() };
+        let ends = names.starts.iter().skip(1).map(|s| *s as usize).chain([names.fold.len()]);
+        let tight = names.starts.first().is_none_or(|s| *s == 0);
+        if !tight || names.starts.iter().zip(ends).any(|(s, end)| *s as usize >= end || end > names.fold.len()) {
+            return Err(corrupt("vị trí tên sai"));
+        }
+        let mut at = 0;
+        names.extra_at.reserve_exact(names.len().div_ceil(STRIDE));
+        for i in 0..names.len() {
+            if i.is_multiple_of(STRIDE) {
+                names.extra_at.push(at as u32);
+            }
+            if names.fold[names.end(i)] == RAW && at + 2 > names.extra.len() {
+                return Err(corrupt("tên gốc sai"));
+            }
+            at += names.extra_len(i, at);
+            if at > names.extra.len() {
+                return Err(corrupt("tên gốc sai"));
+            }
+        }
+        Ok(names)
     }
 
     pub fn shrink(&mut self) {
