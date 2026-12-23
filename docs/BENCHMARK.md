@@ -2,7 +2,26 @@
 
 ## Giai đoạn 2 và 3: đọc ổ và dịch vụ (v0.2.0, 23/12/2026)
 
-**Chưa có số đo nào trên Windows thật.** Đo trên cùng máy ảo Linux như Giai đoạn 1 (4 nhân ảo, 15 GB RAM), bản release.
+### Trên Windows thật
+
+**Đo ở đâu:** máy ảo Windows của GitHub Actions (`windows-latest`, bản 10.0.26100, 2 nhân ảo), bản release, [lần chạy 51225738235](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51225738235). Dịch vụ giữ 1.461.901 mục của ba ổ (C, D và ổ ảo). Máy này yếu hơn mức SPEC đặt ra (4 nhân), và chưa phải máy của người dùng.
+
+| Chỉ tiêu (SPEC mục 3) | Mục tiêu | Đo được | Đạt? |
+|---|---|---|---|
+| RAM dịch vụ (private working set), 1 triệu file | ≤ 100 MB | 72,4 MB với 1,46 triệu mục | Đạt |
+| CPU khi rảnh | xấp xỉ 0% | 0,16% của một nhân, đo 10 giây | Đạt |
+| File mới xuất hiện | ≤ 1 giây | chậm nhất 264 ms trong 20 lần, trên ổ ảo | Đạt |
+| Khởi động lại từ snapshot | ≤ 2 giây | 576 ms, gồm cả dừng và lưu | Đạt |
+| Truy vấn trong engine khi gõ, p95, 1 triệu mục giả lập | ≤ 10 ms | 13,7 ms (chỉ 1 luồng tìm vì máy có 2 nhân) | **Chưa đạt trên máy này**; máy Linux 4 nhân đạt |
+| Hỏi qua dịch vụ, dữ liệu thật | ≤ 20 ms (tính cả giao diện) | 0,3 đến 16,1 ms, 5 truy vấn × 5 lần | Trong mức, chưa tính giao diện |
+
+- Quét lần đầu: khoảng 10 giây cho 1,46 triệu mục, tính cả ba ổ.
+- Chỉ mục khớp hoàn toàn với ổ ảo sau khi tạo, đổi tên, chuyển, xóa 10.000 file, sau khi nạp snapshot, và sau khi nhật ký bị xóa.
+- Tài khoản khác không nối được vào dịch vụ; gỡ cài đặt sạch.
+
+### Trên Linux
+
+Cùng máy ảo như Giai đoạn 1 (4 nhân ảo, 15 GB RAM), bản release.
 
 | Việc | Kết quả | Ghi chú |
 |---|---|---|
@@ -11,9 +30,7 @@
 | RAM chỉ mục và bảng mã file, tự tính | 59,3 MB | Tên file trong bộ thử dài hơn bình thường |
 | Snapshot 1 triệu mục giả lập (45,6 MB) | ghi 48 ms, nạp 30 ms | Chưa tính bảng mã file và thời gian ổ cứng |
 
-Đã chạy trong Wine (giả lập Windows): cài, hỏi, cài đè, gỡ dịch vụ. Wine không hỗ trợ giới hạn đặc quyền và quyền của pipe, nên hai phần này chưa được kiểm chứng.
-
-Cần đo trên Windows bằng `scripts/thu-tren-windows.ps1`: thời gian quét, độ trễ cập nhật, RAM và CPU khi rảnh của dịch vụ, khởi động lại từ snapshot.
+Chưa đo: máy của người dùng, và thời gian chạy lâu dài (nhiều ngày).
 
 ## Giai đoạn 1: lõi tìm kiếm (v0.1.0, 23/12/2026)
 

@@ -50,5 +50,5 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - Snapshot ghi sau khi quét, khi dừng, và mỗi khi nhật ký đi thêm 16 MB. Không có đồng hồ hẹn giờ.
 - Cập nhật được gộp 250 ms một lần.
 - Pipe có 4 chỗ kết nối; mỗi kết nối chỉ trả lời truy vấn mới nhất.
-- Chỉ giữ hai đặc quyền `SeChangeNotifyPrivilege` và `SeManageVolumePrivilege`. Cần xác nhận là đủ trên Windows thật.
+- Chỉ giữ hai đặc quyền `SeChangeNotifyPrivilege` và `SeManageVolumePrivilege`. Đã xác nhận là đủ trên Windows thật.
 - Việc cài và gỡ hiện nằm trong `qcsearch-svc.exe`; khi có `qcsearch.exe` thì giao diện sẽ gọi sang.

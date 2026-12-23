@@ -1,6 +1,6 @@
 # Nhật ký thay đổi
 
-## 0.2.0 (chưa phát hành, chờ thử trên Windows thật)
+## 0.2.0 (23/12/2026)
 
 Giai đoạn 2 và 3: đọc ổ NTFS, dịch vụ nền. Chưa có giao diện.
 
