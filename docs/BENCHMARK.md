@@ -1,5 +1,20 @@
 # Số đo hiệu năng
 
+## Giai đoạn 2 và 3: đọc ổ và dịch vụ (v0.2.0, 23/12/2026)
+
+**Chưa có số đo nào trên Windows thật.** Đo trên cùng máy ảo Linux như Giai đoạn 1 (4 nhân ảo, 15 GB RAM), bản release.
+
+| Việc | Kết quả | Ghi chú |
+|---|---|---|
+| Đọc bảng file 883.708 bản ghi, dựng chỉ mục 824.254 mục | 0,93 giây | Ổ NTFS do ntfs-3g tạo; dữ liệu đã nằm sẵn trong bộ nhớ đệm nên ổ thật sẽ chậm hơn |
+| So với danh sách file thật | Khớp 824.253/824.253, không thừa, không sai | Tên, đường dẫn, dung lượng, ngày sửa file; không tính gốc ổ |
+| RAM chỉ mục và bảng mã file, tự tính | 59,3 MB | Tên file trong bộ thử dài hơn bình thường |
+| Snapshot 1 triệu mục giả lập (45,6 MB) | ghi 48 ms, nạp 30 ms | Chưa tính bảng mã file và thời gian ổ cứng |
+
+Đã chạy trong Wine (giả lập Windows): cài, hỏi, cài đè, gỡ dịch vụ. Wine không hỗ trợ giới hạn đặc quyền và quyền của pipe, nên hai phần này chưa được kiểm chứng.
+
+Cần đo trên Windows bằng `scripts/thu-tren-windows.ps1`: thời gian quét, độ trễ cập nhật, RAM và CPU khi rảnh của dịch vụ, khởi động lại từ snapshot.
+
 ## Giai đoạn 1: lõi tìm kiếm (v0.1.0, 23/12/2026)
 
 **Đo ở đâu:** máy ảo **Linux**, Intel Xeon 2,30 GHz, 4 nhân ảo, 15 GB RAM, rustc 1.97.0, bản release.

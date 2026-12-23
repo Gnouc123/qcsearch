@@ -8,7 +8,9 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use qc_core::engine::{LocalEngine, Request, SearchEngine};
+use qc_core::index::Index;
 use qc_core::query::{Clock, Input, Query, parse};
+use qc_core::store::{Loader, Saver};
 
 const CLOCK: Clock = Clock { now: 1_796_000_000, utc_offset: 7 * 3600 };
 const LIMIT: usize = 50;
@@ -49,6 +51,30 @@ const TYPED: &[&str] = &[
     "a b c",
     "report final !draft",
 ];
+
+/// Ghi chỉ mục ra file tạm rồi nạp lại, như khi dịch vụ khởi động lại.
+fn snapshot(mut engine: LocalEngine) -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::temp_dir().join(format!("qc-bench-{}.tmp", std::process::id()));
+    let start = Instant::now();
+    let mut out = Saver::new(std::io::BufWriter::new(std::fs::File::create(&path)?));
+    engine.index_mut().save(&mut out)?;
+    drop(out.finish()?);
+    let saved = start.elapsed();
+    drop(engine);
+    let size = std::fs::metadata(&path)?.len();
+    let start = Instant::now();
+    let mut from = Loader::new(std::fs::File::open(&path)?, size);
+    Index::load(&mut from)?;
+    from.finish()?;
+    println!(
+        "Snapshot {:.1} MB: ghi {} ms, nạp {} ms",
+        mb(size as usize),
+        saved.as_millis(),
+        start.elapsed().as_millis()
+    );
+    std::fs::remove_file(&path)?;
+    Ok(())
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
@@ -108,6 +134,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let (Some(a), Some(b)) = (before, anonymous_ram()) {
         println!("\nRAM tiến trình sau khi đo xong: {:.1} MB", mb(b - a));
     }
+    snapshot(engine)?;
     Ok(())
 }
 

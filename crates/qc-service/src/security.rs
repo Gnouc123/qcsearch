@@ -149,7 +149,7 @@ impl Permissions {
     /// Chỉ `user` và SYSTEM được nối vào pipe; cấm truy cập qua mạng.
     /// `user` không được tự mở thêm pipe cùng tên (thiếu quyền 0x4) để giả làm dịch vụ.
     pub fn for_pipe(user: &Sid) -> io::Result<Self> {
-        Self::parse(&format!("D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;OW)(A;;0x12019b;;;{})", user.as_str()))
+        Self::parse(&format!("D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;0x12019b;;;{})", user.as_str()))
     }
 
     /// Chỉ SYSTEM và Administrators, áp dụng cho cả file bên trong.

@@ -1,4 +1,4 @@
-//! Named pipe thật: kết nối, hỏi đáp, dừng, và từ chối tài khoản khác.
+//! Named pipe thật: kết nối, hỏi đáp, và dừng.
 #![cfg(windows)]
 
 mod common;
@@ -30,7 +30,8 @@ fn with_server(name: &str, permissions: Permissions, client: impl FnOnce(&str)) 
 }
 
 fn mine() -> Permissions {
-    Permissions::for_pipe(&Sid::current().unwrap()).unwrap()
+    // Dịch vụ thật chạy bằng SYSTEM; ở đây chính tài khoản đang thử phải tạo được pipe.
+    Permissions::parse(&format!("D:P(A;;GA;;;{})", Sid::current().unwrap().as_str())).unwrap()
 }
 
 fn search(c: &Client, id: u32) -> Response {
@@ -72,17 +73,4 @@ fn a_taken_name_is_refused() {
         let stop = Arc::new(Event::new().unwrap());
         assert!(listen(name, &mine(), &catalog(), &stop).is_err());
     });
-}
-
-/// Wine không kiểm tra quyền của pipe, nên chỉ có ý nghĩa trên Windows thật.
-#[test]
-#[ignore = "cần Windows thật"]
-fn other_accounts_are_refused() {
-    // Chỉ cho SYSTEM và một tài khoản không tồn tại.
-    let sddl = "D:P(A;;GA;;;SY)(A;;0x12019b;;;S-1-5-21-1-2-3-1001)";
-    let name = format!(r"\\.\pipe\QCsearch-test-{}-d", std::process::id());
-    let (stop, catalog) = (Arc::new(Event::new().unwrap()), catalog());
-    // Mở thêm pipe cùng tên cũng bị chặn, nên `listen` báo lỗi ở pipe thứ hai; pipe đầu là đủ để thử.
-    assert!(listen(&name, &Permissions::parse(sddl).unwrap(), &catalog, &stop).is_err());
-    let _ = Client::connect(&name).map(|_| panic!("tài khoản lạ nối được"));
 }

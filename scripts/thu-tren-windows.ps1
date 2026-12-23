@@ -1,0 +1,78 @@
+﻿# Thử QCsearch trên ổ NTFS thật của Windows, bằng một ổ ảo tạo rồi xóa. Không đụng tới ổ dữ liệu.
+# Cần chạy bằng quyền admin.
+#   -Tests    thư mục chứa các file .exe đã biên dịch (bài kiểm tra và qcsearch-svc.exe)
+#   -Service  thử thêm việc cài, hỏi và gỡ dịch vụ (dịch vụ sẽ lập chỉ mục mọi ổ NTFS trong lúc thử)
+param([Parameter(Mandatory)][string]$Tests, [switch]$Service)
+$ErrorActionPreference = 'Stop'
+$OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
+
+function DiskPart([string[]]$Lines) {
+    $file = New-TemporaryFile
+    $Lines | Set-Content $file -Encoding ascii
+    $out = diskpart /s $file
+    $code = $LASTEXITCODE
+    Remove-Item $file
+    if ($code -ne 0) { throw "diskpart: $out" }
+}
+
+function Check([string]$What) {
+    if ($LASTEXITCODE -ne 0) { throw "KHÔNG ĐẠT: $What" }
+    Write-Host "ĐẠT: $What"
+}
+
+$vhd = Join-Path $env:TEMP "qcsearch-thu-$PID.vhdx"
+$used = (Get-PSDrive -PSProvider FileSystem).Name
+$letter = 'QRSTUVWXYZ'.ToCharArray() | Where-Object { "$_" -notin $used } | Select-Object -First 1
+if (-not $letter) { throw 'Không còn chữ cái ổ đĩa trống' }
+
+DiskPart "create vdisk file=`"$vhd`" maximum=2048 type=expandable"
+try {
+    DiskPart "select vdisk file=`"$vhd`"", 'attach vdisk', 'create partition primary',
+        'format fs=ntfs quick label=QCTEST', "assign letter=$letter"
+    Set-Content "${letter}:\QCSEARCH-O-THU.txt" 'o thu'
+    $env:QC_TEST_DRIVE = "$letter"
+    & (Join-Path $Tests 'windows_volume.exe') --ignored --nocapture
+    Check 'chỉ mục khớp với ổ thật'
+
+    Get-ChildItem $Tests -Filter 'pipe*.exe' | ForEach-Object {
+        & $_.FullName --include-ignored
+        Check "named pipe ($($_.Name))"
+    }
+
+    if ($Service) {
+        $exe = Join-Path $Tests 'qcsearch-svc.exe'
+        if (Get-Service QCsearch -ErrorAction SilentlyContinue) { throw 'QCsearch đã được cài sẵn, không thử đè lên' }
+        try {
+            & $exe --install
+            Check 'cài dịch vụ'
+            # Chờ quét xong mọi ổ.
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                Start-Sleep -Milliseconds 500
+                $status = & $exe --status
+            } while (($status -match 'Scanning') -and $clock.Elapsed.TotalSeconds -lt 300)
+            $status
+            if (-not $status -or $status -match 'Scanning|Failed') { throw 'KHÔNG ĐẠT: có ổ chưa quét được' }
+            Write-Host "Quét xong sau khoảng $([int]$clock.Elapsed.TotalSeconds) giây"
+            $found = & $exe --query 'QCSEARCH-O-THU'
+            if (-not ($found -match 'QCSEARCH-O-THU.txt')) { throw 'KHÔNG ĐẠT: dịch vụ không tìm thấy file' }
+            Write-Host 'ĐẠT: dịch vụ tìm thấy file'
+            $id = (Get-CimInstance Win32_Service -Filter "Name='QCsearch'").ProcessId
+            $ram = (Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$id").WorkingSetPrivate
+            Write-Host ("RAM dịch vụ (private working set): {0:N1} MB" -f ($ram / 1MB))
+            $cpu = (Get-Process -Id $id).TotalProcessorTime
+            Start-Sleep -Seconds 10
+            $busy = ((Get-Process -Id $id).TotalProcessorTime - $cpu).TotalMilliseconds
+            Write-Host ("CPU khi rảnh: {0:N2}% của một nhân, đo trong 10 giây" -f ($busy / 100))
+        } finally {
+            & $exe --uninstall
+        }
+        $left = @("$env:ProgramFiles\QCsearch", "$env:ProgramData\QCsearch") | Where-Object { Test-Path $_ }
+        if ($left -or (Get-Service QCsearch -ErrorAction SilentlyContinue)) { throw "KHÔNG ĐẠT: gỡ chưa sạch: $left" }
+        Write-Host 'ĐẠT: gỡ sạch'
+    }
+} finally {
+    DiskPart "select vdisk file=`"$vhd`"", 'detach vdisk'
+    Remove-Item $vhd
+}
+Write-Host 'TẤT CẢ ĐẠT'

@@ -176,3 +176,28 @@ impl Client {
         self.0.write_all(bytes, Duration::from_secs(5))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::security::Sid;
+
+    fn attempt(name: &str, allowed: &Sid) -> io::Result<Client> {
+        let name = format!(r"\\.\pipe\QCsearch-quyen-{}-{name}", std::process::id());
+        let _pipe = create(&name, &Permissions::for_pipe(allowed)?, true)?;
+        Client::connect(&name)
+    }
+
+    #[test]
+    fn the_installed_account_may_connect() {
+        attempt("a", &Sid::current().unwrap()).unwrap();
+    }
+
+    /// Wine không kiểm tra quyền của pipe.
+    #[test]
+    #[ignore = "cần Windows thật"]
+    fn other_accounts_are_refused() {
+        let e = attempt("b", &Sid::parse("S-1-5-21-1-2-3-1001").unwrap()).err().expect("tài khoản lạ nối được");
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+    }
+}

@@ -1,0 +1,29 @@
+name: Kiểm tra
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release
+      - name: Thử trên ổ NTFS ảo và cài dịch vụ
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory thu | Out-Null
+          $built = cargo test --release --no-run --message-format=json -p qc-ntfs -p qc-service | ConvertFrom-Json |
+            Where-Object { $_.profile.test -and $_.executable }
+          foreach ($b in $built) {
+            if ($b.target.name -eq 'windows_volume') { Copy-Item $b.executable thu/windows_volume.exe }
+            if ($b.target.name -eq 'pipe') { Copy-Item $b.executable thu/pipe.exe }
+            if ($b.target.name -eq 'qc_service') { Copy-Item $b.executable thu/pipe-quyen.exe }
+          }
+          Copy-Item target/release/qcsearch-svc.exe thu/
+          ./scripts/thu-tren-windows.ps1 -Tests thu -Service

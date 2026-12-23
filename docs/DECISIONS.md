@@ -6,6 +6,8 @@
 |---|---|---|---|
 | `memchr` | 2.8.4 | Unlicense hoặc MIT | Tìm chuỗi bằng SIMD, SPEC mục 6.4 yêu cầu |
 | `unicode-normalization` | 0.1.26 | (MIT hoặc Apache-2.0) và Unicode-3.0 | Đổi giữa dấu dựng sẵn (NFC) và tổ hợp (NFD); tự viết bảng dễ sai |
+| `crc32fast` | 1.5.6 | MIT hoặc Apache-2.0 | Checksum của snapshot |
+| `windows-sys` | 0.101.0 | MIT hoặc Apache-2.0 | Khai báo hàm Windows, do Microsoft phát hành |
 
 `tinyvec` đi kèm `unicode-normalization`. Bộ sinh số ngẫu nhiên và bộ đo được tự viết, không cần thêm crate.
 
@@ -15,8 +17,7 @@
 - **Không có cột đuôi file** (khác gợi ý SPEC 6.2): đọc đuôi từ tên đủ nhanh và bớt 2 MB.
 - **Đổi tên:** tên cũ bị xóa tại chỗ, tên mới nằm tạm bên ngoài; sau 8.192 lần thì gộp lại.
 - **Mã file đã xóa được dùng lại**, để file tạm sinh ra liên tục không làm RAM phình. Mã thư mục không dùng lại vì mục con có thể còn trỏ tới.
-- **Bảng mã file NTFS (FRN)** để sang Giai đoạn 2, khi có dữ liệu thật.
-- Không có khối `unsafe`; trình biên dịch chặn từ cấu hình workspace.
+- `unsafe` bị chặn từ cấu hình workspace; chỉ các file gọi Windows được mở riêng.
 
 ## Cú pháp (những chỗ SPEC chưa nói rõ)
 
@@ -32,3 +33,22 @@
 ## Xếp hạng
 
 Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớp đầu từ, khớp giữa từ. Mục hay mở được cộng tối đa 1,5 bậc. Mục trong `Windows` (ngay dưới gốc ổ), `WinSxS`, `node_modules`, `$Recycle.Bin`, `Temp`, `Tmp` bị trừ 2,5 bậc. Cùng bậc thì tên ngắn trước, rồi mới sửa trước. Khi chỉ gõ bộ lọc hoặc ký tự đại diện: mới nhất trước.
+
+## Đọc ổ NTFS
+
+- **Tự viết phần đọc bảng file** thay vì dùng `ntfs-reader`: cần đọc theo khối để ít tốn RAM, và cần chạy được trên Linux để thử.
+- **Nhật ký USN chỉ cho biết file nào đổi.** Trạng thái thật (tên, thư mục, dung lượng) luôn đọc lại từ bản ghi của file. Nhờ vậy xử lý lặp lại hay sai thứ tự vẫn ra kết quả đúng.
+- **Thay đổi chưa xuống đĩa:** sau khi quét, đọc lại mọi file đã đổi trong 5 phút trước lúc quét, vì Windows có thể còn giữ chúng trong bộ nhớ đệm. Khoảng 5 phút là ước lượng dư, chưa đo.
+- **Mỗi ổ một chỉ mục riêng.** Quét lại một ổ không ảnh hưởng ổ khác, và vẫn tìm được trên chỉ mục cũ.
+- **Bật nhật ký USN (32 MB) nếu ổ chưa có.** Đây là thay đổi duy nhất QCsearch làm trên ổ; không đụng tới file của người dùng. Gỡ cài đặt không tắt nhật ký vì phần mềm khác có thể đang dùng.
+- File nội bộ của NTFS (`$MFT`, `$Extend`...) không đưa vào chỉ mục.
+- **Ngày sửa của thư mục** chỉ đúng lúc quét: Windows không ghi nhật ký cho thư mục khi file bên trong đổi.
+- Danh sách ổ chỉ đọc khi dịch vụ khởi động. Ổ gắn thêm sau đó cần khởi động lại dịch vụ.
+
+## Dịch vụ
+
+- Snapshot ghi sau khi quét, khi dừng, và mỗi khi nhật ký đi thêm 16 MB. Không có đồng hồ hẹn giờ.
+- Cập nhật được gộp 250 ms một lần.
+- Pipe có 4 chỗ kết nối; mỗi kết nối chỉ trả lời truy vấn mới nhất.
+- Chỉ giữ hai đặc quyền `SeChangeNotifyPrivilege` và `SeManageVolumePrivilege`. Cần xác nhận là đủ trên Windows thật.
+- Việc cài và gỡ hiện nằm trong `qcsearch-svc.exe`; khi có `qcsearch.exe` thì giao diện sẽ gọi sang.
