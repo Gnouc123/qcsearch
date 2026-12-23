@@ -81,13 +81,18 @@ function Test-AbruptStop([string]$Exe, [string]$Top) {
     Start-Service QCsearch
     do { $status = & $Exe --status 2>$null } while (-not $status)
     if (-not ($status -match 'Scanning')) { throw "KHÔNG ĐẠT: quét xong trước khi kịp tắt: $status" }
-    Stop-Abruptly
-    & $Exe --start
-    Check 'lệnh chạy lại dịch vụ'
-    # Windows tự chạy lại sau 60 giây ở lần tắt thứ hai, nên phải xem lệnh trên có thật sự chạy nó ngay không.
-    Start-Sleep -Seconds 1
-    $id = Get-ServiceProcess
-    if (-not $id -or -not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { throw 'KHÔNG ĐẠT: báo đã chạy lại nhưng dịch vụ chưa chạy' }
+    # Windows chỉ tự chạy lại sau 60 giây kể từ lần tắt thứ hai, nên phải xem lệnh --start có thật sự chạy nó ngay
+    # không. Làm nhiều lần vì trong chốc lát sau khi tiến trình chết, Windows còn tưởng nó đang chạy.
+    foreach ($round in 1..8) {
+        Stop-Abruptly
+        & $Exe --start | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'KHÔNG ĐẠT: lệnh chạy lại dịch vụ' }
+        Start-Sleep -Seconds 1
+        $id = Get-ServiceProcess
+        if (-not $id -or -not (Get-Process -Id $id -ErrorAction SilentlyContinue)) {
+            throw "KHÔNG ĐẠT: lần $round, báo đã chạy lại nhưng dịch vụ chưa chạy"
+        }
+    }
     Write-Host 'ĐẠT: dịch vụ chạy lại ngay'
     Wait-Ready $Exe
     Check-Files $Exe $present $absent 'quét lại đủ sau khi bị tắt lúc đang quét'
