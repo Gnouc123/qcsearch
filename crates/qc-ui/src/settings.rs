@@ -55,7 +55,7 @@ pub fn is_dark() -> bool {
 }
 
 pub fn hotkey() -> Hotkey {
-    read_number(KEY, HOTKEY).and_then(Hotkey::from_u32).unwrap_or(Hotkey::AltSpace)
+    read_number(KEY, HOTKEY).and_then(Hotkey::from_u32).unwrap_or(Hotkey::WinSpace)
 }
 
 pub fn set_hotkey(h: Hotkey) -> io::Result<()> {

@@ -8,6 +8,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_SPACE,
 };
 
+use crate::hook;
+
 pub const HOTKEY_ID: i32 = 1;
 
 /// Không có Ctrl+Space vì đó là phím bật/tắt của VNIME.
@@ -17,10 +19,11 @@ pub enum Hotkey {
     AltSpace = 0,
     CtrlAltSpace = 1,
     AltQ = 2,
+    WinSpace = 3,
 }
 
 impl Hotkey {
-    pub const ALL: [Self; 3] = [Self::AltSpace, Self::CtrlAltSpace, Self::AltQ];
+    pub const ALL: [Self; 4] = [Self::WinSpace, Self::AltSpace, Self::CtrlAltSpace, Self::AltQ];
 
     pub fn from_u32(n: u32) -> Option<Self> {
         Self::ALL.into_iter().find(|h| *h as u32 == n)
@@ -31,6 +34,7 @@ impl Hotkey {
             Self::AltSpace => "Alt+Space",
             Self::CtrlAltSpace => "Ctrl+Alt+Space",
             Self::AltQ => "Alt+Q",
+            Self::WinSpace => "Win+Space",
         }
     }
 
@@ -40,6 +44,7 @@ impl Hotkey {
             Self::AltSpace => (MOD_ALT, VK_SPACE),
             Self::CtrlAltSpace => (MOD_CONTROL | MOD_ALT, VK_SPACE),
             Self::AltQ => (MOD_ALT, u16::from(b'Q')),
+            Self::WinSpace => return hook::start(window),
         };
         // SAFETY: cửa sổ do chính luồng này tạo.
         match unsafe { RegisterHotKey(window, HOTKEY_ID, modifiers | MOD_NOREPEAT, u32::from(key)) } {
@@ -49,6 +54,7 @@ impl Hotkey {
     }
 
     pub(crate) fn unregister(window: HWND) {
+        hook::stop();
         // SAFETY: như trên; chưa đăng ký thì lời gọi chỉ báo lỗi.
         unsafe { UnregisterHotKey(window, HOTKEY_ID) };
     }

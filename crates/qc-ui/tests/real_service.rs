@@ -39,7 +39,7 @@ fn measure() {
     let options = Options {
         pipe: PIPE_NAME.into(),
         class: class.clone(),
-        hotkey: Hotkey::AltSpace,
+        hotkey: Hotkey::WinSpace,
         tray: false,
         show: false,
         folders: settings::usual_folders(),
@@ -53,7 +53,7 @@ fn measure() {
         let mut answered = Vec::new();
         for _ in 0..ROUNDS {
             let started = Instant::now();
-            press(&[VK_MENU, VK_SPACE]);
+            press(&[VK_LWIN, VK_SPACE]);
             w.wait_visible(true);
             w.wait_focus();
             shown.push(started.elapsed());
@@ -63,20 +63,20 @@ fn measure() {
             write(first);
             w.wait_height(|h| h > empty);
             answered.push(started.elapsed());
-            press(&[VK_MENU, VK_SPACE]);
+            press(&[VK_LWIN, VK_SPACE]);
             w.wait_visible(false);
         }
         report(&format!("Gõ `{first}` đến khi danh sách hiện"), answered);
     }
-    report("Alt+Space đến khi gõ được", shown);
+    report("Win+Space đến khi gõ được", shown);
     for (text, name) in [("windows update", "tim"), ("loai:anh size:>100kb", "loc"), ("size:abc", "loi"), ("", "trong")]
     {
-        press(&[VK_MENU, VK_SPACE]);
+        press(&[VK_LWIN, VK_SPACE]);
         w.wait_visible(true);
         w.wait_focus();
         write(text);
         save_picture(&w, name);
-        press(&[VK_MENU, VK_SPACE]);
+        press(&[VK_LWIN, VK_SPACE]);
         w.wait_visible(false);
     }
     content(&w);
@@ -102,12 +102,12 @@ fn content(w: &Window) {
     std::thread::sleep(Duration::from_secs(2));
 
     let open = || {
-        press(&[VK_MENU, VK_SPACE]);
+        press(&[VK_LWIN, VK_SPACE]);
         w.wait_visible(true);
         w.wait_focus();
     };
     let close = || {
-        press(&[VK_MENU, VK_SPACE]);
+        press(&[VK_LWIN, VK_SPACE]);
         w.wait_visible(false);
     };
     for kind in ["txt", "docx", "pdf"] {
