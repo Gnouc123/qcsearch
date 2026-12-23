@@ -176,6 +176,57 @@ pub fn as_content_search(input: &str) -> Option<String> {
     (fold(text).chars().count() >= MIN_CONTENT).then(|| format!("nd:\"{text}\"{filters}"))
 }
 
+/// Thêm `filter` (ví dụ `loai:anh`) vào đầu mỗi phương án của câu tìm.
+pub fn narrowed(input: &str, filter: &str) -> String {
+    let one = |side: &str| if side.is_empty() { String::new() } else { format!("{filter} {side}") };
+    let sides: Vec<String> = sides(input, |_| true).iter().map(|s| one(s)).collect();
+    if sides.iter().all(String::is_empty) { filter.to_owned() } else { sides.join(" | ") }
+}
+
+/// Thay bộ lọc cùng loại với `filter` trong câu tìm. Giá trị trống (`ext:`) nghĩa là chỉ bỏ bộ lọc cũ.
+pub fn with_filter(input: &str, filter: &str) -> String {
+    let (name, value) = filter.split_once(':').unwrap_or((filter, ""));
+    let kept = sides(input, |w| w.filter.as_deref().is_none_or(|f| family(f) != family(name)));
+    if value.is_empty() {
+        return kept.join(" | ");
+    }
+    kept.iter().map(|side| format!("{side} {filter}").trim_start().to_owned()).collect::<Vec<_>>().join(" | ")
+}
+
+/// Hai tên của cùng một bộ lọc.
+fn family(filter: &str) -> &str {
+    match filter {
+        "type" => "loai",
+        "date" => "ngay",
+        "content" => "nd",
+        other => other,
+    }
+}
+
+/// Các phương án của câu tìm, đúng như đã gõ, chỉ giữ những chữ `keep` đồng ý.
+fn sides(input: &str, keep: impl Fn(&Word) -> bool) -> Vec<String> {
+    let mut sides = vec![String::new()];
+    for token in tokenize(input) {
+        match token {
+            Token::Or => sides.push(String::new()),
+            Token::Word(mut w) if keep(&w) => {
+                // Ngoặc kép chưa đóng sẽ nuốt mất phần được thêm vào sau.
+                if w.raw.matches('"').count() % 2 == 1 {
+                    w.raw.push('"');
+                }
+                if let Some(side) = sides.last_mut() {
+                    if !side.is_empty() {
+                        side.push(' ');
+                    }
+                    *side += &w.raw;
+                }
+            }
+            Token::Word(_) => {}
+        }
+    }
+    sides
+}
+
 /// Tìm nội dung cần ít nhất chừng này ký tự.
 pub const MIN_CONTENT: usize = 2;
 

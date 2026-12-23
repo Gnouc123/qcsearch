@@ -53,7 +53,6 @@ fn the_window_works_from_the_keyboard() {
             *keep.lock().unwrap() = Some(*c);
             Ok(())
         }),
-        tray: false,
         show: false,
         folders: Vec::new(),
         apps: || vec![App::new("Khác Biệt".into(), KHAC_BIET.into())],
@@ -176,6 +175,37 @@ fn the_window_works_from_the_keyboard() {
         press(&[VK_DOWN]);
         press(&[VK_RETURN]);
         assert_eq!(next(), Action::Browse(Engine::Google.search_url("thời tiết hà nội")));
+        w.wait_visible(false);
+
+        // Tab đổi mục, Shift+Tab lùi lại; chưa gõ gì thì mục Ứng dụng liệt kê tất cả.
+        open();
+        save_picture(&w, "trong");
+        press(&[VK_TAB]);
+        w.wait_height(|h| h == empty + ROW);
+        save_picture(&w, "muc-ung-dung");
+        press(&[VK_SHIFT, VK_TAB]);
+        w.wait_height(|h| h == empty);
+        press(&[VK_SHIFT, VK_TAB]);
+        write("thời tiết");
+        w.wait_height(|h| h >= empty + 3 * ROW);
+        press(&[VK_CONTROL, u16::from(b'A')]);
+        save_picture(&w, "boi-den");
+        press(&[VK_RETURN]);
+        assert_eq!(next(), Action::Browse(Engine::Google.search_url("thời tiết")));
+        w.wait_visible(false);
+
+        // Bấm chuột vào mục Thư mục, vẫn giữ chữ đang gõ. Esc xóa chữ, về mục Tất cả, rồi mới ẩn.
+        open();
+        write("hoa");
+        w.wait_height(|h| h > empty);
+        w.click_at(388, 72);
+        w.wait_height(|h| h == empty);
+        assert_eq!(w.text(), "hoa");
+        save_picture(&w, "muc-thu-muc");
+        press(&[VK_ESCAPE]);
+        press(&[VK_ESCAPE]);
+        assert!(w.eventually(|| w.text().is_empty()) && w.is_visible());
+        press(&[VK_ESCAPE]);
         w.wait_visible(false);
 
         // Mũi tên lên khi ô trống: xem lại lịch sử, xóa một mục, mở lại một mục.

@@ -264,3 +264,27 @@ fn content_candidates_are_readable_files_in_the_usual_folders() {
     assert_eq!(content_candidates(&files("nd:abc !path:cu"), &folders).alternatives.len(), 2);
     assert_eq!(content_candidates(&files("nd:abc"), &[]).alternatives.len(), 1);
 }
+
+#[test]
+fn filters_can_be_added_and_replaced_without_typing_them() {
+    use qc_core::query::{narrowed, with_filter};
+    for (text, want) in [
+        ("", "loai:anh"),
+        ("  ", "loai:anh"),
+        ("hoa", "loai:anh hoa"),
+        ("hoa | \"a | b", "loai:anh hoa | loai:anh \"a | b\""),
+        ("a |", "loai:anh a | "),
+    ] {
+        assert_eq!(narrowed(text, "loai:anh"), want, "{text}");
+    }
+    for (text, filter, want) in [
+        ("", "ext:pdf", "ext:pdf"),
+        ("hoa ext:doc x", "ext:pdf", "hoa x ext:pdf"),
+        ("hoa date:homnay", "ngay:homqua", "hoa ngay:homqua"),
+        ("a | b size:1mb", "size:>1gb", "a size:>1gb | b size:>1gb"),
+        ("hoa path:\"D:\\Kho A\" ext:pdf", "path:", "hoa ext:pdf"),
+        ("\"hoa don", "ext:pdf", "\"hoa don\" ext:pdf"),
+    ] {
+        assert_eq!(with_filter(text, filter), want, "{text}");
+    }
+}

@@ -26,6 +26,9 @@ const HOTKEY: &str = "Hotkey";
 const HISTORY: &str = "History";
 const ENGINE: &str = "WebEngine";
 const SUGGEST: &str = "WebSuggest";
+const TRAY: &str = "TrayIcon";
+const INSIDE: &str = "SearchInside";
+const BLUR: &str = "Blur";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const NAME: &str = "QCsearch";
 
@@ -81,11 +84,26 @@ pub struct Choices {
     pub suggest: bool,
     /// Ghi thêm vào lịch sử.
     pub history: bool,
+    /// Hiện biểu tượng cạnh đồng hồ.
+    pub tray: bool,
+    /// Khi tìm mọi thứ thì tìm cả chữ bên trong file.
+    pub inside: bool,
+    /// Nền mờ.
+    pub blur: bool,
 }
 
 impl Default for Choices {
     fn default() -> Self {
-        Self { hotkey: Hotkey::WinSpace, startup: true, engine: Engine::Google, suggest: false, history: true }
+        Self {
+            hotkey: Hotkey::WinSpace,
+            startup: true,
+            engine: Engine::Google,
+            suggest: false,
+            history: true,
+            tray: false,
+            inside: true,
+            blur: true,
+        }
     }
 }
 
@@ -98,6 +116,9 @@ pub fn load() -> Choices {
         engine: number(ENGINE).and_then(Engine::from_u32).unwrap_or(or.engine),
         suggest: number(SUGGEST).map_or(or.suggest, |n| n != 0),
         history: number(HISTORY).map_or(or.history, |n| n != 0),
+        tray: number(TRAY).map_or(or.tray, |n| n != 0),
+        inside: number(INSIDE).map_or(or.inside, |n| n != 0),
+        blur: number(BLUR).map_or(or.blur, |n| n != 0),
     }
 }
 
@@ -106,6 +127,9 @@ pub fn save(c: &Choices) -> io::Result<()> {
     write_number(ENGINE, c.engine as u32)?;
     write_number(SUGGEST, u32::from(c.suggest))?;
     write_number(HISTORY, u32::from(c.history))?;
+    write_number(TRAY, u32::from(c.tray))?;
+    write_number(INSIDE, u32::from(c.inside))?;
+    write_number(BLUR, u32::from(c.blur))?;
     if c.startup == starts_with_windows() {
         return Ok(());
     }

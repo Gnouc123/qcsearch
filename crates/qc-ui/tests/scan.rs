@@ -42,7 +42,7 @@ impl Drop for Folder {
 fn run(files: &[FileHit], text: &str) -> Vec<Progress> {
     let all = Mutex::new(Vec::new());
     let ticket = CancelToken::default().begin();
-    scan(files, &Needle::new(text).unwrap(), &ticket, &|p| all.lock().unwrap().push(p));
+    scan(files, &Needle::new(text).unwrap(), MAX_FOUND, &ticket, &|p| all.lock().unwrap().push(p));
     all.into_inner().unwrap()
 }
 
@@ -103,7 +103,7 @@ fn a_cancelled_search_reports_nothing_more() {
     let (token, needle) = (CancelToken::default(), Needle::new("abc").unwrap());
     let ticket = token.begin();
     let count = Mutex::new(0);
-    scan(&files, &needle, &ticket, &|_| {
+    scan(&files, &needle, MAX_FOUND, &ticket, &|_| {
         *count.lock().unwrap() += 1;
         token.begin();
     });

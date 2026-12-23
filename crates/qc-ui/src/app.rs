@@ -12,14 +12,14 @@ use qc_core::engine::CancelToken;
 use qc_core::protocol::{Answer, Ask, Request, Response};
 use qc_service::security::wide;
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, HDC, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, SetBkColor,
-    SetTextColor,
+    GetMonitorInfoW, HDC, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, OPAQUE,
+    RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::SystemServices::MK_LBUTTON;
 use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
-use windows_sys::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETSEL};
+use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_SETLIMITTEXT, EM_SETSEL, EM_UNDO, WM_MOUSELEAVE};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{
@@ -30,8 +30,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::apps::App as Program;
 use crate::content::scan::scan;
-use crate::dialog::{Command, Dialog};
-use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, Frame, INPUT, Look, Row, WIDTH, row_at, scale};
+use crate::dialog::{Command, Dialog, pick_folder};
+use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, EDIT_RIGHT, Frame, INPUT, Look, Row, Spot, WIDTH, scale};
+use crate::glass::Area;
 use crate::history::{self, Past, Saver};
 use crate::hook;
 use crate::hotkey::Hotkey;
@@ -41,7 +42,7 @@ use crate::link::Link;
 use crate::lru::Lru;
 use crate::mail::{Event, Mailbox, WM_MAIL};
 use crate::settings::Choices;
-use crate::view::{Action, How, Line, ROWS, View};
+use crate::view::{Action, How, Line, ROWS, Scope, View};
 use crate::web::Engine;
 use crate::{clipboard, lookup, settings, setup, start_menu};
 
@@ -61,12 +62,57 @@ const CONTENT_MS: u32 = 300;
 const SUGGEST_TIMER: usize = 3;
 /// Chỉ hỏi gợi ý web khi đã ngừng gõ chừng này.
 const SUGGEST_MS: u32 = 200;
+const INSIDE_TIMER: usize = 4;
+/// Tìm mọi thứ chỉ đọc nội dung file khi đã ngừng gõ lâu hơn: người dùng chưa chắc đã cần.
+const INSIDE_MS: u32 = 700;
 const ICONS: usize = 128;
 
 const MENU_OPEN: usize = 1;
 const MENU_SETTINGS: usize = 2;
 const MENU_UNINSTALL: usize = 3;
 const MENU_QUIT: usize = 4;
+const MENU_FOLDER: usize = 5;
+const MENU_CLEAR: usize = 6;
+/// Mục đầu tiên của [`FILTERS`].
+const MENU_FILTERS: usize = 100;
+
+/// Menu của nút lọc: tên nhóm, rồi tên và bộ lọc của từng mục.
+type Group = (&'static str, &'static [(&'static str, &'static str)]);
+const FILTERS: &[Group] = &[
+    (
+        "Ngày sửa",
+        &[
+            ("Hôm nay", "ngay:homnay"),
+            ("Hôm qua", "ngay:homqua"),
+            ("7 ngày qua", "ngay:7ngay"),
+            ("30 ngày qua", "ngay:30ngay"),
+            ("365 ngày qua", "ngay:365ngay"),
+            ("Bất kỳ", "ngay:"),
+        ],
+    ),
+    (
+        "Dung lượng",
+        &[
+            ("Dưới 1 MB", "size:<1mb"),
+            ("Trên 10 MB", "size:>10mb"),
+            ("Trên 100 MB", "size:>100mb"),
+            ("Trên 1 GB", "size:>1gb"),
+            ("Bất kỳ", "size:"),
+        ],
+    ),
+    (
+        "Kiểu file",
+        &[
+            ("PDF", "ext:pdf"),
+            ("Word", "ext:doc;docx"),
+            ("Excel", "ext:xls;xlsx;csv"),
+            ("PowerPoint", "ext:ppt;pptx"),
+            ("File nén", "ext:zip;rar;7z"),
+            ("Chương trình", "ext:exe;msi"),
+            ("Bất kỳ", "ext:"),
+        ],
+    ),
+];
 
 /// Ghi lại các lựa chọn cho lần chạy sau.
 pub type Save = Arc<dyn Fn(&Choices) -> io::Result<()> + Send + Sync>;
@@ -81,7 +127,6 @@ pub struct Options {
     pub choices: Choices,
     /// Ghi lại các lựa chọn khi người dùng bấm Lưu ở Cài đặt.
     pub save: Save,
-    pub tray: bool,
     /// Hiện cửa sổ ngay khi chạy.
     pub show: bool,
     /// Nơi tìm trong nội dung khi người dùng không gõ `path:`.
@@ -146,7 +191,12 @@ struct App {
     wheel: Cell<i32>,
     /// Vị trí chuột lần trước, để bỏ qua tin nhắn di chuột khi chuột không hề động.
     mouse: Cell<(i32, i32)>,
-    tray: bool,
+    /// Nút chuột đang chỉ vào.
+    hot: Cell<Option<Spot>>,
+    /// Ô nhập đang vẽ vào bộ đệm có sẵn nền, nên không được tô nền riêng.
+    printing: Cell<bool>,
+    /// Biểu tượng cạnh đồng hồ đang có.
+    tray: Cell<bool>,
     show_message: u32,
     quit_message: u32,
     settings_message: u32,
@@ -199,7 +249,9 @@ pub fn run(options: Options) -> io::Result<()> {
         dirty: Cell::new(false),
         wheel: Cell::new(0),
         mouse: Cell::new((0, 0)),
-        tray: options.tray,
+        hot: Cell::new(None),
+        printing: Cell::new(false),
+        tray: Cell::new(false),
         show_message: message(SHOW),
         quit_message: message(QUIT),
         settings_message: message(SETTINGS),
@@ -240,7 +292,6 @@ fn create_window(instance: HINSTANCE, class: &str) -> io::Result<HWND> {
     unsafe {
         let info = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
-            style: CS_DROPSHADOW,
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
@@ -267,9 +318,6 @@ fn create_window(instance: HINSTANCE, class: &str) -> io::Result<HWND> {
         if window.is_null() {
             return Err(io::Error::last_os_error());
         }
-        // Bo góc trên Windows 11; Windows 10 bỏ qua.
-        let corner = DWMWCP_ROUND;
-        DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&raw const corner).cast(), 4);
         Ok(window)
     }
 }
@@ -284,7 +332,6 @@ fn create_edit(instance: HINSTANCE, window: HWND) -> io::Result<HWND> {
             return Err(io::Error::last_os_error());
         }
         SendMessageW(edit, EM_SETLIMITTEXT, 1000, 0);
-        SendMessageW(edit, EM_SETCUEBANNER, 1, wide("Tìm file, ứng dụng, hoặc gõ phép tính").as_ptr() as isize);
         Ok(edit)
     }
 }
@@ -308,6 +355,7 @@ fn use_choices(view: &mut View, c: &Choices) {
     view.keep_history(c.history);
     view.set_engine(c.engine);
     view.suggest_always(c.suggest);
+    view.look_inside(c.inside);
 }
 
 /// Các phím đang giữ cho biết muốn mở kiểu nào.
@@ -335,18 +383,15 @@ impl App {
     fn start(&self, show: bool) {
         self.link.connect();
         self.restyle(96);
-        if self.tray {
-            self.add_tray_icon();
-        }
         let taken = self.choices.get().hotkey.register(self.window).is_err();
+        // Phím mở không dùng được thì biểu tượng là đường vào duy nhất còn lại.
+        self.set_tray(self.choices.get().tray || taken);
         if show || taken {
             self.show(true);
         }
         if taken {
             let name = self.choices.get().hotkey.name();
-            let text = format!(
-                "{name} đang bị phần mềm khác dùng. Bấm chuột phải vào biểu tượng QCsearch cạnh đồng hồ, chọn Cài đặt để đổi phím."
-            );
+            let text = format!("{name} đang bị phần mềm khác dùng. Bấm nút bánh răng, chọn Cài đặt để đổi phím.");
             self.warn(&text);
             self.view.borrow_mut().notice(text);
             self.update();
@@ -365,7 +410,7 @@ impl App {
         if fresh {
             // SAFETY: chuỗi rỗng kết thúc bằng 0.
             unsafe { SetWindowTextW(self.edit, wide("").as_ptr()) };
-            self.read_text();
+            self.look(Scope::All, "");
         }
         self.view.borrow_mut().forget_drives();
         self.view.borrow_mut().set_decimal(settings::decimal_mark());
@@ -384,13 +429,18 @@ impl App {
             GetMonitorInfoW(handle, &mut monitor);
             GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
         }
-        self.restyle(dpi);
         let work = monitor.rcWork;
         let width = scale(WIDTH, dpi).min(work.right - work.left);
         let tallest = scale(draw::height(ROWS), dpi);
         let x = work.left + (work.right - work.left - width) / 2;
         let y = (work.top + (work.bottom - work.top) / 4).min(work.bottom - tallest).max(work.top);
         let height = scale(draw::height(self.view.borrow().len()), dpi);
+        self.restyle(dpi);
+        let was_visible = self.is_visible();
+        if !was_visible {
+            // Chụp màn hình có thể mất vài chục ms. Cửa sổ trong suốt hoàn toàn nhận phím trước, rồi mới lộ ra.
+            draw::veil(self.window);
+        }
         // SAFETY: các handle còn sống cùng `self`.
         unsafe {
             SetWindowPos(self.window, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
@@ -402,7 +452,20 @@ impl App {
             }
             SetFocus(self.edit);
         }
+        if !was_visible {
+            // Cửa sổ đang hiện sẵn thì che mất cảnh phía sau nên giữ cảnh cũ.
+            let mut look = self.look.borrow_mut();
+            if self.choices.get().blur {
+                look.look_through(x, y, width, tallest);
+            } else {
+                look.forget_scene();
+            }
+        }
+        self.place_edit(width, dpi);
+        self.look.borrow().shape(self.window, width, height);
         self.update();
+        // SAFETY: cửa sổ còn sống cùng `self`.
+        unsafe { RedrawWindow(self.window, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW) };
     }
 
     fn hide(&self) {
@@ -413,8 +476,11 @@ impl App {
             KillTimer(self.window, TIMER);
             KillTimer(self.window, CONTENT_TIMER);
             KillTimer(self.window, SUGGEST_TIMER);
+            KillTimer(self.window, INSIDE_TIMER);
             ShowWindow(self.window, SW_HIDE);
         }
+        self.hot.set(None);
+        self.look.borrow_mut().forget_scene();
     }
 
     fn toggle(&self) {
@@ -423,7 +489,8 @@ impl App {
 
     /// Tạo lại font và màu cho `dpi`, đặt lại ô nhập.
     fn restyle(&self, dpi: u32) {
-        let look = Look::new(dpi, settings::is_dark());
+        let mut look = Look::new(dpi, settings::is_dark());
+        look.keep_scene(&mut self.look.borrow_mut());
         let font = look.input_font();
         let old = self.look.replace(look);
         let mut client = RECT::default();
@@ -439,8 +506,13 @@ impl App {
     fn place_edit(&self, width: i32, dpi: u32) {
         let (left, height) = (scale(EDIT_LEFT, dpi), scale(EDIT_HEIGHT, dpi));
         let top = (scale(INPUT, dpi) - height) / 2;
+        let area = Area { left, top, right: (width - scale(EDIT_RIGHT, dpi)).max(left), bottom: top + height };
+        self.look.borrow_mut().place_input(area, width);
         // SAFETY: ô nhập còn sống cùng `self`.
-        unsafe { MoveWindow(self.edit, left, top, (width - left - scale(16, dpi)).max(0), height, 1) };
+        unsafe {
+            MoveWindow(self.edit, left, top, area.right - left, height, 1);
+            InvalidateRect(self.edit, null(), 0);
+        }
     }
 
     /// Vẽ lại sau khi trạng thái đổi.
@@ -460,6 +532,7 @@ impl App {
             let height = scale(draw::height(rows), dpi);
             if height != r.bottom - r.top {
                 let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+                self.look.borrow().shape(self.window, r.right - r.left, height);
                 SetWindowPos(self.window, null_mut(), 0, 0, r.right - r.left, height, keep);
             }
             InvalidateRect(self.window, null(), 0);
@@ -483,8 +556,25 @@ impl App {
             };
             Row { icon: key.and_then(|k| icons.get(k)), line, selected: i == view.selected() }
         });
-        let frame = Frame { rows: rows.collect(), footer: view.footer(), utc_offset: view.utc_offset() };
+        let frame = Frame {
+            rows: rows.collect(),
+            footer: view.footer(),
+            utc_offset: view.utc_offset(),
+            scope: view.scope(),
+            hot: self.hot.get(),
+        };
         draw::paint(self.window, &self.look.borrow(), &frame);
+    }
+
+    fn paint_input(&self) {
+        // SAFETY: ô nhập còn sống cùng `self`.
+        let is_empty = unsafe { GetWindowTextLengthW(self.edit) == 0 };
+        self.printing.set(true);
+        draw::paint_input(self.edit, &self.look.borrow(), is_empty, |dc| {
+            // SAFETY: `edit_proc` là thủ tục gốc của ô nhập; DC còn sống hết lời gọi.
+            unsafe { CallWindowProcW(self.edit_proc, self.edit, WM_PRINTCLIENT, dc as usize, PRF_CLIENT as isize) };
+        });
+        self.printing.set(false);
     }
 
     // ----- Tìm -----
@@ -505,22 +595,48 @@ impl App {
     /// Gửi truy vấn cho chữ đang có trong ô nhập, nếu nó đã đổi.
     fn read_text(&self) {
         self.dirty.set(false);
-        // SAFETY: bộ đệm dài hơn chữ một phần tử cho số 0 cuối, đúng như đã báo.
-        let text = unsafe {
-            let mut buf = vec![0u16; GetWindowTextLengthW(self.edit) as usize + 1];
-            let n = GetWindowTextW(self.edit, buf.as_mut_ptr(), buf.len() as i32);
-            String::from_utf16_lossy(&buf[..n as usize])
-        };
+        let text = self.input_text();
         if text != self.view.borrow().text() {
             self.scans.begin();
         }
         let request = self.view.borrow_mut().typed(&text);
+        self.changed(request);
+    }
+
+    fn input_text(&self) -> String {
+        // SAFETY: bộ đệm dài hơn chữ một phần tử cho số 0 cuối, đúng như đã báo.
+        unsafe {
+            let mut buf = vec![0u16; GetWindowTextLengthW(self.edit) as usize + 1];
+            let n = GetWindowTextW(self.edit, buf.as_mut_ptr(), buf.len() as i32);
+            String::from_utf16_lossy(&buf[..n as usize])
+        }
+    }
+
+    /// Chuyển sang mục khác, và thay chữ trong ô nhập nếu khác.
+    fn look(&self, scope: Scope, text: &str) {
+        if text != self.input_text() {
+            let end = text.encode_utf16().count();
+            // SAFETY: chuỗi kết thúc bằng 0; ô nhập còn sống cùng `self`.
+            unsafe {
+                SetWindowTextW(self.edit, wide(text).as_ptr());
+                SendMessageW(self.edit, EM_SETSEL, end, end as isize);
+            }
+        }
+        self.dirty.set(false);
+        self.scans.begin();
+        let request = self.view.borrow_mut().look(scope, text);
+        self.changed(request);
+    }
+
+    /// Làm những việc phải làm sau khi chữ hoặc mục thay đổi.
+    fn changed(&self, request: Option<Request>) {
         self.send(request);
         if let Some(word) = self.view.borrow_mut().take_lookup() {
             _ = self.lookup.send(word);
         }
         let pause = self.view.borrow().is_typing_content();
         let suggest = self.view.borrow().wants_suggestions().is_some();
+        let inside = self.view.borrow().wants_inside();
         // SAFETY: cửa sổ còn sống cùng `self`. Đặt lại đồng hồ sau mỗi phím.
         unsafe {
             if pause {
@@ -532,6 +648,11 @@ impl App {
                 SetTimer(self.window, SUGGEST_TIMER, SUGGEST_MS, None);
             } else {
                 KillTimer(self.window, SUGGEST_TIMER);
+            }
+            if inside {
+                SetTimer(self.window, INSIDE_TIMER, INSIDE_MS, None);
+            } else {
+                KillTimer(self.window, INSIDE_TIMER);
             }
         }
         self.update();
@@ -618,7 +739,7 @@ impl App {
         let Some(job) = self.view.borrow_mut().take_job() else { return };
         let (ticket, mail) = (self.scans.begin(), Arc::clone(&self.mail));
         std::thread::spawn(move || {
-            scan(&job.files, &job.needle, &ticket, &|p| mail.post(Event::Progress(job.id, p)));
+            scan(&job.files, &job.needle, job.most, &ticket, &|p| mail.post(Event::Progress(job.id, p)));
         });
     }
 
@@ -626,6 +747,17 @@ impl App {
         // SAFETY: cửa sổ còn sống cùng `self`.
         unsafe { KillTimer(self.window, CONTENT_TIMER) };
         let request = self.view.borrow_mut().start_content();
+        self.send(request);
+        self.update();
+    }
+
+    fn start_inside(&self) {
+        let request = self.view.borrow_mut().start_inside();
+        // Chưa có kết quả tìm tên thì đồng hồ gọi lại lần nữa.
+        if !self.view.borrow().wants_inside() {
+            // SAFETY: cửa sổ còn sống cùng `self`.
+            unsafe { KillTimer(self.window, INSIDE_TIMER) };
+        }
         self.send(request);
         self.update();
     }
@@ -652,15 +784,8 @@ impl App {
         if action == Action::None {
             return;
         }
-        if let Action::Type(text) = &action {
-            let end = text.encode_utf16().count();
-            // SAFETY: chuỗi kết thúc bằng 0; ô nhập còn sống cùng `self`.
-            unsafe {
-                SetWindowTextW(self.edit, wide(text).as_ptr());
-                SendMessageW(self.edit, EM_SETSEL, end, end as isize);
-            }
-            self.read_text();
-            return;
+        if let Action::Look(scope, text) = &action {
+            return self.look(*scope, text);
         }
         if let Action::Copy(text) = &action {
             if let Err(e) = clipboard::copy(self.window, text) {
@@ -690,7 +815,11 @@ impl App {
             self.copy_path();
             return true;
         }
-        let known = [VK_RETURN, VK_ESCAPE, VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT, VK_DELETE];
+        if key == VK_OEM_COMMA && is_down(VK_CONTROL) {
+            self.open_settings();
+            return true;
+        }
+        let known = [VK_RETURN, VK_ESCAPE, VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT, VK_DELETE, VK_TAB];
         if !known.contains(&key) {
             return false;
         }
@@ -712,6 +841,10 @@ impl App {
                 }
                 self.save_history();
             }
+            VK_TAB => {
+                let next = self.view.borrow().next_scope(if is_down(VK_SHIFT) { -1 } else { 1 });
+                self.look(next, &self.input_text());
+            }
             VK_DOWN => step(1),
             VK_PRIOR => step(-(ROWS as isize)),
             VK_NEXT => step(ROWS as isize),
@@ -723,15 +856,13 @@ impl App {
                 };
             }
             _ if self.view.borrow_mut().leave_history() => {}
-            // SAFETY: ô nhập còn sống; chuỗi rỗng kết thúc bằng 0.
-            _ => unsafe {
-                if GetWindowTextLengthW(self.edit) == 0 {
-                    self.hide();
-                } else {
-                    SetWindowTextW(self.edit, wide("").as_ptr());
-                    self.read_text();
-                }
-            },
+            // Lần lượt: xóa chữ, về mục Tất cả, rồi ẩn.
+            _ if !self.input_text().is_empty() => {
+                let scope = self.view.borrow().chosen_scope();
+                self.look(scope, "");
+            }
+            _ if self.view.borrow().chosen_scope() != Scope::All => self.look(Scope::All, ""),
+            _ => self.hide(),
         }
         self.update();
         true
@@ -748,12 +879,32 @@ impl App {
         self.update();
     }
 
-    fn mouse_move(&self, y: i32) {
+    fn spot(&self, (x, y): (i32, i32)) -> Option<Spot> {
+        let mut r = RECT::default();
+        // SAFETY: cửa sổ còn sống cùng `self`; `r` là nơi nhận.
+        unsafe { GetClientRect(self.window, &mut r) };
+        self.look.borrow().spot(x, y, r.right)
+    }
+
+    fn mouse_move(&self, at: (i32, i32)) {
         let p = cursor();
         if self.mouse.replace((p.x, p.y)) == (p.x, p.y) {
             return;
         }
-        let Some(row) = row_at(y, self.look.borrow().dpi) else { return };
+        let spot = self.spot(at);
+        let hot = spot.filter(|s| !matches!(s, Spot::Row(_)));
+        if self.hot.replace(hot) != hot {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.window,
+                dwHoverTime: 0,
+            };
+            // SAFETY: `track` khai đúng cỡ.
+            unsafe { TrackMouseEvent(&mut track) };
+            self.update();
+        }
+        let Some(Spot::Row(row)) = spot else { return };
         let moved = {
             let mut v = self.view.borrow_mut();
             let before = v.selected();
@@ -764,12 +915,59 @@ impl App {
         }
     }
 
-    fn click(&self, y: i32) {
-        let dpi = self.look.borrow().dpi;
-        if let Some(row) = row_at(y, dpi) {
-            let action = self.view.borrow_mut().click(row, how());
-            self.act(action);
+    fn click(&self, at: (i32, i32)) {
+        match self.spot(at) {
+            None => {}
+            Some(Spot::Row(row)) => {
+                let action = self.view.borrow_mut().click(row, how());
+                self.act(action);
+            }
+            Some(Spot::Scope(scope)) => self.look(scope, &self.input_text()),
+            Some(Spot::Menu) => self.menu(),
+            Some(Spot::Filter) => self.filter_menu(),
         }
+    }
+
+    /// Chọn bộ lọc bằng chuột; chữ của bộ lọc được viết vào ô nhập để thấy và sửa được.
+    fn filter_menu(&self) {
+        let at = cursor();
+        // SAFETY: menu được tạo và hủy trong khối này, menu con bị hủy cùng menu cha; chuỗi kết thúc bằng 0.
+        let chosen = unsafe {
+            let menu = CreatePopupMenu();
+            let mut id = MENU_FILTERS;
+            for (group, items) in FILTERS {
+                let sub = CreatePopupMenu();
+                for (name, _) in *items {
+                    AppendMenuW(sub, MF_STRING, id, wide(name).as_ptr());
+                    id += 1;
+                }
+                AppendMenuW(menu, MF_POPUP, sub as usize, wide(group).as_ptr());
+            }
+            AppendMenuW(menu, MF_STRING, MENU_FOLDER, wide("Trong thư mục...").as_ptr());
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            AppendMenuW(menu, MF_STRING, MENU_CLEAR, wide("Bỏ mọi bộ lọc").as_ptr());
+            let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN;
+            let chosen = TrackPopupMenu(menu, flags, at.x, at.y, 0, self.window, null());
+            DestroyMenu(menu);
+            chosen as usize
+        };
+        let filter = match chosen {
+            0 => return,
+            MENU_CLEAR => None,
+            MENU_FOLDER => {
+                // Hộp chọn thư mục làm cửa sổ này ẩn đi, nên phải hiện lại sau đó.
+                let folder = pick_folder(null_mut(), "Chỉ tìm trong thư mục nào?");
+                self.show(false);
+                let Some(folder) = folder else { return };
+                Some(format!("path:\"{folder}\""))
+            }
+            id => {
+                let all = FILTERS.iter().flat_map(|(_, items)| *items);
+                all.clone().nth(id - MENU_FILTERS).map(|(_, filter)| (*filter).to_owned())
+            }
+        };
+        let (scope, text) = self.view.borrow().filtered(filter.as_deref());
+        self.look(scope, &text);
     }
 
     fn wheel(&self, delta: i32) {
@@ -793,6 +991,17 @@ impl App {
         }
     }
 
+    /// Hiện, ẩn hoặc cập nhật biểu tượng.
+    fn set_tray(&self, on: bool) {
+        if on {
+            self.add_tray_icon();
+        } else if self.tray.get() {
+            // SAFETY: dữ liệu khai đúng cỡ.
+            unsafe { Shell_NotifyIconW(NIM_DELETE, &self.tray_data()) };
+        }
+        self.tray.set(on);
+    }
+
     fn add_tray_icon(&self) {
         let mut data = self.tray_data();
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
@@ -807,7 +1016,7 @@ impl App {
     }
 
     fn warn(&self, text: &str) {
-        if self.tray {
+        if self.tray.get() {
             let mut data = self.tray_data();
             data.uFlags = NIF_INFO;
             data.dwInfoFlags = NIIF_WARNING;
@@ -914,9 +1123,7 @@ impl App {
         }
         self.choices.set(new);
         use_choices(&mut self.view.borrow_mut(), &new);
-        if self.tray {
-            self.add_tray_icon();
-        }
+        self.set_tray(new.tray);
         (self.save)(&new).map_err(|e| format!("Chưa ghi lại được: {e}"))?;
         problem
     }
@@ -930,12 +1137,13 @@ impl App {
 
     /// `None`: để Windows xử lý theo mặc định.
     fn handle(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
-        let y = (l >> 16) as i16 as i32;
+        let at = (i32::from(l as i16), i32::from((l >> 16) as i16));
         match message {
             WM_HOTKEY => self.toggle(),
             WM_MAIL => self.read_mail(),
             WM_TIMER if w == CONTENT_TIMER => self.start_content(),
             WM_TIMER if w == SUGGEST_TIMER => self.ask_suggestions(),
+            WM_TIMER if w == INSIDE_TIMER => self.start_inside(),
             WM_TIMER => self.tick(),
             WM_PAINT => self.paint(),
             WM_ERASEBKGND => return Some(1),
@@ -951,15 +1159,25 @@ impl App {
             WM_COMMAND if l == self.edit as isize && (w >> 16) as u32 == EN_CHANGE => self.dirty.set(true),
             WM_CTLCOLOREDIT => {
                 let look = self.look.borrow();
+                let (brush, average) = look.input_brush()?;
+                // Có lúc ô nhập vẽ thẳng lên màn hình; khi đó màu trung bình che được chữ cũ mà gần như không lộ,
+                // rồi lần vẽ đầy đủ ngay sau đó trả lại đúng nền.
+                let mode = if self.printing.get() { TRANSPARENT } else { OPAQUE };
                 // SAFETY: DC do Windows đưa trong tin nhắn này; cọ sống cùng `self.look`.
                 unsafe {
                     SetTextColor(w as HDC, look.colors.text);
-                    SetBkColor(w as HDC, look.colors.back);
+                    SetBkColor(w as HDC, average);
+                    SetBkMode(w as HDC, mode as i32);
                 }
-                return Some(look.back.0 as LRESULT);
+                return Some(brush as LRESULT);
             }
-            WM_MOUSEMOVE => self.mouse_move(y),
-            WM_LBUTTONUP => self.click(y),
+            WM_MOUSEMOVE => self.mouse_move(at),
+            WM_MOUSELEAVE => {
+                self.hot.set(None);
+                self.update();
+            }
+            WM_LBUTTONUP => self.click(at),
+            WM_RBUTTONUP => self.menu(),
             WM_MOUSEWHEEL => self.wheel(i32::from((w >> 16) as i16)),
             WM_CLOSE => self.hide(),
             // Nhả Alt sau Alt+Space không được mở menu hệ thống.
@@ -979,7 +1197,7 @@ impl App {
                 self.dialog.close();
                 // SAFETY: sau bước này không tin nhắn nào còn dùng `self`.
                 unsafe {
-                    if self.tray {
+                    if self.tray.get() {
                         Shell_NotifyIconW(NIM_DELETE, &self.tray_data());
                     }
                     SetWindowLongPtrW(self.window, GWLP_USERDATA, 0);
@@ -990,7 +1208,7 @@ impl App {
             m if m == self.quit_message => self.quit(),
             m if m == self.settings_message => self.open_settings(),
             // Explorer vừa khởi động lại nên biểu tượng đã mất.
-            m if m == self.taskbar_message && self.tray => self.add_tray_icon(),
+            m if m == self.taskbar_message && self.tray.get() => self.add_tray_icon(),
             _ => return None,
         }
         Some(0)
@@ -1045,6 +1263,26 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, w: WPARAM, l: 
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
+/// Các tin nhắn làm ô nhập tự vẽ thẳng lên màn hình, không qua WM_PAINT.
+const REDRAWS: &[u32] = &[
+    WM_KEYDOWN,
+    WM_CHAR,
+    WM_SETTEXT,
+    WM_LBUTTONDOWN,
+    WM_LBUTTONDBLCLK,
+    WM_CUT,
+    WM_PASTE,
+    WM_CLEAR,
+    WM_UNDO,
+    WM_SETFOCUS,
+    WM_KILLFOCUS,
+    WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION,
+    EM_SETSEL,
+    EM_REPLACESEL,
+    EM_UNDO,
+];
+
 unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // SAFETY: ô nhập luôn là con của cửa sổ do `create_window` tạo.
     let Some(app) = (unsafe { app(GetParent(edit)) }) else {
@@ -1054,7 +1292,7 @@ unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPAR
     match message {
         WM_KEYDOWN if app.key(w as u16) => return 0,
         // Ký tự điều khiển sinh ra từ Enter, Esc, Ctrl+Backspace: ô nhập sẽ kêu bíp hoặc chèn ô vuông.
-        WM_CHAR if matches!(w, 0x0A | 0x0D | 0x1B | 0x7F) => return 0,
+        WM_CHAR if matches!(w, 0x09 | 0x0A | 0x0D | 0x1B | 0x7F) => return 0,
         // Ctrl+Shift+C đã được xử lý; không để ô nhập chép đè phần chữ đang chọn.
         WM_CHAR if w == 0x03 && is_down(VK_SHIFT) => return 0,
         // Gõ khi chưa kịp nhả Alt.
@@ -1063,8 +1301,19 @@ unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPAR
             app.wheel(i32::from((w >> 16) as i16));
             return 0;
         }
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => {
+            app.paint_input();
+            return 0;
+        }
         _ => {}
     }
     // SAFETY: `edit_proc` là thủ tục gốc của ô nhập; các tham số được chuyển nguyên.
-    unsafe { CallWindowProcW(app.edit_proc, edit, message, w, l) }
+    let result = unsafe { CallWindowProcW(app.edit_proc, edit, message, w, l) };
+    let moves = message == WM_MOUSEMOVE && w & MK_LBUTTON as usize != 0;
+    if moves || REDRAWS.contains(&message) {
+        // SAFETY: ô nhập còn sống.
+        unsafe { InvalidateRect(edit, null(), 0) };
+    }
+    result
 }

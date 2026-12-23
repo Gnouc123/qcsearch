@@ -45,7 +45,6 @@ fn measure() {
         class: class.clone(),
         choices: Choices { hotkey: Hotkey::WinSpace, ..Choices::default() },
         save: Arc::new(|_| Ok(())),
-        tray: false,
         show: false,
         folders: settings::usual_folders(),
         apps: Vec::new,
@@ -57,7 +56,7 @@ fn measure() {
     let app = std::thread::spawn(|| run(options));
     let w = Window::find(&class);
     std::thread::sleep(Duration::from_secs(1));
-    let mut shown = Vec::new();
+    let (mut shown, mut seen) = (Vec::new(), Vec::new());
     for first in ["a", "h", "e", "1"] {
         let mut answered = Vec::new();
         for _ in 0..ROUNDS {
@@ -66,6 +65,8 @@ fn measure() {
             w.wait_visible(true);
             w.wait_focus();
             shown.push(started.elapsed());
+            w.wait_shown();
+            seen.push(started.elapsed());
             let empty = w.height();
             std::thread::sleep(Duration::from_millis(30));
             let started = Instant::now();
@@ -78,6 +79,7 @@ fn measure() {
         report(&format!("Gõ `{first}` đến khi danh sách hiện"), answered);
     }
     report("Win+Space đến khi gõ được", shown);
+    report("Win+Space đến khi thấy cửa sổ", seen);
     // Phần của Windows trong các số trên: từ lúc gửi phím đến khi chữ vào ô nhập.
     let mut typed = Vec::new();
     for _ in 0..ROUNDS {
@@ -198,7 +200,6 @@ fn with_real_apps() {
         class: class.clone(),
         choices: Choices { hotkey: Hotkey::WinSpace, ..Choices::default() },
         save: Arc::new(|_| Ok(())),
-        tray: false,
         show: false,
         folders: settings::usual_folders(),
         apps: start_menu::list,

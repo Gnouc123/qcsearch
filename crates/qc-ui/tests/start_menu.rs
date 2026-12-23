@@ -75,7 +75,7 @@ fn an_app_found_by_name_really_starts() {
     let known = [("character map", "charmap.exe"), ("wordpad", "wordpad.exe"), ("notepad", "notepad.exe")];
     let (app, program) = known
         .iter()
-        .find_map(|(name, program)| Some((&apps[*find(&apps, name, |_| 0).first()?], *program)))
+        .find_map(|(name, program)| Some((&apps[*find(&apps, name, 1, |_| 0).first()?], *program)))
         .expect("không thấy ứng dụng nào để thử");
     println!("Mở {}", text(app));
     assert!(!is_running(program), "{program} đang chạy sẵn");

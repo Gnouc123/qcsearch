@@ -60,6 +60,13 @@ impl Window {
         Self(found)
     }
 
+    /// Cửa sổ đã lộ ra: nó nhận phím trước khi nền mờ kịp xong.
+    pub fn wait_shown(&self) {
+        let mut r = RECT::default();
+        // SAFETY: `r` là nơi nhận.
+        assert!(eventually(|| unsafe { GetWindowRgnBox(self.0, &mut r) } > NULLREGION), "cửa sổ không lộ ra");
+    }
+
     pub fn is_visible(&self) -> bool {
         // SAFETY: handle sai cũng chỉ trả về 0.
         unsafe { IsWindowVisible(self.0) != 0 }
@@ -148,6 +155,12 @@ impl Window {
     pub fn click(&self, id: i32) {
         // SAFETY: tin nhắn không mang con trỏ.
         unsafe { PostMessageW(self.item(id).expect("không có ô này"), BM_CLICK, 0, 0) };
+    }
+
+    /// Bấm chuột trái ở điểm này của cửa sổ.
+    pub fn click_at(&self, x: isize, y: isize) {
+        // SAFETY: tin nhắn không mang con trỏ.
+        unsafe { PostMessageW(self.0, WM_LBUTTONUP, 0, y << 16 | x) };
     }
 
     pub fn choose(&self, id: i32, index: usize) {

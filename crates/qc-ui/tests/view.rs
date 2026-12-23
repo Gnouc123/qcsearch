@@ -5,7 +5,7 @@ use qc_ui::apps::App;
 use qc_ui::content::needle::Snippet;
 use qc_ui::content::scan::{Progress, Skipped};
 use qc_ui::history::{History, Item, Past};
-use qc_ui::view::{Action, How, Line, ROWS, View};
+use qc_ui::view::{Action, How, Line, ROWS, Scope, View};
 
 fn hits(names: &[&str]) -> Vec<FileHit> {
     names.iter().map(|n| FileHit { path: format!(r"D:\{n}").into_bytes(), is_dir: false, size: 1, mtime: 0 }).collect()
@@ -324,7 +324,7 @@ fn the_footer_tells_where_nothing_was_found_and_what_was_skipped() {
     let skipped = Skipped { big: 0, cloud: 2, unreadable: 1 };
     v.progress(id, Progress { skipped, ..progress(3, &[], true) });
     let text = v.footer();
-    for part in ["Không thấy", "3 file", "Desktop", "2 chỉ có trên OneDrive", "1 không đọc được", "path:"]
+    for part in ["Không thấy", "3 file", "Desktop", "2 chỉ có trên OneDrive", "1 không đọc được", "nút lọc"]
     {
         assert!(text.contains(part), "{part}: {text}");
     }
@@ -377,8 +377,8 @@ fn the_last_row_offers_to_look_inside_files() {
     assert!(matches!(v.lines().last(), Some(Line::Offer(t)) if t.main.contains("hoa don") && !t.main.contains("ext")));
     assert_eq!(v.len(), 2);
     v.step(5);
-    assert_eq!(v.enter(How::Open), Action::Type("nd:\"hoa don\" ext:pdf".into()));
-    assert_eq!(v.click(1, How::Folder), Action::Type("nd:\"hoa don\" ext:pdf".into()));
+    assert_eq!(v.enter(How::Open), Action::Look(Scope::Inside, "hoa don ext:pdf".into()));
+    assert_eq!(v.click(1, How::Folder), Action::Look(Scope::Inside, "hoa don ext:pdf".into()));
     // Danh sách tự làm mới thì vẫn chọn dòng đó.
     let id = v.refresh().unwrap().id;
     v.answer(files(id, &["a.pdf", "b.pdf"]));
@@ -550,7 +550,7 @@ fn the_history_is_recalled_only_from_an_empty_box() {
     assert!(!v.recall(), "đang xem rồi thì phím lên chỉ di chuyển");
     assert_eq!(v.enter(How::Open), open("a.pdf"));
     v.step(1);
-    assert_eq!(v.enter(How::Open), Action::Type("hoa don".into()));
+    assert_eq!(v.enter(How::Open), Action::Look(Scope::All, "hoa don".into()));
     typed(&mut v, "hoa don");
     assert!(shown(&v).is_empty(), "gõ chữ thì thôi xem lịch sử");
 }
@@ -812,13 +812,13 @@ fn a_word_shows_its_meanings_then_similar_words() {
     assert_eq!(notes[3], "tốt; ngoan");
     assert_eq!(v.enter(How::Open), copy("đi"));
     v.step(3);
-    assert_eq!(v.enter(How::Open), Action::Type("td good".into()));
+    assert_eq!(v.enter(How::Open), Action::Look(Scope::Dictionary, "good".into()));
     assert!(v.footer().contains("Hồ Ngọc Đức"), "ghi nguồn dữ liệu: {}", v.footer());
 }
 
 #[test]
 fn an_irregular_form_leads_to_its_base_word() {
-    assert_eq!(looked_up("went").enter(How::Open), Action::Type("td go".into()));
+    assert_eq!(looked_up("went").enter(How::Open), Action::Look(Scope::Dictionary, "go".into()));
 }
 
 #[test]
@@ -911,4 +911,189 @@ fn the_path_of_the_chosen_row_can_be_copied() {
     open_first(&mut v, "b", "b.pdf", NOW);
     v.recall();
     assert_eq!(v.path().as_deref(), Some(r"D:\b.pdf"));
+}
+
+// ----- Các mục và tìm mọi thứ -----
+
+fn asked(r: Option<Request>) -> (u32, String) {
+    match r {
+        Some(Request { id, body: Ask::Search { text, .. } }) => (id, text),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_scope_replaces_the_filter_words() {
+    let mut v = with_apps(&["Hoa"]);
+    typed(&mut v, "hoa");
+    let (id, text) = asked(v.look(Scope::Images, "hoa"));
+    assert_eq!((text.as_str(), v.text(), v.scope()), ("loai:anh hoa", "hoa", Scope::Images));
+    v.answer(files(id, &["hoa.jpg"]));
+    assert_eq!(shown(&v), [r"D:\hoa.jpg"], "không có ứng dụng, không có lời mời");
+    assert_eq!(asked(v.look(Scope::Images, "")).1, "loai:anh", "chưa gõ gì thì liệt kê mọi ảnh");
+    assert_eq!(asked(v.typed("a | g b")).1, "loai:anh a | loai:anh g b");
+    assert_eq!(asked(v.look(Scope::All, "hoa")).1, "hoa");
+    assert_eq!(shown(&v)[0], "Hoa");
+}
+
+#[test]
+fn every_scope_is_reached_with_tab_and_back() {
+    let mut v = view();
+    let mut seen = Vec::new();
+    for _ in Scope::ALL {
+        seen.push(v.scope());
+        let next = v.next_scope(1);
+        v.look(next, "abc");
+    }
+    assert_eq!(seen, Scope::ALL);
+    assert_eq!(v.scope(), Scope::All);
+    assert_eq!(v.next_scope(-1), Scope::Web);
+    v.typed("td go");
+    assert_eq!(v.scope(), Scope::Dictionary, "gõ tắt cũng làm sáng đúng mục");
+}
+
+#[test]
+fn the_app_scope_lists_everything_without_the_service() {
+    let mut v = with_apps(&["Zalo", "Excel", "Word", "Paint", "Chrome", "Zoom"]);
+    v.disconnected();
+    assert_eq!(v.look(Scope::Apps, ""), None);
+    assert_eq!(shown(&v), ["Chrome", "Excel", "Paint", "Word", "Zalo", "Zoom"]);
+    v.typed("z");
+    assert_eq!(shown(&v), ["Zalo", "Zoom"]);
+    assert_eq!(v.enter(How::Open), Action::Open(app_path("Zalo")));
+    v.typed("khong co");
+    assert!(v.is_empty() && v.footer().contains("Không có ứng dụng"), "{}", v.footer());
+    assert_eq!(v.enter(How::Open), Action::None);
+}
+
+#[test]
+fn the_other_scopes_need_no_prefix() {
+    let mut v = view();
+    assert_eq!(v.look(Scope::Web, "thời tiết"), None);
+    assert_eq!(v.enter(How::Open), browse("thời tiết"));
+    assert_eq!(v.look(Scope::Dictionary, "go"), None);
+    assert_eq!(v.take_lookup().unwrap().1, "go");
+    assert_eq!(v.look(Scope::Inside, ""), None);
+    assert!(v.footer().contains("bên trong file"), "{}", v.footer());
+    assert_eq!(v.typed("số lô ext:pdf"), None);
+    let Some(Request { body: Ask::Content { text, .. }, .. }) = v.start_content() else { panic!() };
+    assert_eq!(text, "nd:\"số lô\" ext:pdf");
+}
+
+#[test]
+fn filters_come_from_a_menu() {
+    let mut v = view();
+    typed(&mut v, "hoa date:homqua");
+    assert_eq!(v.filtered(Some("ngay:homnay")), (Scope::All, "hoa ngay:homnay".into()));
+    assert_eq!(v.filtered(Some("ngay:")), (Scope::All, "hoa".into()));
+    v.look(Scope::Images, "hoa ngay:homnay size:>1mb");
+    assert_eq!(v.filtered(None), (Scope::Images, "hoa".into()));
+    v.look(Scope::Web, "hoa");
+    assert_eq!(v.filtered(Some("ext:pdf")).0, Scope::All);
+}
+
+/// Gõ khi tìm mọi thứ, nhận file khớp tên, rồi bắt đầu tìm trong nội dung. Trả về số của lượt đó.
+fn everywhere(v: &mut View, text: &str, by_name: &[&str], to_read: &[&str]) -> u32 {
+    v.look_inside(true);
+    let id = typed(v, text);
+    assert!(v.wants_inside());
+    assert_eq!(v.start_inside(), None, "chờ kết quả tìm tên trước");
+    v.answer(files(id, by_name));
+    let Some(Request { id, body: Ask::Content { text: query, .. } }) = v.start_inside() else { panic!() };
+    assert_eq!(query, format!("nd:\"{text}\""));
+    v.answer(candidates(id, false, to_read));
+    assert_eq!(v.take_job().unwrap().id, id);
+    id
+}
+
+#[test]
+fn plain_words_are_also_looked_up_inside_files() {
+    let mut v = view();
+    let id = everywhere(&mut v, "hoa don", &["hoa don.txt"], &["hoa don.txt", "b.txt", "c.txt"]);
+    assert_eq!(shown(&v), [r"D:\hoa don.txt", "..."]);
+    v.progress(id, progress(2, &["hoa don.txt", "b.txt"], false));
+    assert_eq!(shown(&v), [r"D:\hoa don.txt", r"D:\b.txt", "..."], "không nêu lại file đã khớp tên");
+    v.step(1);
+    v.progress(id, progress(3, &["c.txt"], true));
+    assert_eq!(v.enter(How::Open), open("b.txt"));
+    assert!(v.footer().contains("2 file có chữ này bên trong"), "{}", v.footer());
+    // Danh sách tên file tự làm mới: phần bên dưới còn nguyên.
+    v.step(1);
+    let again = v.refresh().unwrap().id;
+    v.answer(files(again, &["moi.txt", "hoa don.txt"]));
+    assert_eq!(v.enter(How::Open), open("c.txt"));
+    typed(&mut v, "hoa don x");
+    v.progress(id, progress(3, &["d.txt"], true));
+    assert!(!shown(&v).contains(&r"D:\d.txt".into()), "kết quả của chữ cũ");
+}
+
+#[test]
+fn rows_found_inside_do_not_move_the_choice() {
+    let mut v = view();
+    let id = everywhere(&mut v, "hoa don", &["a.txt"], &["b.txt"]);
+    v.step(9);
+    assert_eq!(v.enter(How::Open), browse("hoa don"));
+    v.progress(id, progress(1, &["b.txt"], true));
+    assert_eq!(v.enter(How::Open), browse("hoa don"));
+}
+
+/// Chưa ai chọn dòng nào thì Enter mở file vừa tìm thấy, không mở web.
+#[test]
+fn the_first_row_stays_chosen_until_someone_moves() {
+    let mut v = view();
+    let id = everywhere(&mut v, "hoa don", &[], &["b.txt"]);
+    v.progress(id, progress(1, &["b.txt"], true));
+    assert_eq!(v.enter(How::Open), open("b.txt"));
+}
+
+#[test]
+fn a_refresh_waits_for_the_list_of_files_to_read() {
+    let mut v = view();
+    v.look_inside(true);
+    let id = typed(&mut v, "hoa don");
+    v.answer(files(id, &[]));
+    let id = v.start_inside().unwrap().id;
+    assert_eq!(v.refresh(), None, "câu hỏi mới sẽ hủy việc lấy danh sách");
+    v.answer(candidates(id, false, &[]));
+    assert!(v.refresh().is_some());
+}
+
+#[test]
+fn some_texts_are_not_looked_up_inside_files() {
+    let mut v = view();
+    v.look_inside(true);
+    for text in ["ab", "a | b", "ext:pdf", "nd:abc", "g abc", "td abc", "!abc", "*.txt"] {
+        v.typed(text);
+        assert!(!v.wants_inside(), "{text}");
+    }
+    v.look(Scope::Images, "abc");
+    assert!(!v.wants_inside());
+    v.look(Scope::All, "abc");
+    assert!(v.wants_inside());
+    v.stop();
+    assert!(!v.wants_inside());
+    v.look_inside(false);
+    v.typed("abcd");
+    assert!(!v.wants_inside());
+}
+
+#[test]
+fn a_known_word_adds_its_meaning_below_the_files() {
+    let mut v = view();
+    let id = typed(&mut v, "go");
+    let (word_id, word) = v.take_lookup().unwrap();
+    assert_eq!(word, "go");
+    v.words(word_id, entries("go"));
+    assert!(v.is_empty(), "chờ kết quả file để danh sách không nhảy");
+    v.answer(files(id, &["go.txt"]));
+    let meaning = v.lines().find_map(|l| {
+        if let Line::Offer(c) = l { Some(c.main.clone()).filter(|m| m.starts_with("go:")) } else { None }
+    });
+    assert_eq!(meaning.as_deref(), Some("go: đi; chạy"));
+    v.step(2);
+    assert_eq!(v.enter(How::Open), Action::Look(Scope::Dictionary, "go".into()));
+    typed(&mut v, "zzz");
+    let (word_id, _) = v.take_lookup().unwrap();
+    v.words(word_id, None);
+    assert!(!v.footer().contains("Thiếu"), "thiếu từ điển thì chỉ báo khi cần tra");
 }
