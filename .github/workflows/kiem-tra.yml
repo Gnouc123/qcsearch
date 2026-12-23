@@ -44,11 +44,20 @@ jobs:
             $image.Save([IO.Path]::ChangeExtension($_.FullName, 'png'), [Drawing.Imaging.ImageFormat]::Png)
             $image.Dispose()
           }
+          # In kèm vào nhật ký để xem được ảnh mà không cần tải artifact.
+          Get-ChildItem anh -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "::group::$($_.Name)"
+            Write-Host "PNG:$($_.BaseName):$([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))"
+            Write-Host '::endgroup::'
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: qcsearch-thu
+          name: anh-chup-cua-so
+          path: anh/*.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qcsearch-cai-dat
           path: |
             target/release/qcsearch.exe
             target/release/qcsearch-svc.exe
-            anh/*.png

@@ -1,5 +1,19 @@
 # Số đo hiệu năng
 
+## Cửa sổ tìm file (v0.3.0, 23/12/2026)
+
+**Đo ở đâu:** máy ảo Windows của GitHub Actions (2 nhân ảo), bản release, dịch vụ thật giữ mọi ổ của máy đó, [lần chạy 51232696148](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51232696148). Chưa đo trên máy của người dùng.
+
+| Chỉ tiêu (SPEC mục 3) | Mục tiêu | Đo được | Đạt? |
+|---|---|---|---|
+| Alt+Space đến khi cửa sổ hiện và gõ được, p95 | ≤ 50 ms | 17,0 ms (160 lần) | Đạt |
+| Phím đầu tiên đến khi danh sách hiện, p95 | ≤ 20 ms | `h` 19,3; `1` 20,8; `e` 31,7; `a` 31,9 ms (mỗi chữ 40 lần) | **Chưa đạt trên máy 2 nhân** |
+| RAM giao diện khi ẩn (private working set) | ≤ 15 MB | 1,4 MB | Đạt |
+| CPU giao diện khi ẩn | xấp xỉ 0% | 0 ms trong 5 giây | Đạt |
+| Tổng dung lượng .exe | ≤ 5 MB | 1,6 MB | Đạt |
+
+Đây là trường hợp nặng nhất: một chữ cái khớp rất nhiều file (`a` khớp 898.774), và máy 2 nhân chỉ được dùng 1 luồng tìm. Các câu từ hai từ trở lên mất dưới 5 ms trong dịch vụ. Thời điểm "danh sách hiện" là lúc cửa sổ đổi chiều cao, chưa tính lúc vẽ xong. RAM đo khi cửa sổ chưa được mở lần nào.
+
 ## Giai đoạn 2 và 3: đọc ổ và dịch vụ (v0.2.0, 23/12/2026)
 
 ### Trên Windows thật
