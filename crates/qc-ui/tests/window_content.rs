@@ -54,11 +54,12 @@ fn words_inside_files_are_found_from_the_keyboard() {
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("Biên bản.txt"), "Phiếu xuất kho ngày 12, số lô 42, hết hạn cuối năm").unwrap();
     std::fs::write(folder.join("Hợp đồng.docx"), common::docx("Điều 3. Giao nhận theo số lô 42 đã ghi")).unwrap();
+    std::fs::write(folder.join("Ghi chú.txt"), "Kiểm lại số lô 42").unwrap();
     std::fs::write(folder.join("khac.txt"), "không liên quan").unwrap();
 
     let (pipe, class) = (format!(r"\\.\pipe\QCsearch-nd-{id}"), format!("QCsearch-nd-{id}"));
     let stop = Arc::new(Event::new().unwrap());
-    let catalog = catalog(&folder, &["Biên bản.txt", "Hợp đồng.docx", "khac.txt"]);
+    let catalog = catalog(&folder, &["Biên bản.txt", "Hợp đồng.docx", "Ghi chú.txt", "khac.txt"]);
     let mine = Permissions::parse(&format!("D:P(A;;GA;;;{})", Sid::current().unwrap().as_str())).unwrap();
     let (tell, acted) = mpsc::channel();
     let options = Options {
@@ -92,18 +93,19 @@ fn words_inside_files_are_found_from_the_keyboard() {
         open();
         let empty = w.height();
 
-        // Tìm theo tên không thấy gì: dòng duy nhất là lời mời tìm trong nội dung.
+        // Tìm theo tên không thấy gì: chỉ có lời mời tìm trong nội dung, rồi tìm trên web.
         write("số lô 42");
         w.wait_height(|h| h > empty);
-        let one = w.height();
+        let offers = w.height();
         save_picture(&w, "moi-tim-noi-dung");
         press(&[VK_RETURN]);
         assert!(w.eventually(|| w.text() == "nd:\"số lô 42\""), "{}", w.text());
-        w.wait_height(|h| h > one);
+        w.wait_height(|h| h > offers);
         save_picture(&w, "noi-dung");
         press(&[VK_DOWN]);
         press(&[VK_CONTROL, VK_RETURN]);
-        let expected = ["Biên bản.txt", "Hợp đồng.docx"].map(|n| folder.join(n).to_str().unwrap().as_bytes().to_vec());
+        let expected = ["Biên bản.txt", "Hợp đồng.docx", "Ghi chú.txt"]
+            .map(|n| folder.join(n).to_str().unwrap().as_bytes().to_vec());
         let Action::Reveal(path) = next() else { panic!() };
         assert!(expected.contains(&path));
         w.wait_visible(false);
