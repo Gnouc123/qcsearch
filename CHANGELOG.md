@@ -1,5 +1,10 @@
 # Nhật ký thay đổi
 
+## 0.4.1 (23/12/2026)
+
+- Phím mở QCsearch mặc định là Win+Space thay cho Alt+Space. Khi QCsearch đang chạy, Win+Space không đổi bàn phím của Windows nữa; Win+Shift+Space vẫn đổi được.
+- Vẫn chọn lại được Alt+Space, Ctrl+Alt+Space, Alt+Q ở menu cạnh đồng hồ.
+
 ## 0.4.0 (23/12/2026)
 
 Tìm chữ trong nội dung file.

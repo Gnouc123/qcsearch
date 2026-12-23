@@ -16,6 +16,8 @@ jobs:
       - run: cargo test
       - name: Mở thư mục bằng Explorer
         run: cargo test -p qc-ui --test open -- --ignored
+      - name: Win+Space khi đang dùng chương trình khác
+        run: cargo test -p qc-ui --test win_space -- --ignored
       - run: cargo build --release
       - name: Thử trên ổ NTFS ảo và cài dịch vụ
         shell: pwsh
