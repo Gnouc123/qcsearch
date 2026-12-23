@@ -1,6 +1,7 @@
 //! Giao diện của QCsearch. Phần không gọi Windows nằm ở các mô-đun riêng để thử được ở mọi nơi.
 
 pub mod apps;
+pub mod chord;
 pub mod content;
 pub mod format;
 pub mod history;
@@ -14,6 +15,8 @@ pub mod app;
 mod com;
 #[cfg(windows)]
 mod draw;
+#[cfg(windows)]
+mod hook;
 #[cfg(windows)]
 pub mod hotkey;
 #[cfg(windows)]

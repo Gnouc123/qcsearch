@@ -59,7 +59,8 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 ## Giao diện
 
 - **Phạm vi v0.3.0** theo kế hoạch đã duyệt: chỉ tìm và mở file. Vì vậy chưa có cửa sổ Cài đặt; ba lựa chọn hiện có (phím tắt, tự chạy, gỡ) nằm ở menu cạnh đồng hồ.
-- **Phím tắt** chọn trong ba phím: Alt+Space, Ctrl+Alt+Space, Alt+Q. Lưu ở `HKCU\Software\QCsearch`.
+- **Phím tắt** mặc định là Win+Space theo yêu cầu của người dùng (SPEC mục 8 ghi Alt+Space); chọn lại được Alt+Space, Ctrl+Alt+Space, Alt+Q. Lưu ở `HKCU\Software\QCsearch`.
+- **Win+Space** bị Windows giữ để đổi bàn phím nên phải nghe bàn phím bằng hook (`WH_KEYBOARD_LL`) trên một luồng riêng. Hook chỉ xét phím cách và không ghi lại phím nào. Giới hạn của Windows: khi cửa sổ đang dùng chạy quyền admin, hook không nhận được phím, nên Win+Space lúc đó vẫn đổi bàn phím.
 - **Gộp phím:** chỉ gửi truy vấn khi hàng đợi không còn phím nào, không dùng độ trễ cố định.
 - **Enter khi kết quả chưa về** thì chờ kết quả của đúng chữ vừa gõ, để không mở nhầm file của lần tìm trước.
 - **Icon** hỏi theo đuôi file nên không đụng tới file; riêng exe, lnk, ico phải đọc chính file.

@@ -1,4 +1,4 @@
-//! QCsearch: bấm Alt+Space để tìm file.
+//! QCsearch: bấm Win+Space để tìm file.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(not(windows))]

@@ -32,6 +32,7 @@ use crate::apps::App as Program;
 use crate::content::scan::scan;
 use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, Frame, INPUT, Look, Row, WIDTH, row_at, scale};
 use crate::history::{self, Past, Saver};
+use crate::hook;
 use crate::hotkey::Hotkey;
 use crate::icon::IconKey;
 use crate::icon_loader::{self, Icon};
@@ -360,6 +361,11 @@ impl App {
         unsafe {
             SetWindowPos(self.window, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
             SetForegroundWindow(self.window);
+            if GetForegroundWindow() != self.window {
+                // Khác với phím tắt đăng ký với Windows, Win+Space không kèm quyền nhảy lên trước.
+                hook::tap_nothing();
+                SetForegroundWindow(self.window);
+            }
             SetFocus(self.edit);
         }
         self.update();

@@ -13,6 +13,11 @@ Mở ứng dụng và lịch sử.
 - Chỉ ghi lịch sử khi thật sự mở được kết quả, và chỉ lưu trên máy. Tắt hoặc xóa hết ở biểu tượng cạnh đồng hồ, mục "Lịch sử".
 - Khi gỡ QCsearch có hỏi trước khi xóa lịch sử.
 
+## 0.4.1 (23/12/2026)
+
+- Phím mở QCsearch mặc định là Win+Space thay cho Alt+Space. Khi QCsearch đang chạy, Win+Space không đổi bàn phím của Windows nữa; Win+Shift+Space vẫn đổi được.
+- Vẫn chọn lại được Alt+Space, Ctrl+Alt+Space, Alt+Q ở menu cạnh đồng hồ.
+
 ## 0.4.0 (23/12/2026)
 
 Tìm chữ trong nội dung file.
