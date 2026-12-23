@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 use keys::*;
 use qc_service::pipe::PIPE_NAME;
 use qc_ui::app::{Options, run};
+use qc_ui::history::{History, Item};
 use qc_ui::hotkey::Hotkey;
-use qc_ui::settings;
+use qc_ui::{settings, start_menu};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
 const ROUNDS: usize = 40;
@@ -85,6 +86,54 @@ fn measure() {
     content(&w);
     w.quit();
     app.join().unwrap().unwrap();
+    with_real_apps();
+}
+
+/// Ứng dụng thật của máy, và lịch sử có cả ứng dụng, file, câu đã tìm. Tách khỏi phần đo ở trên vì ứng dụng
+/// hiện ngay khi gõ, che mất lúc dịch vụ trả lời.
+fn with_real_apps() {
+    let id = std::process::id();
+    let folder = std::env::temp_dir().join(format!("QCsearch-anh-{id}"));
+    let mut history = History::default();
+    let hosts = br"C:\Windows\System32\drivers\etc\hosts".to_vec();
+    history.add("hosts", Item { path: hosts, app: None, is_dir: false }, 1_797_000_000);
+    let edge = Item { path: br"shell:AppsFolder\MSEdge".to_vec(), app: Some("Microsoft Edge".into()), is_dir: false };
+    history.add("me", edge, 1_798_000_000);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("history.txt"), history.encode()).unwrap();
+    let class = format!("QCsearch-anh-{id}");
+    let options = Options {
+        pipe: PIPE_NAME.into(),
+        class: class.clone(),
+        hotkey: Hotkey::WinSpace,
+        tray: false,
+        show: false,
+        folders: settings::usual_folders(),
+        apps: start_menu::list,
+        history: Some(folder.join("history.txt")),
+        remember: true,
+        act: Arc::new(|_| Ok(())),
+    };
+    let app = std::thread::spawn(|| run(options));
+    let w = Window::find(&class);
+    std::thread::sleep(Duration::from_secs(3));
+    press(&[VK_LWIN, VK_SPACE]);
+    w.wait_visible(true);
+    w.wait_focus();
+    let empty = w.height();
+    press(&[VK_UP]);
+    w.wait_height(|h| h > empty);
+    save_picture(&w, "lich-su");
+    for (text, name) in [("vs", "ung-dung-vs"), ("term", "ung-dung-store"), ("host", "file-hay-mo")] {
+        press(&[VK_ESCAPE]);
+        w.wait_height(|h| h == empty);
+        write(text);
+        w.wait_height(|h| h > empty);
+        save_picture(&w, name);
+    }
+    w.quit();
+    app.join().unwrap().unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// Tìm nội dung trên file thật trong Documents, rồi xem nó có làm chậm việc tìm tên file không.
