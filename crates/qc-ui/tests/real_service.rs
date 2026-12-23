@@ -10,10 +10,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use keys::*;
-use qc_service::pipe::PIPE_NAME;
-use qc_ui::app::{Options, run};
+use qc_core::protocol::{Answer, Ask, DriveState, DriveStatus, Request, Scope};
+use qc_service::pipe::{Client, PIPE_NAME};
+use qc_ui::app::{Options, SETTINGS, run};
+use qc_ui::dialog::{self, CLASS_SUFFIX, DRIVE};
 use qc_ui::history::{History, Item};
 use qc_ui::hotkey::Hotkey;
+use qc_ui::settings::Choices;
 use qc_ui::{settings, setup, start_menu, web};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -40,7 +43,8 @@ fn measure() {
     let options = Options {
         pipe: PIPE_NAME.into(),
         class: class.clone(),
-        hotkey: Hotkey::WinSpace,
+        choices: Choices { hotkey: Hotkey::WinSpace, ..Choices::default() },
+        save: Arc::new(|_| Ok(())),
         tray: false,
         show: false,
         folders: settings::usual_folders(),
@@ -48,7 +52,6 @@ fn measure() {
         dictionary: None,
         suggest: |_, _| Vec::new(),
         history: None,
-        remember: true,
         act: Arc::new(|_| Ok(())),
     };
     let app = std::thread::spawn(|| run(options));
@@ -91,6 +94,77 @@ fn measure() {
     with_real_apps();
 }
 
+/// Tắt, bật và loại trừ trên ổ thử của `scripts/thu-tren-windows.ps1`.
+#[test]
+#[ignore = "cần dịch vụ đã cài trên Windows thật"]
+fn drives_can_be_switched_off_and_folders_excluded() {
+    exit_on_panic();
+    let letter = std::env::var("QC_TEST_DRIVE").expect("thiếu QC_TEST_DRIVE").chars().next().unwrap();
+    let client = Client::connect(PIPE_NAME).unwrap();
+    let ask = |body| {
+        client.send(&Request { id: 7, body }).unwrap();
+        client.receive().unwrap().body
+    };
+    let set = |scope: Scope| {
+        let Answer::Scope { scope: now, problem } = ask(Ask::Scope(Some(scope.clone()))) else { panic!("sai loại") };
+        assert_eq!((now, problem.as_str()), (scope, ""));
+    };
+    let wait = |what: &str, want: &dyn Fn(&DriveStatus) -> bool| {
+        let started = Instant::now();
+        loop {
+            let Answer::Status(drives) = ask(Ask::Status) else { panic!("sai loại") };
+            let d = drives.iter().find(|d| d.letter == letter).expect("không thấy ổ thử");
+            if want(d) {
+                println!("{what}: sau {} ms", started.elapsed().as_millis());
+                return;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "{what}: {d:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let count = || {
+        let text = "QCSEARCH-O-THU".to_owned();
+        let Answer::Files { hits, .. } = ask(Ask::Search { limit: 50, utc_offset: 0, text }) else {
+            panic!("sai loại")
+        };
+        hits.iter().filter(|h| h.path.starts_with(format!("{letter}:").as_bytes())).count()
+    };
+    let inside = format!(r"{letter}:\Loại trừ");
+    std::fs::create_dir_all(&inside).unwrap();
+    std::fs::write(format!(r"{inside}\QCSEARCH-O-THU 2.txt"), "").unwrap();
+    let started = Instant::now();
+    while count() != 2 {
+        assert!(started.elapsed() < Duration::from_secs(20), "chưa thấy file mới");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    set(Scope { off: Vec::new(), excluded: vec![inside] });
+    assert_eq!(count(), 1, "file trong thư mục loại trừ vẫn hiện");
+    set(Scope { off: vec![letter], excluded: Vec::new() });
+    wait("Tắt một ổ", &|d| d.state == DriveState::Off && d.entries == 0);
+    assert_eq!(count(), 0);
+    set(Scope::default());
+    wait("Bật lại ổ đó", &|d| d.state == DriveState::Ready);
+    assert_eq!(count(), 2);
+}
+
+/// Cửa sổ Cài đặt của chính bản đã cài, hỏi dịch vụ thật. Chỉ xem, không bấm Lưu.
+#[test]
+#[ignore = "cần dịch vụ đã cài trên Windows thật"]
+fn the_installed_app_shows_its_settings() {
+    exit_on_panic();
+    let program = std::path::Path::new(&std::env::var("ProgramFiles").unwrap()).join(r"QCsearch\qcsearch.exe");
+    let mut app = std::process::Command::new(program).arg("--startup").spawn().unwrap();
+    let w = Window::find(setup::CLASS);
+    w.tell(SETTINGS);
+    let d = Window::find(&format!("{}{CLASS_SUFFIX}", setup::CLASS));
+    let ready = || d.item(DRIVE + i32::from(b'C')).is_some() && d.item(dialog::CLOSE).is_some();
+    assert!(d.eventually(ready), "chưa hiện các ổ");
+    assert!(d.is_checked(DRIVE + i32::from(b'C')));
+    save_picture(&d, "cai-dat");
+    w.quit();
+    assert!(app.wait().unwrap().success());
+}
+
 /// Ứng dụng thật của máy, và lịch sử có cả ứng dụng, file, câu đã tìm. Tách khỏi phần đo ở trên vì ứng dụng
 /// hiện ngay khi gõ, che mất lúc dịch vụ trả lời.
 fn with_real_apps() {
@@ -107,7 +181,8 @@ fn with_real_apps() {
     let options = Options {
         pipe: PIPE_NAME.into(),
         class: class.clone(),
-        hotkey: Hotkey::WinSpace,
+        choices: Choices { hotkey: Hotkey::WinSpace, ..Choices::default() },
+        save: Arc::new(|_| Ok(())),
         tray: false,
         show: false,
         folders: settings::usual_folders(),
@@ -115,7 +190,6 @@ fn with_real_apps() {
         dictionary: setup::dictionary(),
         suggest: web::suggest,
         history: Some(folder.join("history.txt")),
-        remember: true,
         act: Arc::new(|_| Ok(())),
     };
     let app = std::thread::spawn(|| run(options));

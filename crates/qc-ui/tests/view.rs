@@ -863,3 +863,52 @@ fn the_dictionary_works_while_the_service_is_off() {
     assert!(v.connected().is_none());
     assert_eq!(v.enter(How::Open), copy("đi"));
 }
+
+// ----- Gợi ý khi gõ bình thường, sao chép đường dẫn -----
+
+#[test]
+fn suggestions_while_typing_are_off_until_allowed() {
+    let mut v = view();
+    v.suggest_always(true);
+    let id = typed(&mut v, "hoa don");
+    let (asked, _, text) = v.wants_suggestions().unwrap();
+    assert_eq!(text, "hoa don");
+    // Gợi ý đến trước cả kết quả file vẫn nằm dưới cùng.
+    v.suggestions(asked, vec!["hoa don dien tu".into()]);
+    assert!(v.is_empty());
+    v.answer(files(id, &["a.pdf"]));
+    assert_eq!(shown(&v), [r"D:\a.pdf", "...", "...", "..."]);
+    assert!(matches!(v.lines().last(), Some(Line::Offer(c)) if c.main == "hoa don dien tu"));
+    let id = v.refresh().unwrap().id;
+    v.answer(files(id, &["a.pdf"]));
+    assert_eq!(v.len(), 4, "làm mới danh sách không làm mất gợi ý");
+    let id = typed(&mut v, "hoa don x");
+    v.answer(files(id, &["a.pdf"]));
+    assert_eq!(v.len(), 3, "chữ mới thì bỏ gợi ý cũ");
+    let (asked, ..) = v.wants_suggestions().unwrap();
+    v.step(1);
+    v.suggestions(asked, vec!["y".into()]);
+    assert_eq!((v.len(), v.selected()), (4, 1));
+    for text in ["hoa ext:pdf", r"D:\Kho", "a", "nd:abc", "!hoa", "5 ft sang m", "2+3"] {
+        v.typed(text);
+        assert_eq!(v.wants_suggestions(), None, "{text}");
+    }
+    v.suggest_always(false);
+    v.typed("hoa don");
+    assert_eq!(v.wants_suggestions(), None);
+}
+
+#[test]
+fn the_path_of_the_chosen_row_can_be_copied() {
+    let mut v = with_apps(&["Hoa"]);
+    let id = typed(&mut v, "hoa");
+    v.answer(files(id, &["Hóa đơn.pdf"]));
+    assert_eq!(v.path(), None, "ứng dụng không có đường dẫn");
+    v.step(1);
+    assert_eq!(v.path().as_deref(), Some(r"D:\Hóa đơn.pdf"));
+    v.step(1);
+    assert_eq!(v.path(), None, "lời mời không có đường dẫn");
+    open_first(&mut v, "b", "b.pdf", NOW);
+    v.recall();
+    assert_eq!(v.path().as_deref(), Some(r"D:\b.pdf"));
+}

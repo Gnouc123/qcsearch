@@ -21,6 +21,7 @@ use qc_service::pipe::listen;
 use qc_service::security::{Permissions, Sid};
 use qc_ui::app::{Options, run};
 use qc_ui::hotkey::Hotkey;
+use qc_ui::settings::Choices;
 use qc_ui::view::Action;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -65,7 +66,8 @@ fn words_inside_files_are_found_from_the_keyboard() {
     let options = Options {
         pipe: pipe.clone(),
         class: class.clone(),
-        hotkey: Hotkey::AltSpace,
+        choices: Choices { hotkey: Hotkey::AltSpace, ..Choices::default() },
+        save: Arc::new(|_| Ok(())),
         tray: false,
         show: false,
         folders: vec![folder.to_str().unwrap().into()],
@@ -73,7 +75,6 @@ fn words_inside_files_are_found_from_the_keyboard() {
         dictionary: None,
         suggest: |_, _| Vec::new(),
         history: None,
-        remember: true,
         act: Arc::new(move |a| {
             tell.send(a.clone()).unwrap();
             Ok(())

@@ -7,7 +7,7 @@ use std::ptr::{null, null_mut};
 
 use qc_service::security::{Sid, wide};
 use qc_service::setup::{program_folder, run_elevated, windows_folder};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HWND};
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, IDYES, MB_ICONERROR, MB_ICONINFORMATION,
@@ -28,12 +28,21 @@ pub fn dictionary() -> Option<PathBuf> {
 
 /// Hỏi có hay không.
 pub fn ask(question: &str) -> bool {
-    dialog(question, MB_YESNO | MB_ICONQUESTION) == IDYES
+    ask_over(null_mut(), question)
+}
+
+/// Như [`ask`], chặn cửa sổ `owner` cho đến khi trả lời.
+pub fn ask_over(owner: HWND, question: &str) -> bool {
+    message_box(owner, question, MB_YESNO | MB_ICONQUESTION) == IDYES
 }
 
 fn dialog(text: &str, style: MESSAGEBOX_STYLE) -> i32 {
+    message_box(null_mut(), text, style)
+}
+
+fn message_box(owner: HWND, text: &str, style: MESSAGEBOX_STYLE) -> i32 {
     // SAFETY: hai chuỗi kết thúc bằng 0 và sống hết lời gọi.
-    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("QCsearch").as_ptr(), style | MB_SETFOREGROUND) }
+    unsafe { MessageBoxW(owner, wide(text).as_ptr(), wide("QCsearch").as_ptr(), style | MB_SETFOREGROUND) }
 }
 
 pub fn show_error(text: &str) {
@@ -111,7 +120,7 @@ pub fn install() -> io::Result<()> {
         "Cài QCsearch {} vào máy này?\nTác giả: {}\n\n\
          • Windows sẽ hỏi quyền admin một lần.\n\
          • QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.\n\
-         • QCsearch tự chạy khi mở máy (tắt được ở biểu tượng cạnh đồng hồ).\n\
+         • QCsearch tự chạy khi mở máy (tắt được trong Cài đặt).\n\
          • Lưu ý: ai dùng tài khoản Windows này đều tìm thấy tên mọi file trên ổ, kể cả file họ không có quyền mở.",
         env!("CARGO_PKG_VERSION"),
         env!("CARGO_PKG_AUTHORS")
@@ -130,7 +139,7 @@ pub fn install() -> io::Result<()> {
 
 /// Trả về `true` nếu đã gỡ và chương trình nên thoát.
 pub fn uninstall() -> io::Result<bool> {
-    let question = "Gỡ QCsearch khỏi máy?\n\nSẽ xóa chương trình, dịch vụ, dữ liệu tìm kiếm và cài đặt phím tắt. \
+    let question = "Gỡ QCsearch khỏi máy?\n\nSẽ xóa chương trình, dịch vụ, dữ liệu tìm kiếm và cài đặt. \
                     File của bạn không bị đụng tới.";
     if !ask(question) {
         return Ok(false);

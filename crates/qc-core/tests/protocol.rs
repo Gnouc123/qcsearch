@@ -2,10 +2,16 @@
 
 use qc_core::protocol::*;
 
+fn scope() -> Scope {
+    Scope { off: vec!['D', 'E'], excluded: vec!["C:\\Tạm".into(), "D:\\".into()] }
+}
+
 fn requests() -> Vec<Request> {
     vec![
         Request { id: 7, body: Ask::Search { limit: 50, utc_offset: -3600, text: "hóa đơn ext:pdf".into() } },
         Request { id: u32::MAX, body: Ask::Status },
+        Request { id: 3, body: Ask::Scope(None) },
+        Request { id: 4, body: Ask::Scope(Some(scope())) },
         Request {
             id: 0, body: Ask::Usage(vec![("D:\\Hóa đơn.pdf".into(), 1500), (b"C:\\\xED\xA0\x80".to_vec(), 1)])
         },
@@ -32,6 +38,7 @@ fn responses() -> Vec<Response> {
         Response { id: 10, body: Answer::Candidates { total: 70_000, more: true, updating: true, files: vec![file] } },
         Response { id: 8, body: Answer::BadQuery("sai cú pháp".into()) },
         Response { id: 9, body: Answer::Status(drives) },
+        Response { id: 4, body: Answer::Scope { scope: scope(), problem: "đầy ổ".into() } },
     ]
 }
 

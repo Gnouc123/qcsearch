@@ -339,7 +339,7 @@ pub fn uninstall() -> io::Result<Vec<String>> {
         for entry in fs::read_dir(&data)? {
             let path = entry?.path();
             // Chỉ xóa đúng loại file mà dịch vụ tạo ra.
-            if path.extension().is_some_and(|e| e == "qcsnap" || e == "tmp") {
+            if path.extension().is_some_and(|e| e == "qcsnap" || e == "qccfg" || e == "tmp") {
                 fs::remove_file(path)?;
             }
         }

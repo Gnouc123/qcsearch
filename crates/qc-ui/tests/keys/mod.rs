@@ -115,8 +115,91 @@ impl Window {
     }
 
     pub fn quit(&self) {
+        self.tell(qc_ui::app::QUIT);
+    }
+
+    /// Gửi tin nhắn có tên `name`.
+    pub fn tell(&self, name: &str) {
         // SAFETY: tin nhắn không mang con trỏ.
-        unsafe { PostMessageW(self.0, RegisterWindowMessageW(wide(qc_ui::app::QUIT).as_ptr()), 0, 0) };
+        unsafe { PostMessageW(self.0, RegisterWindowMessageW(wide(name).as_ptr()), 0, 0) };
+    }
+
+    pub fn exists(&self) -> bool {
+        // SAFETY: handle sai cũng chỉ trả về 0.
+        unsafe { IsWindow(self.0) != 0 }
+    }
+
+    /// Ô có mã `id` trong hộp thoại. Ô có thể được tạo lại nên luôn tìm lại.
+    pub fn item(&self, id: i32) -> Option<HWND> {
+        // SAFETY: handle sai cũng chỉ trả về rỗng.
+        let item = unsafe { GetDlgItem(self.0, id) };
+        (!item.is_null()).then_some(item)
+    }
+
+    pub fn item_text(&self, id: i32) -> String {
+        let mut buf = [0u16; 512];
+        let item = self.item(id).expect("không có ô này");
+        // SAFETY: bộ đệm đủ dài như đã báo.
+        let n = unsafe { SendMessageW(item, WM_GETTEXT, buf.len(), buf.as_mut_ptr() as isize) };
+        String::from_utf16_lossy(&buf[..n as usize])
+    }
+
+    /// Bấm nút hoặc ô đánh dấu, không chờ nó làm xong (nút có thể mở hộp thoại khác).
+    pub fn click(&self, id: i32) {
+        // SAFETY: tin nhắn không mang con trỏ.
+        unsafe { PostMessageW(self.item(id).expect("không có ô này"), BM_CLICK, 0, 0) };
+    }
+
+    pub fn choose(&self, id: i32, index: usize) {
+        // SAFETY: như trên.
+        unsafe { SendMessageW(self.item(id).expect("không có ô này"), CB_SETCURSEL, index, 0) };
+    }
+
+    pub fn list(&self, id: i32) -> Vec<String> {
+        let item = self.item(id).expect("không có ô này");
+        // SAFETY: đường dẫn trong bài thử ngắn hơn bộ đệm.
+        unsafe {
+            let count = SendMessageW(item, LB_GETCOUNT, 0, 0);
+            let text = |i| {
+                let mut buf = [0u16; 512];
+                let n = SendMessageW(item, LB_GETTEXT, i, buf.as_mut_ptr() as isize);
+                String::from_utf16_lossy(&buf[..n as usize])
+            };
+            (0..count as usize).map(text).collect()
+        }
+    }
+
+    pub fn is_checked(&self, id: i32) -> bool {
+        // SAFETY: tin nhắn không mang con trỏ.
+        unsafe { SendMessageW(self.item(id).expect("không có ô này"), BM_GETCHECK, 0, 0) == 1 }
+    }
+
+    /// Đưa hộp thoại lên trước để nhận phím.
+    pub fn focus(&self) {
+        // SAFETY: handle sai cũng chỉ trả về 0.
+        assert!(eventually(|| unsafe {
+            SetForegroundWindow(self.0);
+            GetForegroundWindow() == self.0
+        }));
+    }
+
+    /// Hộp thoại cửa sổ này đang mở và chờ.
+    pub fn popup(&self) -> Self {
+        let mut found = null_mut();
+        let ok = eventually(|| {
+            // SAFETY: handle sai cũng chỉ trả về rỗng.
+            found = unsafe { GetLastActivePopup(self.0) };
+            !found.is_null() && found != self.0
+        });
+        assert!(ok, "không thấy hộp thoại");
+        Self(found)
+    }
+
+    /// Chọn sẵn `path` trong hộp chọn thư mục của Windows.
+    pub fn browse_to(&self, path: &str) {
+        const BFFM_SETSELECTIONW: u32 = WM_USER + 103;
+        // SAFETY: hộp thoại ở cùng tiến trình nên đọc được chuỗi; chuỗi sống đến khi SendMessage xong.
+        unsafe { SendMessageW(self.0, BFFM_SETSELECTIONW, 1, wide(path).as_ptr() as isize) };
     }
 }
 

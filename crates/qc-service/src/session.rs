@@ -5,7 +5,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use qc_core::engine::{CancelToken, Ticket};
-use qc_core::protocol::{Answer, Ask, MAX_QUERY, Request, Response, frame_len, split_candidates};
+use qc_core::protocol::{Answer, Ask, MAX_QUERY, Request, Response, Scope, frame_len, split_candidates};
 use qc_core::query::{Clock, Input, PathFilter, content_candidates, parse};
 
 use crate::catalog::{Catalog, Usage, locked};
@@ -44,6 +44,8 @@ struct Waiting {
     search: Option<Search>,
     status: Option<u32>,
     usage: Option<Vec<(Vec<u8>, u16)>>,
+    /// Kèm phạm vi mới nếu muốn đổi.
+    scope: Option<(u32, Option<Scope>)>,
     closed: bool,
 }
 
@@ -78,6 +80,12 @@ pub fn serve(channel: &impl Channel, catalog: &Catalog) {
                 }
                 Ask::Content { utc_offset, text, folders } => search(What::Content(folders), utc_offset, text),
                 Ask::Usage(list) => inbox.put(|w| w.usage = Some(list)),
+                // Lời hỏi đến sau không được làm mất lời đổi chưa kịp làm; câu trả lời của lời đổi cũng đủ.
+                Ask::Scope(new) => inbox.put(|w| {
+                    if new.is_some() || w.scope.is_none() {
+                        w.scope = Some((id, new));
+                    }
+                }),
                 Ask::Status => inbox.put(|w| w.status = Some(id)),
             }
         }
@@ -113,19 +121,26 @@ pub fn read_exact(channel: &impl Channel, mut buf: &mut [u8]) -> io::Result<()> 
 fn answer_all(channel: &impl Channel, catalog: &Catalog, inbox: &Inbox) {
     let mut usage = Usage::default();
     loop {
-        let idle = |w: &mut Waiting| !w.closed && w.search.is_none() && w.status.is_none() && w.usage.is_none();
+        let idle = |w: &mut Waiting| {
+            !w.closed && w.search.is_none() && w.status.is_none() && w.usage.is_none() && w.scope.is_none()
+        };
         let mut w = inbox.changed.wait_while(locked(&inbox.waiting), idle).unwrap_or_else(|e| e.into_inner());
         if w.closed {
             return;
         }
-        let (status, search, opened) = (w.status.take(), w.search.take(), w.usage.take());
+        let (status, search, opened, scope) = (w.status.take(), w.search.take(), w.usage.take(), w.scope.take());
         drop(w);
         if let Some(list) = opened {
             usage = catalog.locate(&list);
         }
+        // Trước trạng thái, để trạng thái trả về đã tính ổ vừa bật hay tắt.
+        let scope = scope.map(|(id, new)| {
+            let problem = new.and_then(|s| catalog.set_scope(s).err()).map_or(String::new(), |e| e.to_string());
+            Response { id, body: Answer::Scope { scope: catalog.scope(), problem } }
+        });
         let status = status.map(|id| Response { id, body: Answer::Status(catalog.status()) });
         let send = |r: Response| channel.write_all(&r.encode(), PATIENCE);
-        let sent = status.map_or(Ok(()), send).and_then(|()| match search {
+        let sent = scope.into_iter().chain(status).try_for_each(send).and_then(|()| match search {
             Some(s) => run(catalog, &usage, &s).into_iter().take_while(|_| !s.ticket.is_cancelled()).try_for_each(send),
             None => Ok(()),
         });

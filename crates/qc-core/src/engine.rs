@@ -146,7 +146,7 @@ impl SearchEngine for LocalEngine {
         }
 
         let only = match request.query.alternatives.as_slice() {
-            [one] if one.iter().all(|a| !a.negated) => Some(one),
+            [one] => Some(one),
             _ => None,
         };
         let last = self.last.take();
@@ -195,8 +195,8 @@ impl SearchEngine for LocalEngine {
 fn narrows(old: &[Atom], new: &[Atom]) -> bool {
     old.iter().all(|o| {
         new.iter().any(|n| match (&o.test, &n.test) {
-            (Test::Text(a), Test::Text(b)) => b.fold.contains(&a.fold),
-            (a, b) => a == b,
+            (Test::Text(a), Test::Text(b)) if !o.negated && !n.negated => b.fold.contains(&a.fold),
+            _ => o == n,
         })
     })
 }

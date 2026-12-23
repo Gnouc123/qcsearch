@@ -58,7 +58,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 
 ## Giao diện
 
-- **Phạm vi v0.3.0** theo kế hoạch đã duyệt: chỉ tìm và mở file. Vì vậy chưa có cửa sổ Cài đặt; ba lựa chọn hiện có (phím tắt, tự chạy, gỡ) nằm ở menu cạnh đồng hồ.
+- **Phạm vi v0.3.0** theo kế hoạch đã duyệt: chỉ tìm và mở file. Cửa sổ Cài đặt có từ v0.7.0.
 - **Phím tắt** mặc định là Win+Space theo yêu cầu của người dùng (SPEC mục 8 ghi Alt+Space); chọn lại được Alt+Space, Ctrl+Alt+Space, Alt+Q. Lưu ở `HKCU\Software\QCsearch`.
 - **Win+Space** bị Windows giữ để đổi bàn phím nên phải nghe bàn phím bằng hook (`WH_KEYBOARD_LL`) trên một luồng riêng. Hook chỉ xét phím cách và không ghi lại phím nào. Giới hạn của Windows: khi cửa sổ đang dùng chạy quyền admin, hook không nhận được phím, nên Win+Space lúc đó vẫn đổi bàn phím.
 - **Gộp phím:** chỉ gửi truy vấn khi hàng đợi không còn phím nào, không dùng độ trễ cố định.
@@ -116,3 +116,11 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - Dòng "Tìm trên web" chỉ có khi câu tìm không có bộ lọc. Enter bấm sớm, trước khi thấy kết quả, không bao giờ mở web hay nhận lời mời khác.
 - Gợi ý không gửi cookie, và không hỏi khi chữ có dấu `\` (đường dẫn).
 - Địa chỉ gợi ý nằm trong `web.rs`, không phải API chính thức nên có thể ngừng hoạt động.
+
+## Cài đặt
+
+- **Hai nơi lưu:** lựa chọn của riêng người dùng nằm ở `HKCU\Software\QCsearch`; ổ được tìm và thư mục loại trừ thuộc về dịch vụ (`scope.qccfg` trong thư mục dữ liệu của dịch vụ), vì mọi người dùng của máy dùng chung một chỉ mục. Dịch vụ chưa chạy thì không cho đổi phần này.
+- **Thư mục loại trừ được lọc lúc tìm**, không bỏ khỏi chỉ mục: đổi là có hiệu lực ngay, không phải quét lại ổ. Đổi lại, chỉ mục không nhỏ đi.
+- **Tắt một ổ** thì xóa chỉ mục trong RAM và bản lưu của ổ đó.
+- Dùng các ô có sẵn của Windows trên một cửa sổ thường, tạo lại khi đổi độ phóng hoặc khi biết danh sách ổ. Không thêm crate.
+- Ctrl+Shift+C giữ cửa sổ mở và hiện đường dẫn đã chép, để còn chép tiếp mục khác.

@@ -22,7 +22,7 @@ use windows_sys::Win32::System::Ioctl::{
     FSCTL_READ_USN_JOURNAL, READ_USN_JOURNAL_DATA_V0, USN_JOURNAL_DATA_V0,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
+    CreateEventW, INFINITE, ResetEvent, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 
 use crate::disk::{Geometry, ReadAt, RecordSource};
@@ -52,6 +52,11 @@ impl Event {
     pub fn set(&self) {
         // SAFETY: handle còn sống cùng `self`.
         unsafe { SetEvent(self.raw()) };
+    }
+
+    pub fn reset(&self) {
+        // SAFETY: handle còn sống cùng `self`.
+        unsafe { ResetEvent(self.raw()) };
     }
 
     /// `true` nếu sự kiện bật trong thời gian chờ.

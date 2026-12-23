@@ -89,8 +89,8 @@ mod windows {
                     println!("  {}", String::from_utf8_lossy(&h.path));
                 }
             }
-            // Công cụ này không tìm trong nội dung.
-            Answer::Candidates { .. } => {}
+            // Công cụ này không hỏi những thứ đó.
+            Answer::Candidates { .. } | Answer::Scope { .. } => {}
             Answer::BadQuery(why) => println!("{why}"),
             Answer::Status(drives) => {
                 for d in drives {

@@ -246,3 +246,13 @@ fn only_the_limit_is_returned_but_all_are_counted() {
     assert_eq!((r.hits.len(), r.total), (50, 300));
     assert_eq!(e.search(&Request::new(&query("tep"), 0)).unwrap().hits.len(), 0);
 }
+
+/// Thư mục loại trừ được thêm vào mọi câu tìm, nên gõ tiếp vẫn phải lọc trên kết quả cũ và vẫn đúng.
+#[test]
+fn typing_on_with_an_exclusion_stays_correct() {
+    let mut e = engine(&[r"C:\a\hoa.txt", r"C:\b\hoa don.txt", r"C:\b\hoang.txt"]);
+    for q in [r"h !path:C:\a", r"ho !path:C:\a", r"hoa !path:C:\a", r"hoa !don !path:C:\a", r"hoa", r"hoa !txt"] {
+        let mut fresh = engine(&[r"C:\a\hoa.txt", r"C:\b\hoa don.txt", r"C:\b\hoang.txt"]);
+        assert_eq!(names(&mut e, q), names(&mut fresh, q), "{q}");
+    }
+}

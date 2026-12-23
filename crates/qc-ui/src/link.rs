@@ -14,6 +14,7 @@ struct Slot {
     search: Option<Request>,
     status: Option<Request>,
     usage: Option<Request>,
+    scope: Option<Request>,
     client: Option<Arc<Client>>,
 }
 
@@ -62,6 +63,9 @@ impl Link {
         self.put(|s| match request.body {
             Ask::Search { .. } | Ask::Content { .. } => s.search = Some(request),
             Ask::Usage(_) => s.usage = Some(request),
+            // Lời hỏi không được thay lời đổi chưa kịp gửi.
+            Ask::Scope(None) if s.scope.is_some() => {}
+            Ask::Scope(_) => s.scope = Some(request),
             Ask::Status => s.status = Some(request),
         });
     }
@@ -69,10 +73,12 @@ impl Link {
 
 fn send_all(pipe: &str, shared: &Arc<Shared>, mail: &Arc<Mailbox>) {
     loop {
-        let idle = |s: &mut Slot| !s.connect && s.search.is_none() && s.status.is_none() && s.usage.is_none();
+        let idle = |s: &mut Slot| {
+            !s.connect && s.search.is_none() && s.status.is_none() && s.usage.is_none() && s.scope.is_none()
+        };
         let mut slot = shared.changed.wait_while(shared.slot(), idle).unwrap_or_else(|e| e.into_inner());
         let connect = std::mem::take(&mut slot.connect);
-        let requests = [slot.usage.take(), slot.search.take(), slot.status.take()];
+        let requests = [slot.usage.take(), slot.search.take(), slot.scope.take(), slot.status.take()];
         let client = slot.client.clone();
         drop(slot);
         let Some(client) = client else {

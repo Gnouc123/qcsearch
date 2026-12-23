@@ -219,6 +219,12 @@ pub struct View {
     /// Dấu thập phân của Windows, dùng khi sao chép số.
     decimal: char,
     engine: Engine,
+    /// Hỏi gợi ý web cả khi không gõ `g `.
+    suggests: bool,
+    /// Số của lần gõ gần nhất. Khác `latest`, không đổi khi chỉ làm mới danh sách.
+    typed: u32,
+    /// Gợi ý cho chữ đang gõ.
+    suggested: Vec<String>,
     /// Phép tính hoặc nghĩa của từ, đứng trên cùng.
     cards: Vec<Card>,
     /// Từ chờ tra.
@@ -265,6 +271,9 @@ impl View {
             mode: Mode::Files,
             decimal: ',',
             engine: Engine::Google,
+            suggests: false,
+            typed: 0,
+            suggested: Vec::new(),
             cards: Vec::new(),
             lookup: None,
             latest: 0,
@@ -366,6 +375,14 @@ impl View {
         self.offers.extend(content_offer(&self.text).filter(|_| self.connected));
         if is_plain(&self.text) {
             self.offers.push(self.web_offer(self.text.trim()));
+            self.offer_suggestions();
+        }
+    }
+
+    fn offer_suggestions(&mut self) {
+        for text in &self.suggested {
+            let action = Action::Browse(self.engine.search_url(text));
+            self.offers.push(Card::offer(Symbol::Search, text.clone(), action));
         }
     }
 
@@ -420,6 +437,8 @@ impl View {
         self.find_apps();
         (self.selected, self.top) = (0, 0);
         self.lookup = None;
+        self.typed = self.latest;
+        self.suggested.clear();
         let before = std::mem::replace(&mut self.mode, Mode::of(text));
         match self.mode.clone() {
             Mode::Files => self.cards = self.figures(),
@@ -504,27 +523,48 @@ impl View {
         self.enter.take().map_or(Action::None, |how| self.enter(how))
     }
 
-    /// Câu cần hỏi gợi ý sau khi người dùng ngừng gõ. Chỉ khi họ gõ `g `, và không bao giờ gửi đường dẫn.
+    /// Hỏi gợi ý cho mọi chữ đang gõ, không chỉ sau `g `.
+    pub fn suggest_always(&mut self, on: bool) {
+        self.suggests = on;
+    }
+
+    /// Câu cần hỏi gợi ý sau khi người dùng ngừng gõ. Không bao giờ gửi đường dẫn hay câu có bộ lọc.
     pub fn wants_suggestions(&self) -> Option<(u32, Engine, String)> {
-        match &self.mode {
-            Mode::Web(q) if !q.is_empty() && !q.contains('\\') => Some((self.latest, self.engine, q.clone())),
-            _ => None,
+        let text = match &self.mode {
+            Mode::Web(q) => q,
+            Mode::Files if self.suggests && self.cards.is_empty() && is_plain(&self.text) => self.text.trim(),
+            _ => return None,
+        };
+        let least = if self.mode == Mode::Files { 2 } else { 1 };
+        let fine = text.chars().count() >= least && !text.contains('\\');
+        fine.then(|| (self.typed, self.engine, text.to_owned()))
+    }
+
+    /// Gợi ý vừa đến, nằm dưới mọi dòng khác nên dòng đang chọn không đổi.
+    pub fn suggestions(&mut self, id: u32, list: Vec<String>) {
+        if id != self.typed {
+            return;
+        }
+        let typed = accent_form(if let Mode::Web(q) = &self.mode { q } else { self.text.trim() });
+        self.suggested = list.into_iter().filter(|t| accent_form(t) != typed).take(ROWS - 1).collect();
+        if matches!(self.mode, Mode::Web(_)) {
+            self.offers.truncate(1);
+            self.offer_suggestions();
+            self.step(0);
+        } else if self.total.is_some() || !self.connected {
+            // Chưa có kết quả file thì để dành, thêm vào cùng lúc với chúng.
+            self.make_offers();
         }
     }
 
-    /// Gợi ý vừa đến, thay cho các gợi ý cũ. Dòng đầu là chữ đã gõ nên không đổi.
-    pub fn suggestions(&mut self, id: u32, list: Vec<String>) {
-        let Mode::Web(typed) = &self.mode else { return };
-        if id != self.latest {
-            return;
-        }
-        let typed = accent_form(typed);
-        self.offers.truncate(1);
-        for text in list.into_iter().filter(|t| accent_form(t) != typed).take(ROWS - 1) {
-            let action = Action::Browse(self.engine.search_url(&text));
-            self.offers.push(Card::offer(Symbol::Search, text, action));
-        }
-        self.step(0);
+    /// Đường dẫn của file, thư mục đang chọn.
+    pub fn path(&self) -> Option<String> {
+        let path = match self.lines().nth(self.selected)? {
+            Line::File(h, _) => &h.path,
+            Line::Past(Past::Opened(item, _)) if item.app.is_none() => &item.path,
+            _ => return None,
+        };
+        Some(String::from_utf8_lossy(path).into_owned())
     }
 
     /// Đã gõ câu tìm nội dung nhưng chưa bắt đầu. Đợi người dùng ngừng gõ rồi gọi [`Self::start_content`].
@@ -622,7 +662,7 @@ impl View {
                 self.follow_selection();
             }
             Answer::BadQuery(why) => self.notice = Some(why),
-            Answer::Candidates { .. } | Answer::Status(_) => {}
+            Answer::Candidates { .. } | Answer::Status(_) | Answer::Scope { .. } => {}
         }
         // Enter bấm trước khi có kết quả chỉ để mở file, không để nhận lời mời chưa ai nhìn thấy.
         let is_offer = self.selected >= self.lead() + self.hits.len();
@@ -723,10 +763,6 @@ impl View {
 
     pub fn set_history(&mut self, history: History) {
         self.history = history;
-    }
-
-    pub fn keeps_history(&self) -> bool {
-        self.remembers
     }
 
     /// Bật hoặc tắt việc ghi thêm. Những gì đã ghi vẫn còn cho đến khi xóa.

@@ -17,6 +17,8 @@ mod clipboard;
 #[cfg(windows)]
 mod com;
 #[cfg(windows)]
+pub mod dialog;
+#[cfg(windows)]
 mod draw;
 #[cfg(windows)]
 mod hook;

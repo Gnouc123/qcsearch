@@ -67,7 +67,7 @@ try {
             Write-Host "Dừng, lưu, khởi động lại và sẵn sàng sau $($clock.ElapsedMilliseconds) ms"
             $window = Join-Path $Tests 'real_service.exe'
             if (Test-Path $window) {
-                & $window --ignored --nocapture
+                & $window --ignored --nocapture --test-threads 1
                 Check 'cửa sổ tìm với dịch vụ thật'
                 # Chạy giao diện đã cài như lúc đăng nhập, rồi cài đè trong khi nó đang chạy.
                 $installed = "$env:ProgramFiles\QCsearch\qcsearch.exe"

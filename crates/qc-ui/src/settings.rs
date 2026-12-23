@@ -19,10 +19,13 @@ use windows_sys::core::GUID;
 
 use crate::com::take_text;
 use crate::hotkey::Hotkey;
+use crate::web::Engine;
 
 const KEY: &str = r"Software\QCsearch";
 const HOTKEY: &str = "Hotkey";
 const HISTORY: &str = "History";
+const ENGINE: &str = "WebEngine";
+const SUGGEST: &str = "WebSuggest";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const NAME: &str = "QCsearch";
 
@@ -67,21 +70,47 @@ pub fn decimal_mark() -> char {
     if n > 1 && text[0] == u16::from(b'.') { '.' } else { ',' }
 }
 
-pub fn hotkey() -> Hotkey {
-    read_number(KEY, HOTKEY).and_then(Hotkey::from_u32).unwrap_or(Hotkey::WinSpace)
+/// Mọi lựa chọn của riêng người dùng này.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Choices {
+    pub hotkey: Hotkey,
+    /// Tự chạy khi đăng nhập.
+    pub startup: bool,
+    pub engine: Engine,
+    /// Gợi ý web cả khi không gõ `g `.
+    pub suggest: bool,
+    /// Ghi thêm vào lịch sử.
+    pub history: bool,
 }
 
-pub fn set_hotkey(h: Hotkey) -> io::Result<()> {
-    write_number(HOTKEY, h as u32)
+impl Default for Choices {
+    fn default() -> Self {
+        Self { hotkey: Hotkey::WinSpace, startup: true, engine: Engine::Google, suggest: false, history: true }
+    }
 }
 
-/// Có ghi lịch sử không. Mặc định là có.
-pub fn keeps_history() -> bool {
-    read_number(KEY, HISTORY) != Some(0)
+pub fn load() -> Choices {
+    let or = Choices::default();
+    let number = |name| read_number(KEY, name);
+    Choices {
+        hotkey: number(HOTKEY).and_then(Hotkey::from_u32).unwrap_or(or.hotkey),
+        startup: starts_with_windows(),
+        engine: number(ENGINE).and_then(Engine::from_u32).unwrap_or(or.engine),
+        suggest: number(SUGGEST).map_or(or.suggest, |n| n != 0),
+        history: number(HISTORY).map_or(or.history, |n| n != 0),
+    }
 }
 
-pub fn keep_history(on: bool) -> io::Result<()> {
-    write_number(HISTORY, u32::from(on))
+pub fn save(c: &Choices) -> io::Result<()> {
+    write_number(HOTKEY, c.hotkey as u32)?;
+    write_number(ENGINE, c.engine as u32)?;
+    write_number(SUGGEST, u32::from(c.suggest))?;
+    write_number(HISTORY, u32::from(c.history))?;
+    if c.startup == starts_with_windows() {
+        return Ok(());
+    }
+    let program = std::env::current_exe()?;
+    start_with_windows(c.startup.then_some(&program))
 }
 
 fn write_number(name: &str, value: u32) -> io::Result<()> {
