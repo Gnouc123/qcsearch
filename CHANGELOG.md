@@ -1,5 +1,11 @@
 # Nhật ký thay đổi
 
+## 1.0.0 (23/12/2026)
+
+Bản chính thức đầu tiên. Gộp mọi tính năng từ 0.1.0 đến 0.9.0, không đổi cách dùng so với 0.9.0.
+
+Chưa thử trên máy thật: gõ bằng UniKey và VNIME, hai màn hình khác độ phóng, rút mạng, tốc độ trên máy yếu. Mục tiêu 20 ms cho phím đầu tiên chưa đạt chắc chắn trên máy 2 nhân, xem docs/BENCHMARK.md.
+
 ## 0.9.0 (23/12/2026)
 
 Giao diện mới, và không còn phải nhớ từ khóa.
