@@ -113,6 +113,14 @@ fn a_cancelled_search_reports_nothing_more() {
 #[cfg(windows)]
 #[test]
 fn text_inside_a_pdf_is_found() {
+    for k in [
+        r"HKCR\.pdf",
+        r"HKLM\SOFTWARE\Classes\CLSID\{F6594A6D-D57F-4EFD-B2C3-DCD9779E382E}",
+        r"HKLM\SOFTWARE\Classes\CLSID\{6C337B26-3E38-4F98-813B-FBA18BAB64F5}",
+    ] {
+        let o = std::process::Command::new("reg").args(["query", k, "/s"]).output().unwrap();
+        eprintln!("CHẨN ĐOÁN {k}\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    }
     let f = Folder::new("pdf");
     let files =
         [f.add("a.pdf", &pdf("Phiếu xuất kho, số lô 42")), f.add("b.pdf", &pdf("khac")), f.add("c.pdf", b"hong")];

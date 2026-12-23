@@ -1,0 +1,10 @@
+name: Chẩn đoán PDF (tạm)
+on: push
+jobs:
+  pdf:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: dir C:\Windows\System32\*filt*.dll, C:\Windows\System32\*pdf*.dll | select Name; [Environment]::OSVersion
+      - run: cargo test -p qc-ui --test scan pdf -- --nocapture
