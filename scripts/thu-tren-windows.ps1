@@ -6,10 +6,10 @@ param([Parameter(Mandatory)][string]$Tests, [switch]$Service)
 $ErrorActionPreference = 'Stop'
 $OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-function DiskPart([string[]]$Lines) {
+function Invoke-DiskPart([string[]]$Lines) {
     $file = New-TemporaryFile
     $Lines | Set-Content $file -Encoding ascii
-    $out = diskpart /s $file
+    $out = diskpart.exe /s $file
     $code = $LASTEXITCODE
     Remove-Item $file
     if ($code -ne 0) { throw "diskpart: $out" }
@@ -25,9 +25,9 @@ $used = (Get-PSDrive -PSProvider FileSystem).Name
 $letter = 'QRSTUVWXYZ'.ToCharArray() | Where-Object { "$_" -notin $used } | Select-Object -First 1
 if (-not $letter) { throw 'Không còn chữ cái ổ đĩa trống' }
 
-DiskPart "create vdisk file=`"$vhd`" maximum=2048 type=expandable"
+Invoke-DiskPart "create vdisk file=`"$vhd`" maximum=2048 type=expandable"
 try {
-    DiskPart "select vdisk file=`"$vhd`"", 'attach vdisk', 'create partition primary',
+    Invoke-DiskPart "select vdisk file=`"$vhd`"", 'attach vdisk', 'create partition primary',
         'format fs=ntfs quick label=QCTEST', "assign letter=$letter"
     Set-Content "${letter}:\QCSEARCH-O-THU.txt" 'o thu'
     $env:QC_TEST_DRIVE = "$letter"
@@ -72,7 +72,7 @@ try {
         Write-Host 'ĐẠT: gỡ sạch'
     }
 } finally {
-    DiskPart "select vdisk file=`"$vhd`"", 'detach vdisk'
+    Invoke-DiskPart "select vdisk file=`"$vhd`"", 'detach vdisk'
     Remove-Item $vhd
 }
 Write-Host 'TẤT CẢ ĐẠT'
