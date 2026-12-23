@@ -6,4 +6,5 @@ mod matcher;
 mod names;
 pub mod query;
 pub mod rank;
+pub mod store;
 pub mod text;
