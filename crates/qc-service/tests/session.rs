@@ -182,3 +182,25 @@ fn often_opened_files_come_first() {
         assert_eq!(first(3), r"D:\Hóa đơn.pdf");
     });
 }
+
+fn set_scope(c: &Socket, scope: Option<Scope>) -> (Scope, String) {
+    c.write_all(&Request { id: 9, body: Ask::Scope(scope) }.encode(), Duration::ZERO).unwrap();
+    let Response { id: 9, body: Answer::Scope { scope, problem } } = receive(c) else { panic!() };
+    (scope, problem)
+}
+
+#[test]
+fn the_scope_can_be_read_and_changed() {
+    with_session(|c| {
+        assert_eq!(set_scope(c, None), (Scope::default(), String::new()));
+        let wanted = Scope { off: vec!['D'], excluded: vec![r"C:\".into()] };
+        assert_eq!(set_scope(c, Some(wanted.clone())).0, wanted);
+        send(c, 1, "hoa don");
+        let Answer::Files { total, .. } = receive(c).body else { panic!() };
+        assert_eq!(total, 0);
+        set_scope(c, Some(Scope::default()));
+        send(c, 2, "hoa don ext:txt");
+        let Answer::Files { total, .. } = receive(c).body else { panic!() };
+        assert_eq!(total, 1);
+    });
+}

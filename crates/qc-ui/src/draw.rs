@@ -67,10 +67,14 @@ const DARK: Colors = Colors {
     line: rgb(0x4A4A4A),
 };
 
-struct Font(HFONT);
+pub struct Font(HFONT);
 
 impl Font {
-    fn new(name: &str, height: i32, dpi: u32) -> Self {
+    pub fn raw(&self) -> HFONT {
+        self.0
+    }
+
+    pub fn new(name: &str, height: i32, dpi: u32) -> Self {
         let (height, name) = (-scale(height, dpi), wide(name));
         let (charset, quality) = (u32::from(DEFAULT_CHARSET), u32::from(CLEARTYPE_QUALITY));
         // SAFETY: tên font kết thúc bằng 0.

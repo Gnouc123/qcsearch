@@ -38,7 +38,8 @@ mod windows {
         run(Options {
             pipe: PIPE_NAME.into(),
             class: setup::CLASS.into(),
-            hotkey: settings::hotkey(),
+            choices: settings::load(),
+            save: Arc::new(settings::save),
             tray: true,
             show: argument != Some("--startup"),
             folders: settings::usual_folders(),
@@ -46,7 +47,6 @@ mod windows {
             dictionary: setup::dictionary(),
             suggest: web::suggest,
             history: settings::history_file(),
-            remember: settings::keeps_history(),
             act: Arc::new(open::act),
         })
     }

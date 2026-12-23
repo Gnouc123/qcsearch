@@ -1,5 +1,15 @@
 # Nhật ký thay đổi
 
+## 0.7.0 (23/12/2026)
+
+Cửa sổ Cài đặt và chép đường dẫn.
+
+- Bấm chuột phải vào biểu tượng cạnh đồng hồ, chọn "Cài đặt...": đổi phím mở, tự chạy khi mở máy, chọn ổ được tìm, thư mục loại trừ, công cụ tìm web (Google, Bing, DuckDuckGo), gợi ý web, lịch sử. Bấm Lưu là dùng ngay, cửa sổ vẫn mở.
+- Bỏ chọn một ổ thì QCsearch xóa chỉ mục của ổ đó; chọn lại thì quét lại từ đầu. File trên ổ không bị đụng tới.
+- Gợi ý web khi gõ chữ thường (không cần `g `) mặc định tắt. Nếu bật, chữ bạn gõ được gửi tới công cụ tìm web.
+- Ctrl+Shift+C chép đường dẫn của dòng đang chọn.
+- Menu cạnh đồng hồ gọn lại; phím tắt, lịch sử và tự chạy chuyển vào Cài đặt.
+
 ## 0.6.0 (23/12/2026)
 
 Máy tính, đổi đơn vị, từ điển và tìm trên web.

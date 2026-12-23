@@ -1,12 +1,14 @@
 //! Chỉ mục của mọi ổ và việc tìm trên tất cả các ổ.
 
 use std::cmp::Reverse;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use qc_core::engine::{Request, SearchEngine, Ticket};
 use qc_core::index::EntryId;
-use qc_core::protocol::{DriveState, DriveStatus, FileHit};
-use qc_core::query::Query;
+use qc_core::protocol::{Answer, DriveState, DriveStatus, FileHit, Response, Scope};
+use qc_core::query::{Atom, PathFilter, Query, Test};
 use qc_ntfs::live::VolumeIndex;
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -22,32 +24,67 @@ struct Shown {
 pub struct Drive {
     pub letter: char,
     shown: Mutex<Shown>,
+    on: AtomicBool,
+    /// Đánh thức luồng của ổ này.
+    wake: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl Drive {
     pub fn new(letter: char) -> Self {
         let shown = Shown { state: DriveState::Scanning, problem: String::new(), index: None };
-        Self { letter, shown: Mutex::new(shown) }
+        Self { letter, shown: Mutex::new(shown), on: AtomicBool::new(true), wake: Mutex::default() }
+    }
+
+    /// Có lập chỉ mục ổ này không.
+    pub fn is_on(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+
+    /// Gọi `f` mỗi khi ổ được bật hoặc tắt.
+    pub fn on_switch(&self, f: impl Fn() + Send + Sync + 'static) {
+        *locked(&self.wake) = Some(Box::new(f));
+    }
+
+    fn switch(&self, on: bool) {
+        {
+            // Đổi trong lúc giữ khóa, để một lượt quét vừa xong không đưa chỉ mục của ổ đã tắt vào dùng.
+            let mut s = locked(&self.shown);
+            if self.on.swap(on, Ordering::Relaxed) == on {
+                return;
+            }
+            let state = if on { DriveState::Scanning } else { DriveState::Off };
+            *s = Shown { state, problem: String::new(), index: None };
+        }
+        if let Some(f) = &*locked(&self.wake) {
+            f();
+        }
     }
 
     /// Đưa chỉ mục vào sử dụng, thay chỉ mục cũ nếu có.
     pub fn publish(&self, index: Arc<Mutex<VolumeIndex>>) {
-        *locked(&self.shown) = Shown { state: DriveState::Ready, problem: String::new(), index: Some(index) };
+        let mut s = locked(&self.shown);
+        if self.is_on() {
+            *s = Shown { state: DriveState::Ready, problem: String::new(), index: Some(index) };
+        }
     }
 
     /// Bắt đầu quét. Chỉ mục cũ vẫn được dùng để tìm.
     pub fn scanning(&self) {
         let mut s = locked(&self.shown);
-        s.state = if s.index.is_some() { DriveState::Updating } else { DriveState::Scanning };
+        if self.is_on() {
+            s.state = if s.index.is_some() { DriveState::Updating } else { DriveState::Scanning };
+        }
     }
 
     pub fn failed(&self, problem: String) {
         let mut s = locked(&self.shown);
-        s.state = DriveState::Failed;
-        s.problem = problem;
+        if self.is_on() {
+            s.state = DriveState::Failed;
+            s.problem = problem;
+        }
     }
 
-    fn index(&self) -> Option<Arc<Mutex<VolumeIndex>>> {
+    pub fn index(&self) -> Option<Arc<Mutex<VolumeIndex>>> {
         locked(&self.shown).index.clone()
     }
 
@@ -89,11 +126,45 @@ impl Usage {
 
 pub struct Catalog {
     pub drives: Vec<Drive>,
+    scope: Mutex<Scope>,
+    /// Nơi ghi phạm vi; `None` thì chỉ nhớ trong RAM.
+    file: Option<PathBuf>,
 }
 
 impl Catalog {
     pub fn new(letters: impl IntoIterator<Item = char>) -> Self {
-        Self { drives: letters.into_iter().map(Drive::new).collect() }
+        let drives = letters.into_iter().map(Drive::new).collect();
+        Self { drives, scope: Mutex::default(), file: None }
+    }
+
+    /// Dùng phạm vi đã ghi trong `file`. File không có hoặc hỏng thì lập chỉ mục mọi ổ.
+    pub fn with_scope(letters: impl IntoIterator<Item = char>, file: PathBuf) -> Self {
+        let mut c = Self::new(letters);
+        c.apply(read_scope(&file).unwrap_or_default());
+        c.file = Some(file);
+        c
+    }
+
+    pub fn scope(&self) -> Scope {
+        locked(&self.scope).clone()
+    }
+
+    fn apply(&self, new: Scope) {
+        for d in &self.drives {
+            d.switch(!new.off.contains(&d.letter));
+        }
+        *locked(&self.scope) = new;
+    }
+
+    /// Áp dụng ngay. Lỗi nghĩa là không ghi lại được cho lần khởi động sau.
+    pub fn set_scope(&self, new: Scope) -> std::io::Result<()> {
+        self.apply(new.clone());
+        let Some(file) = &self.file else { return Ok(()) };
+        // Dùng luôn cách viết của giao thức: đã có phiên bản và kiểm tra độ dài.
+        let data = Response { id: 0, body: Answer::Scope { scope: new, problem: String::new() } }.encode();
+        let temp = file.with_extension("tmp");
+        std::fs::write(&temp, data)?;
+        std::fs::rename(temp, file)
     }
 
     pub fn status(&self) -> Vec<DriveStatus> {
@@ -120,7 +191,12 @@ impl Catalog {
     pub fn search(&self, query: &Query, limit: usize, usage: &Usage, ticket: &Ticket) -> Option<Found> {
         let mut found = Vec::new();
         let mut total = 0;
-        for index in self.drives.iter().filter_map(Drive::index) {
+        let excluded: Vec<PathFilter> =
+            locked(&self.scope).excluded.iter().filter_map(|e| PathFilter::new(e)).filter(|f| f.absolute).collect();
+        for drive in &self.drives {
+            let Some(index) = drive.index() else { continue };
+            let narrowed = without(query, &excluded, drive.letter);
+            let query = narrowed.as_ref().unwrap_or(query);
             let mut volume = locked(&index);
             let r = volume.engine.search(&Request {
                 boosts: usage.of(&index),
@@ -135,7 +211,27 @@ impl Catalog {
         found.truncate(limit);
         let hits =
             found.into_iter().map(|(_, i)| FileHit { path: i.path, is_dir: i.is_dir, size: i.size, mtime: i.mtime });
-        let updating = self.drives.iter().any(|d| locked(&d.shown).state != DriveState::Ready);
+        let updating =
+            self.drives.iter().any(|d| !matches!(locked(&d.shown).state, DriveState::Ready | DriveState::Off));
         Some(Found { total, updating, hits: hits.collect() })
     }
+}
+
+fn read_scope(file: &Path) -> Option<Scope> {
+    match Response::decode(std::fs::read(file).ok()?.get(4..)?).ok()?.body {
+        Answer::Scope { scope, .. } => Some(scope),
+        _ => None,
+    }
+}
+
+/// `query` bỏ đi các thư mục loại trừ nằm trên ổ `letter`; `None` nếu không có thư mục nào.
+fn without(query: &Query, excluded: &[PathFilter], letter: char) -> Option<Query> {
+    let here = |f: &&PathFilter| f.parts[0].starts_with(letter.to_ascii_lowercase());
+    let atoms: Vec<Atom> =
+        excluded.iter().filter(here).map(|f| Atom { negated: true, test: Test::Path(f.clone()) }).collect();
+    (!atoms.is_empty()).then(|| {
+        let mut query = query.clone();
+        query.alternatives.iter_mut().for_each(|side| side.extend_from_slice(&atoms));
+        query
+    })
 }

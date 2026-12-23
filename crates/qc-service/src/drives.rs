@@ -22,24 +22,36 @@ pub fn snapshot_path(folder: &Path, letter: char) -> PathBuf {
     folder.join(format!("{letter}.qcsnap"))
 }
 
-/// Chạy cho đến khi `stop` bật.
-pub fn run(drive: &Drive, folder: &Path, stop: &Arc<Event>) {
+/// Chạy cho đến khi `stop` bật. `wake` bật khi `stop` bật, và khi ổ được bật hay tắt.
+pub fn run(drive: &Drive, folder: &Path, stop: &Event, wake: &Arc<Event>) {
     let snapshot = snapshot_path(folder, drive.letter);
     let mut fresh = false;
-    while !stop.is_set() {
-        match once(drive, &snapshot, stop, fresh) {
-            Ok(Ended::Stopped) => return,
+    loop {
+        // Tắt chuông trước rồi mới xem có gì đổi, để không bỏ sót lần đổi đến ngay sau đó.
+        wake.reset();
+        if stop.is_set() {
+            return;
+        }
+        if !drive.is_on() {
+            // Bật lại thì quét mới; giữ danh sách file của ổ đã tắt trên đĩa là thừa.
+            _ = fs::remove_file(&snapshot);
+            while !wake.wait(Duration::MAX) {}
+            continue;
+        }
+        match once(drive, &snapshot, wake, fresh) {
+            Ok(Ended::Stopped) => {}
             // Snapshot cũ không còn dùng được: lần sau quét lại từ đầu.
             Ok(Ended::Lost) => {
                 fresh = true;
-                stop.wait(GATHER);
+                wake.wait(GATHER);
             }
-            Err(e) if !stop.is_set() => {
+            Err(e) if !wake.is_set() => {
                 drive.failed(e.to_string());
                 fresh = true;
-                stop.wait(RETRY);
+                wake.wait(RETRY);
             }
-            Err(_) => return,
+            // Lỗi do bị ngắt giữa chừng.
+            Err(_) => {}
         }
     }
 }

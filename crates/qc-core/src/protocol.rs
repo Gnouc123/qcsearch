@@ -7,6 +7,8 @@ pub const VERSION: u8 = 1;
 pub const MAX_FRAME: usize = 1 << 20;
 /// Giới hạn chữ trong một truy vấn.
 pub const MAX_QUERY: usize = 4096;
+/// Số thư mục loại trừ tối đa.
+pub const MAX_EXCLUDED: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BadMessage;
@@ -45,6 +47,17 @@ pub enum Ask {
     /// Xem [`crate::rank::usage_boost`].
     Usage(Vec<(Vec<u8>, u16)>),
     Status,
+    /// Hỏi phạm vi lập chỉ mục, hoặc đổi nó rồi trả lại phạm vi mới.
+    Scope(Option<Scope>),
+}
+
+/// Phần nào của máy được tìm. Giống nhau cho mọi kết nối và được dịch vụ ghi lại.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scope {
+    /// Các ổ không lập chỉ mục.
+    pub off: Vec<char>,
+    /// Đường dẫn đầy đủ của các thư mục không hiện trong kết quả.
+    pub excluded: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +85,11 @@ pub enum Answer {
     },
     BadQuery(String),
     Status(Vec<DriveStatus>),
+    /// `problem` khác rỗng: đã áp dụng nhưng không ghi lại được.
+    Scope {
+        scope: Scope,
+        problem: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,11 +119,13 @@ pub enum DriveState {
     /// Đang quét lại; vẫn tìm được trên chỉ mục cũ.
     Updating = 2,
     Failed = 3,
+    /// Người dùng không cho lập chỉ mục ổ này.
+    Off = 4,
 }
 
 impl DriveState {
     pub fn from_u8(n: u8) -> Option<Self> {
-        [Self::Scanning, Self::Ready, Self::Updating, Self::Failed].into_iter().find(|s| *s as u8 == n)
+        [Self::Scanning, Self::Ready, Self::Updating, Self::Failed, Self::Off].into_iter().find(|s| *s as u8 == n)
     }
 }
 
@@ -143,6 +163,15 @@ impl Writer {
         }
         // Byte kết thúc, để gói bị cắt giữa hai mục cũng bị phát hiện.
         self.0.push(END);
+    }
+
+    fn scope(&mut self, s: &Scope) {
+        let off = &s.off[..s.off.len().min(26)];
+        self.0.push(off.len() as u8);
+        self.0.extend(off.iter().map(|c| *c as u8));
+        let excluded = &s.excluded[..s.excluded.len().min(MAX_EXCLUDED)];
+        self.0.push(excluded.len() as u8);
+        excluded.iter().for_each(|e| self.bytes(e.as_bytes()));
     }
 
     fn finish(mut self) -> Vec<u8> {
@@ -208,6 +237,16 @@ impl<'a> Reader<'a> {
         }
     }
 
+    fn letter(&mut self) -> Result<char, BadMessage> {
+        Some(self.u8()? as char).filter(char::is_ascii_uppercase).ok_or(BadMessage)
+    }
+
+    fn scope(&mut self) -> Result<Scope, BadMessage> {
+        let off = (0..self.u8()?).map(|_| self.letter()).collect::<Result<_, _>>()?;
+        let excluded = (0..self.u8()?).map(|_| self.text()).collect::<Result<_, _>>()?;
+        Ok(Scope { off, excluded })
+    }
+
     /// Kiểm tra phiên bản; trả về loại và số thứ tự.
     fn head(&mut self) -> Result<(u8, u32), BadMessage> {
         if self.u8()? != VERSION {
@@ -229,6 +268,7 @@ const DRIVES: u8 = 3;
 const CONTENT: u8 = 3;
 const CANDIDATES: u8 = 4;
 const USAGE: u8 = 4;
+const SCOPE: u8 = 5;
 /// Số byte của một file trong gói, chưa kể đường dẫn.
 const FILE_OVERHEAD: usize = 17;
 /// Số byte của một mục hay mở trong gói, chưa kể đường dẫn.
@@ -291,6 +331,12 @@ impl Request {
                 w.finish()
             }
             Ask::Status => Writer::new(STATUS, self.id).finish(),
+            Ask::Scope(new) => {
+                let mut w = Writer::new(SCOPE, self.id);
+                w.0.push(u8::from(new.is_some()));
+                new.iter().for_each(|s| w.scope(s));
+                w.finish()
+            }
         }
     }
 
@@ -323,6 +369,7 @@ impl Request {
                 }
             }
             STATUS => Ask::Status,
+            SCOPE => Ask::Scope(if r.flag()? { Some(r.scope()?) } else { None }),
             _ => return Err(BadMessage),
         };
         r.end(Self { id, body })
@@ -352,6 +399,12 @@ impl Response {
                 w.bytes(why.as_bytes());
                 w.finish()
             }
+            Answer::Scope { scope, problem } => {
+                let mut w = Writer::new(SCOPE, self.id);
+                w.scope(scope);
+                w.bytes(problem.as_bytes());
+                w.finish()
+            }
             Answer::Status(drives) => {
                 let mut w = Writer::new(DRIVES, self.id);
                 w.0.push(drives.len() as u8);
@@ -378,11 +431,12 @@ impl Response {
                 Answer::Candidates { total: r.u64()?, more: r.flag()?, updating: r.flag()?, files: r.files()? }
             }
             BAD_QUERY => Answer::BadQuery(r.text()?),
+            SCOPE => Answer::Scope { scope: r.scope()?, problem: r.text()? },
             DRIVES => {
                 let count = r.u8()?;
                 let mut drives = Vec::new();
                 for _ in 0..count {
-                    let letter = Some(r.u8()? as char).filter(char::is_ascii_uppercase).ok_or(BadMessage)?;
+                    let letter = r.letter()?;
                     let state = DriveState::from_u8(r.u8()?).ok_or(BadMessage)?;
                     drives.push(DriveStatus { letter, state, entries: r.u32()?, problem: r.text()? });
                 }

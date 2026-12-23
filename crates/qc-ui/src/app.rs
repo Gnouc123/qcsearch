@@ -9,7 +9,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use qc_core::engine::CancelToken;
-use qc_core::protocol::{Ask, Request};
+use qc_core::protocol::{Answer, Ask, Request, Response};
 use qc_service::security::wide;
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
@@ -30,6 +30,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::apps::App as Program;
 use crate::content::scan::scan;
+use crate::dialog::{Command, Dialog};
 use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, Frame, INPUT, Look, Row, WIDTH, row_at, scale};
 use crate::history::{self, Past, Saver};
 use crate::hook;
@@ -39,6 +40,7 @@ use crate::icon_loader::{self, Icon};
 use crate::link::Link;
 use crate::lru::Lru;
 use crate::mail::{Event, Mailbox, WM_MAIL};
+use crate::settings::Choices;
 use crate::view::{Action, How, Line, ROWS, View};
 use crate::web::Engine;
 use crate::{clipboard, lookup, settings, setup, start_menu};
@@ -46,6 +48,8 @@ use crate::{clipboard, lookup, settings, setup, start_menu};
 /// Tên tin nhắn để tiến trình khác yêu cầu QCsearch hiện cửa sổ hoặc thoát.
 pub const SHOW: &str = "QCsearch.Show";
 pub const QUIT: &str = "QCsearch.Quit";
+/// Mở cửa sổ Cài đặt.
+pub const SETTINGS: &str = "QCsearch.Settings";
 
 const WM_TRAY: u32 = WM_APP + 2;
 const TIMER: usize = 1;
@@ -60,12 +64,12 @@ const SUGGEST_MS: u32 = 200;
 const ICONS: usize = 128;
 
 const MENU_OPEN: usize = 1;
-const MENU_STARTUP: usize = 2;
+const MENU_SETTINGS: usize = 2;
 const MENU_UNINSTALL: usize = 3;
 const MENU_QUIT: usize = 4;
-const MENU_REMEMBER: usize = 5;
-const MENU_FORGET: usize = 6;
-const MENU_HOTKEY: usize = 10;
+
+/// Ghi lại các lựa chọn cho lần chạy sau.
+pub type Save = Arc<dyn Fn(&Choices) -> io::Result<()> + Send + Sync>;
 
 /// Làm việc người dùng chọn. Chạy trên luồng riêng.
 pub type Act = Arc<dyn Fn(&Action) -> io::Result<()> + Send + Sync>;
@@ -74,7 +78,9 @@ pub struct Options {
     /// Tên pipe của dịch vụ.
     pub pipe: String,
     pub class: String,
-    pub hotkey: Hotkey,
+    pub choices: Choices,
+    /// Ghi lại các lựa chọn khi người dùng bấm Lưu ở Cài đặt.
+    pub save: Save,
     pub tray: bool,
     /// Hiện cửa sổ ngay khi chạy.
     pub show: bool,
@@ -88,8 +94,6 @@ pub struct Options {
     pub suggest: fn(Engine, &str) -> Vec<String>,
     /// File lịch sử; `None` thì chỉ nhớ đến khi thoát.
     pub history: Option<PathBuf>,
-    /// Có ghi thêm vào lịch sử không.
-    pub remember: bool,
     pub act: Act,
 }
 
@@ -132,7 +136,10 @@ struct App {
     act: Act,
     /// Hủy cùng `App` khi thoát, lúc đó chờ ghi xong.
     saver: Option<Saver>,
-    hotkey: Cell<Hotkey>,
+    choices: Cell<Choices>,
+    save: Save,
+    dialog: Dialog,
+    class: String,
     /// Ô nhập đã đổi nhưng chưa gửi truy vấn.
     dirty: Cell<bool>,
     /// Phần lẻ của con lăn chuột.
@@ -142,6 +149,7 @@ struct App {
     tray: bool,
     show_message: u32,
     quit_message: u32,
+    settings_message: u32,
     taskbar_message: u32,
 }
 
@@ -155,7 +163,7 @@ pub fn run(options: Options) -> io::Result<()> {
     let ask = icon_loader::start(Arc::clone(&mail));
     start_menu::start(Arc::clone(&mail), options.apps);
     let mut view = View::new(utc_offset(), options.folders);
-    view.keep_history(options.remember);
+    use_choices(&mut view, &options.choices);
     if let Some(path) = &options.history {
         view.set_history(history::load(path));
     }
@@ -184,13 +192,17 @@ pub fn run(options: Options) -> io::Result<()> {
         scans: CancelToken::default(),
         act: options.act,
         saver: options.history.map(Saver::new),
-        hotkey: Cell::new(options.hotkey),
+        choices: Cell::new(options.choices),
+        save: options.save,
+        dialog: Dialog::default(),
+        class: options.class,
         dirty: Cell::new(false),
         wheel: Cell::new(0),
         mouse: Cell::new((0, 0)),
         tray: options.tray,
         show_message: message(SHOW),
         quit_message: message(QUIT),
+        settings_message: message(SETTINGS),
         taskbar_message: message("TaskbarCreated"),
     });
     // SAFETY: `app` sống đến cuối hàm; con trỏ được xóa khi cửa sổ bị hủy, trước lúc đó.
@@ -204,6 +216,9 @@ pub fn run(options: Options) -> io::Result<()> {
         match unsafe { GetMessageW(&mut m, null_mut(), 0, 0) } {
             0 => break None,
             -1 => break Some(io::Error::last_os_error()),
+            // Phím Tab, Enter, Esc trong cửa sổ Cài đặt.
+            // SAFETY: `m` vừa được Windows điền; cửa sổ kia còn sống khi `is_open`.
+            _ if app.dialog.is_open() && unsafe { IsDialogMessageW(app.dialog.window(), &m) } != 0 => {}
             // SAFETY: `m` vừa được Windows điền.
             _ => unsafe {
                 TranslateMessage(&m);
@@ -289,6 +304,12 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs())
 }
 
+fn use_choices(view: &mut View, c: &Choices) {
+    view.keep_history(c.history);
+    view.set_engine(c.engine);
+    view.suggest_always(c.suggest);
+}
+
 /// Các phím đang giữ cho biết muốn mở kiểu nào.
 fn how() -> How {
     match (is_down(VK_CONTROL), is_down(VK_SHIFT)) {
@@ -317,14 +338,14 @@ impl App {
         if self.tray {
             self.add_tray_icon();
         }
-        let taken = self.hotkey.get().register(self.window).is_err();
+        let taken = self.choices.get().hotkey.register(self.window).is_err();
         if show || taken {
             self.show(true);
         }
         if taken {
-            let name = self.hotkey.get().name();
+            let name = self.choices.get().hotkey.name();
             let text = format!(
-                "{name} đang bị phần mềm khác dùng. Bấm chuột phải vào biểu tượng QCsearch cạnh đồng hồ để đổi phím."
+                "{name} đang bị phần mềm khác dùng. Bấm chuột phải vào biểu tượng QCsearch cạnh đồng hồ, chọn Cài đặt để đổi phím."
             );
             self.warn(&text);
             self.view.borrow_mut().notice(text);
@@ -547,13 +568,23 @@ impl App {
                     self.send(Some(usage));
                     let request = self.view.borrow_mut().connected();
                     self.send(request);
+                    if self.dialog.is_open() {
+                        self.ask_scope();
+                    }
                 }
                 Event::Lost => {
+                    self.dialog.lost();
                     self.scans.begin();
                     self.view.borrow_mut().disconnected();
                 }
                 Event::Progress(id, p) => self.view.borrow_mut().progress(id, p),
+                Event::Answer(Response { body: Answer::Scope { scope, problem }, .. }) => {
+                    self.dialog.scope(scope, &problem);
+                }
                 Event::Answer(r) => {
+                    if let Answer::Status(drives) = &r.body {
+                        self.dialog.drives(drives.iter().map(|d| d.letter).collect());
+                    }
                     let action = self.view.borrow_mut().answer(r);
                     self.act(action);
                     self.read_files();
@@ -654,6 +685,11 @@ impl App {
 
     /// `true` nếu phím đã được xử lý, không đưa vào ô nhập nữa.
     fn key(&self, key: u16) -> bool {
+        const C: u16 = b'C' as u16;
+        if key == C && how() == How::Admin {
+            self.copy_path();
+            return true;
+        }
         let known = [VK_RETURN, VK_ESCAPE, VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT, VK_DELETE];
         if !known.contains(&key) {
             return false;
@@ -699,6 +735,17 @@ impl App {
         }
         self.update();
         true
+    }
+
+    /// Ctrl+Shift+C. Cửa sổ vẫn mở để người dùng thấy đã chép gì.
+    fn copy_path(&self) {
+        let Some(path) = self.view.borrow().path() else { return };
+        let said = match clipboard::copy(self.window, &path) {
+            Ok(()) => format!("Đã chép: {path}"),
+            Err(e) => format!("Không chép được: {e}"),
+        };
+        self.view.borrow_mut().notice(said);
+        self.update();
     }
 
     fn mouse_move(&self, y: i32) {
@@ -749,7 +796,7 @@ impl App {
     fn add_tray_icon(&self) {
         let mut data = self.tray_data();
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-        copy(&format!("QCsearch ({})", self.hotkey.get().name()), &mut data.szTip);
+        copy(&format!("QCsearch ({})", self.choices.get().hotkey.name()), &mut data.szTip);
         // SAFETY: `data` khai đúng cỡ. Icon số 1 nằm trong chính file chương trình.
         unsafe {
             data.hIcon = LoadIconW(GetModuleHandleW(null()), std::ptr::without_provenance(1));
@@ -773,30 +820,18 @@ impl App {
 
     fn menu(&self) {
         let at = cursor();
-        let (remembers, empty) = {
-            let v = self.view.borrow();
-            (v.keeps_history(), v.history().is_empty())
-        };
-        // SAFETY: các menu được tạo và hủy trong khối này; menu con bị hủy cùng menu cha; chuỗi kết thúc bằng 0.
+        // SAFETY: menu được tạo và hủy trong khối này; chuỗi kết thúc bằng 0.
         let chosen = unsafe {
-            let (menu, keys, past) = (CreatePopupMenu(), CreatePopupMenu(), CreatePopupMenu());
-            let add = |menu, flags, id, text: &str| AppendMenuW(menu, MF_STRING | flags, id, wide(text).as_ptr());
-            let checked = |on| if on { MF_CHECKED } else { 0 };
-            for h in Hotkey::ALL {
-                add(keys, checked(h == self.hotkey.get()), MENU_HOTKEY + h as usize, h.name());
-            }
+            let menu = CreatePopupMenu();
+            let add = |flags, id, text: &str| AppendMenuW(menu, MF_STRING | flags, id, wide(text).as_ptr());
             let about = concat!("QCsearch ", env!("CARGO_PKG_VERSION"), " - ", env!("CARGO_PKG_AUTHORS"));
-            add(menu, MF_GRAYED, 0, about);
+            add(MF_GRAYED, 0, about);
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
-            add(menu, 0, MENU_OPEN, "Mở");
-            add(menu, MF_POPUP, keys as usize, "Phím tắt");
-            add(past, checked(remembers), MENU_REMEMBER, "Ghi lịch sử");
-            add(past, if empty { MF_GRAYED } else { 0 }, MENU_FORGET, "Xóa hết lịch sử...");
-            add(menu, MF_POPUP, past as usize, "Lịch sử");
-            add(menu, checked(settings::starts_with_windows()), MENU_STARTUP, "Tự chạy khi mở máy");
+            add(0, MENU_OPEN, "Mở");
+            add(0, MENU_SETTINGS, "Cài đặt...");
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
-            add(menu, 0, MENU_UNINSTALL, "Gỡ QCsearch...");
-            add(menu, 0, MENU_QUIT, "Thoát");
+            add(0, MENU_UNINSTALL, "Gỡ QCsearch...");
+            add(0, MENU_QUIT, "Thoát");
             // Không có bước này thì menu không tự đóng khi bấm ra ngoài.
             SetForegroundWindow(self.window);
             let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
@@ -806,37 +841,14 @@ impl App {
         };
         match chosen {
             MENU_OPEN => self.show(true),
-            MENU_STARTUP => {
-                let result = if settings::starts_with_windows() {
-                    settings::start_with_windows(None)
-                } else {
-                    std::env::current_exe().and_then(|p| settings::start_with_windows(Some(&p)))
-                };
-                self.report(result);
-            }
-            MENU_REMEMBER => {
-                self.view.borrow_mut().keep_history(!remembers);
-                self.report(settings::keep_history(!remembers));
-            }
-            MENU_FORGET => {
-                if setup::ask("Xóa hết lịch sử tìm kiếm và danh sách mục đã mở?\n\nFile của bạn không bị đụng tới.")
-                {
-                    self.view.borrow_mut().clear_history();
-                    self.save_history();
-                    self.update();
-                }
-            }
+            MENU_SETTINGS => self.open_settings(),
             MENU_UNINSTALL => match setup::uninstall() {
                 Ok(true) => self.quit(),
                 Ok(false) => {}
                 Err(e) => self.report(Err(e)),
             },
             MENU_QUIT => self.quit(),
-            n => {
-                if let Some(h) = n.checked_sub(MENU_HOTKEY).and_then(|n| Hotkey::from_u32(n as u32)) {
-                    self.change_hotkey(h);
-                }
-            }
+            _ => {}
         }
     }
 
@@ -846,18 +858,67 @@ impl App {
         }
     }
 
-    fn change_hotkey(&self, new: Hotkey) {
-        let old = self.hotkey.get();
-        Hotkey::unregister(self.window);
-        if new.register(self.window).is_err() {
-            // Trả lại phím cũ nếu nó đang dùng được.
-            _ = old.register(self.window);
-            setup::show_error(&format!("{} đang bị phần mềm khác dùng. Hãy chọn phím khác.", new.name()));
-            return;
+    // ----- Cài đặt -----
+
+    fn open_settings(&self) {
+        let data = std::ptr::from_ref(self) as isize;
+        let opened = self.dialog.open(&self.class, Some(dialog_proc), data, self.choices.get());
+        self.report(opened);
+        self.ask_scope();
+    }
+
+    fn ask_scope(&self) {
+        self.send(Some(Request { id: 0, body: Ask::Scope(None) }));
+        self.send(Some(Request { id: 0, body: Ask::Status }));
+        if !self.view.borrow().is_connected() {
+            self.link.connect();
         }
-        self.hotkey.set(new);
-        self.add_tray_icon();
-        self.report(settings::set_hotkey(new));
+    }
+
+    fn dialog_command(&self, id: i32) {
+        match self.dialog.command(id) {
+            None => {}
+            Some(Command::Forget) => {
+                let question = "Xóa hết lịch sử tìm kiếm và danh sách mục đã mở?\n\nFile của bạn không bị đụng tới.";
+                if setup::ask_over(self.dialog.window(), question) {
+                    self.view.borrow_mut().clear_history();
+                    self.save_history();
+                    self.update();
+                    self.dialog.say("Đã xóa hết lịch sử.");
+                }
+            }
+            Some(Command::Save(new, scope)) => {
+                match self.apply(new) {
+                    Err(e) => self.dialog.say(&e),
+                    Ok(()) if scope.is_none() => self.dialog.say("Đã lưu, trừ phần ổ đĩa vì dịch vụ chưa chạy."),
+                    Ok(()) => self.dialog.saving(),
+                }
+                if let Some(scope) = scope {
+                    self.send(Some(Request { id: 0, body: Ask::Scope(Some(scope)) }));
+                }
+            }
+        }
+    }
+
+    /// Dùng ngay các lựa chọn mới và ghi lại. Phím tắt không dùng được thì giữ phím cũ và báo lý do.
+    fn apply(&self, mut new: Choices) -> Result<(), String> {
+        let old = self.choices.get();
+        let mut problem = Ok(());
+        if new.hotkey != old.hotkey {
+            Hotkey::unregister(self.window);
+            if new.hotkey.register(self.window).is_err() {
+                _ = old.hotkey.register(self.window);
+                problem = Err(format!("{} đang bị phần mềm khác dùng.", new.hotkey.name()));
+                new.hotkey = old.hotkey;
+            }
+        }
+        self.choices.set(new);
+        use_choices(&mut self.view.borrow_mut(), &new);
+        if self.tray {
+            self.add_tray_icon();
+        }
+        (self.save)(&new).map_err(|e| format!("Chưa ghi lại được: {e}"))?;
+        problem
     }
 
     fn quit(&self) {
@@ -915,6 +976,7 @@ impl App {
             },
             WM_DESTROY => {
                 Hotkey::unregister(self.window);
+                self.dialog.close();
                 // SAFETY: sau bước này không tin nhắn nào còn dùng `self`.
                 unsafe {
                     if self.tray {
@@ -926,6 +988,7 @@ impl App {
             }
             m if m == self.show_message => self.show(true),
             m if m == self.quit_message => self.quit(),
+            m if m == self.settings_message => self.open_settings(),
             // Explorer vừa khởi động lại nên biểu tượng đã mất.
             m if m == self.taskbar_message && self.tray => self.add_tray_icon(),
             _ => return None,
@@ -943,7 +1006,7 @@ fn copy(text: &str, to: &mut [u16]) {
 }
 
 /// # Safety
-/// `window` phải là cửa sổ tạo bởi [`create_window`].
+/// `window` phải là cửa sổ tạo bởi [`create_window`] hoặc cửa sổ Cài đặt.
 unsafe fn app<'a>(window: HWND) -> Option<&'a App> {
     // SAFETY: con trỏ hoặc rỗng, hoặc trỏ tới `App` còn sống trong `run`; chỉ luồng đó gọi tới đây.
     unsafe { (GetWindowLongPtrW(window, GWLP_USERDATA) as *const App).as_ref() }
@@ -956,6 +1019,32 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
     handled.unwrap_or_else(|| unsafe { DefWindowProcW(window, message, w, l) })
 }
 
+unsafe extern "system" fn dialog_proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: con trỏ do `open_settings` đặt, trỏ tới `App` còn sống; cửa sổ này bị hủy trước `App`.
+    if let Some(app) = unsafe { app(window) } {
+        match message {
+            WM_COMMAND => {
+                app.dialog_command((w & 0xFFFF) as i32);
+                return 0;
+            }
+            WM_CLOSE => {
+                app.dialog.close();
+                return 0;
+            }
+            WM_DPICHANGED => {
+                // SAFETY: Windows gửi kèm một RECT sống hết tin nhắn.
+                let at = unsafe { &*(l as *const RECT) };
+                app.dialog.rescale((at.left, at.top));
+                return 0;
+            }
+            WM_DESTROY => app.dialog.closed(),
+            _ => {}
+        }
+    }
+    // SAFETY: chuyển tiếp nguyên các tham số Windows đưa.
+    unsafe { DefWindowProcW(window, message, w, l) }
+}
+
 unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // SAFETY: ô nhập luôn là con của cửa sổ do `create_window` tạo.
     let Some(app) = (unsafe { app(GetParent(edit)) }) else {
@@ -966,6 +1055,8 @@ unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPAR
         WM_KEYDOWN if app.key(w as u16) => return 0,
         // Ký tự điều khiển sinh ra từ Enter, Esc, Ctrl+Backspace: ô nhập sẽ kêu bíp hoặc chèn ô vuông.
         WM_CHAR if matches!(w, 0x0A | 0x0D | 0x1B | 0x7F) => return 0,
+        // Ctrl+Shift+C đã được xử lý; không để ô nhập chép đè phần chữ đang chọn.
+        WM_CHAR if w == 0x03 && is_down(VK_SHIFT) => return 0,
         // Gõ khi chưa kịp nhả Alt.
         WM_SYSCHAR => return 0,
         WM_MOUSEWHEEL => {

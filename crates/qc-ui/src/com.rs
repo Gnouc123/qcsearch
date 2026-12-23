@@ -7,6 +7,8 @@ use std::marker::PhantomData;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+use windows_sys::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows_sys::Win32::UI::Shell::ILFree;
 use windows_sys::core::{GUID, HRESULT};
 
 type Query = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
@@ -93,4 +95,26 @@ pub unsafe fn take_text(text: *mut u16) -> Option<Vec<u16>> {
         CoTaskMemFree(text.cast());
         Some(out)
     }
+}
+
+/// Vị trí của một mục trong Explorer, tự trả lại khi xong.
+pub struct Item(*mut ITEMIDLIST);
+
+impl Item {
+    pub fn raw(&self) -> *const ITEMIDLIST {
+        self.0
+    }
+}
+
+impl Drop for Item {
+    fn drop(&mut self) {
+        // SAFETY: do Windows cấp, chỉ trả lại một lần.
+        unsafe { ILFree(self.0) };
+    }
+}
+
+/// # Safety
+/// `item` rỗng, hoặc do Windows cấp và chưa ai trả lại.
+pub unsafe fn take_item(item: *mut ITEMIDLIST) -> Option<Item> {
+    (!item.is_null()).then_some(Item(item))
 }

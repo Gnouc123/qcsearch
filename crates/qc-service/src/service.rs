@@ -6,6 +6,7 @@ use std::io;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use qc_ntfs::win::{Event, ntfs_drives};
 use windows_sys::Win32::Foundation::{ERROR_CALL_NOT_IMPLEMENTED, NO_ERROR};
@@ -22,6 +23,8 @@ use crate::pipe::{PIPE_NAME, listen};
 use crate::security::{Permissions, Sid, wide};
 
 pub const SERVICE_NAME: &str = "QCsearch";
+/// Phạm vi lập chỉ mục, nằm cạnh các snapshot.
+const SCOPE_FILE: &str = "scope.qccfg";
 
 struct Context {
     user: Sid,
@@ -36,11 +39,21 @@ static CONTEXT: OnceLock<Context> = OnceLock::new();
 /// Lập chỉ mục mọi ổ và trả lời truy vấn cho đến khi `stop` bật.
 pub fn work(user: &Sid, folder: &std::path::Path, stop: &Arc<Event>) -> io::Result<()> {
     let permissions = Permissions::for_pipe(user)?;
-    let catalog = Catalog::new(ntfs_drives());
+    let catalog = Catalog::with_scope(ntfs_drives(), folder.join(SCOPE_FILE));
+    let wakes = catalog.drives.iter().map(|_| Event::new().map(Arc::new)).collect::<io::Result<Vec<_>>>()?;
+    for (drive, wake) in catalog.drives.iter().zip(&wakes) {
+        let wake = Arc::clone(wake);
+        drive.on_switch(move || wake.set());
+    }
+    let wakes = &wakes;
     std::thread::scope(|scope| {
-        for drive in &catalog.drives {
-            scope.spawn(|| drives::run(drive, folder, stop));
+        for (drive, wake) in catalog.drives.iter().zip(wakes) {
+            scope.spawn(move || drives::run(drive, folder, stop, wake));
         }
+        scope.spawn(move || {
+            while !stop.wait(Duration::MAX) {}
+            wakes.iter().for_each(|w| w.set());
+        });
         let result = listen(PIPE_NAME, &permissions, &catalog, stop);
         // Không mở được pipe thì giữ chỉ mục cũng vô ích.
         stop.set();
