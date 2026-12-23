@@ -7,6 +7,9 @@ fn requests() -> Vec<Request> {
         Request { id: 7, body: Ask::Search { limit: 50, utc_offset: -3600, text: "hóa đơn ext:pdf".into() } },
         Request { id: u32::MAX, body: Ask::Status },
         Request {
+            id: 0, body: Ask::Usage(vec![("D:\\Hóa đơn.pdf".into(), 1500), (b"C:\\\xED\xA0\x80".to_vec(), 1)])
+        },
+        Request {
             id: 8,
             body: Ask::Content {
                 utc_offset: 25200,
@@ -93,4 +96,12 @@ fn huge_result_lists_are_cut_to_fit_one_frame() {
         panic!()
     };
     assert!((10..20).contains(&hits.len()));
+}
+
+#[test]
+fn a_huge_usage_list_is_cut_to_fit_one_frame() {
+    let frame = Request { id: 0, body: Ask::Usage(vec![(vec![b'a'; 60_000], 7); 500]) }.encode();
+    assert!(frame.len() - 4 <= MAX_FRAME);
+    let Ok(Request { body: Ask::Usage(list), .. }) = Request::decode(&frame[4..]) else { panic!() };
+    assert!((10..20).contains(&list.len()));
 }

@@ -14,8 +14,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - name: Mở thư mục bằng Explorer
-        run: cargo test -p qc-ui --test open -- --ignored
+      - name: Mở thư mục và ứng dụng thật
+        run: cargo test -p qc-ui --test open --test start_menu -- --ignored --nocapture --test-threads 1
       - run: cargo build --release
       - name: Thử trên ổ NTFS ảo và cài dịch vụ
         shell: pwsh

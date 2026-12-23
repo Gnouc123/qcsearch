@@ -2,6 +2,7 @@
 
 use qc_core::protocol::FileHit;
 
+use crate::apps::APPS_FOLDER;
 use crate::format::split_path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,17 +10,22 @@ pub enum IconKey {
     Folder,
     /// Đuôi file viết thường. Hỏi Windows theo đuôi, không đụng tới file.
     Type(String),
-    /// Loại file mang icon riêng: phải đọc chính file đó (đường dẫn WTF-8).
+    /// Ứng dụng, hoặc loại file mang icon riêng: phải đọc chính mục đó (đường dẫn WTF-8).
     File(Vec<u8>),
 }
 
 impl IconKey {
     pub fn of(hit: &FileHit) -> Self {
-        if hit.is_dir {
+        Self::of_path(&hit.path, hit.is_dir)
+    }
+
+    pub fn of_path(path: &[u8], is_dir: bool) -> Self {
+        if is_dir {
             return Self::Folder;
         }
-        let ext = extension(&hit.path);
-        if ["exe", "lnk", "ico"].contains(&ext.as_str()) { Self::File(hit.path.clone()) } else { Self::Type(ext) }
+        let ext = extension(path);
+        let own = path.starts_with(APPS_FOLDER.as_bytes()) || ["exe", "lnk", "ico"].contains(&ext.as_str());
+        if own { Self::File(path.to_vec()) } else { Self::Type(ext) }
     }
 }
 

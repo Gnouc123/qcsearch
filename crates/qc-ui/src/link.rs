@@ -13,6 +13,7 @@ struct Slot {
     connect: bool,
     search: Option<Request>,
     status: Option<Request>,
+    usage: Option<Request>,
     client: Option<Arc<Client>>,
 }
 
@@ -60,6 +61,7 @@ impl Link {
     pub fn send(&self, request: Request) {
         self.put(|s| match request.body {
             Ask::Search { .. } | Ask::Content { .. } => s.search = Some(request),
+            Ask::Usage(_) => s.usage = Some(request),
             Ask::Status => s.status = Some(request),
         });
     }
@@ -67,10 +69,10 @@ impl Link {
 
 fn send_all(pipe: &str, shared: &Arc<Shared>, mail: &Arc<Mailbox>) {
     loop {
-        let idle = |s: &mut Slot| !s.connect && s.search.is_none() && s.status.is_none();
+        let idle = |s: &mut Slot| !s.connect && s.search.is_none() && s.status.is_none() && s.usage.is_none();
         let mut slot = shared.changed.wait_while(shared.slot(), idle).unwrap_or_else(|e| e.into_inner());
         let connect = std::mem::take(&mut slot.connect);
-        let requests = [slot.search.take(), slot.status.take()];
+        let requests = [slot.usage.take(), slot.search.take(), slot.status.take()];
         let client = slot.client.clone();
         drop(slot);
         let Some(client) = client else {

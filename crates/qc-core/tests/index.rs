@@ -163,3 +163,20 @@ fn overlong_names_are_rejected() {
     let e = NewEntry { parent: Some(c), name: &name, is_dir: false, size: 0, mtime: 0 };
     assert_eq!(ix.add(e), Err(IndexError::NameTooLong));
 }
+
+#[test]
+fn files_are_located_by_their_exact_path() {
+    let mut ix = Index::new();
+    let root = ix.add_root("D:").unwrap();
+    let mut add = |parent, name: &str, is_dir| {
+        ix.add(NewEntry { parent: Some(parent), name: name.as_bytes(), is_dir, size: 0, mtime: 0 }).unwrap()
+    };
+    let (a, b) = (add(root, "Kho", true), add(root, "Khác", true));
+    let (in_a, in_b) = (add(a, "Hóa đơn.pdf", false), add(b, "Hóa đơn.pdf", false));
+    let moved = add(b, "cu.txt", false);
+    ix.rename(moved, "Mới.txt".as_bytes()).unwrap();
+    let wanted =
+        [r"D:\Khác\Hóa đơn.pdf", r"D:\Kho\Hóa đơn.pdf", r"D:\Khác\Mới.txt", r"D:\Khác\cu.txt", r"D:\Kho", "", "D:"];
+    let found = ix.locate(&wanted.map(str::as_bytes));
+    assert_eq!(found, [Some(in_b), Some(in_a), Some(moved), None, Some(a), None, None]);
+}

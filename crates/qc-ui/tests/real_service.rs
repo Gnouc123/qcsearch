@@ -43,6 +43,9 @@ fn measure() {
         tray: false,
         show: false,
         folders: settings::usual_folders(),
+        apps: Vec::new,
+        history: None,
+        remember: true,
         act: Arc::new(|_| Ok(())),
     };
     let app = std::thread::spawn(|| run(options));

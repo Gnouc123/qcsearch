@@ -14,7 +14,7 @@ fn files_of_one_type_share_an_icon() {
 
 #[test]
 fn programs_and_shortcuts_have_their_own_icon() {
-    for path in [r"C:\a.exe", r"C:\a.LNK", r"C:\a.ico"] {
+    for path in [r"shell:AppsFolder\Zalo.a", r"C:\a.exe", r"C:\a.LNK", r"C:\a.ico"] {
         assert_eq!(key(path, false), IconKey::File(path.as_bytes().to_vec()));
     }
 }

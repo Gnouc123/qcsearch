@@ -1,4 +1,4 @@
-//! Mở file, mở thư mục chứa file, khởi động dịch vụ.
+//! Mở file, ứng dụng, thư mục chứa file, khởi động dịch vụ.
 #![allow(unsafe_code)]
 
 use std::io;
@@ -8,34 +8,18 @@ use qc_core::text::wtf8_to_utf16;
 use qc_service::security::wide;
 use qc_service::setup::{program_folder, run_elevated};
 use windows_sys::Win32::Foundation::{ERROR_CANCELLED, ERROR_NO_ASSOCIATION};
-use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::UI::Shell::{
     ILFree, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, SHParseDisplayName,
     ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+use crate::apps::APPS_FOLDER;
+use crate::com::{Com, check};
 use crate::format::split_path;
 use crate::view::Action;
 
 pub const SERVICE_PROGRAM: &str = "qcsearch-svc.exe";
-
-struct Com;
-
-impl Com {
-    fn start() -> Self {
-        // SAFETY: gọi một lần cho luồng này, kết thúc bằng CoUninitialize trong Drop.
-        unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) };
-        Self
-    }
-}
-
-impl Drop for Com {
-    fn drop(&mut self) {
-        // SAFETY: đi cặp với `start`, trên cùng một luồng.
-        unsafe { CoUninitialize() };
-    }
-}
 
 /// Đường dẫn WTF-8 sang chuỗi Windows, giữ nguyên cả tên không phải Unicode hợp lệ.
 fn native(path: &[u8]) -> Vec<u16> {
@@ -54,6 +38,7 @@ pub fn act(action: &Action) -> io::Result<()> {
             other => other,
         },
         Action::Reveal(path) => reveal(path),
+        Action::RunAsAdmin(path) => shell_open(path, wide("runas").as_ptr()),
         Action::StartService => run(run_elevated(&program_folder()?.join(SERVICE_PROGRAM), "--start")?),
     }
     .or_else(|e| if is_code(&e, ERROR_CANCELLED) { Ok(()) } else { Err(e) })
@@ -70,13 +55,15 @@ pub fn is_code(e: &io::Error, code: u32) -> bool {
 
 /// Đường dẫn được đưa thẳng cho Windows, không qua dòng lệnh.
 fn shell_open(path: &[u8], verb: *const u16) -> io::Result<()> {
-    let (file, folder) = (native(path), native(split_path(path).1));
+    // Ứng dụng không nằm trong thư mục nào nên không có thư mục làm việc.
+    let folder = if path.starts_with(APPS_FOLDER.as_bytes()) { b"" } else { split_path(path).1 };
+    let (file, folder) = (native(path), native(folder));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         lpVerb: verb,
         lpFile: file.as_ptr(),
-        lpDirectory: folder.as_ptr(),
+        lpDirectory: if folder.len() > 1 { folder.as_ptr() } else { null() },
         nShow: SW_SHOWNORMAL,
         ..Default::default()
     };
@@ -85,7 +72,6 @@ fn shell_open(path: &[u8], verb: *const u16) -> io::Result<()> {
 }
 
 fn reveal(path: &[u8]) -> io::Result<()> {
-    let check = |code: i32| if code < 0 { Err(io::Error::from_raw_os_error(code)) } else { Ok(()) };
     let mut item = null_mut();
     // SAFETY: đường dẫn kết thúc bằng 0; `item` nhận vùng nhớ do Windows cấp.
     check(unsafe { SHParseDisplayName(native(path).as_ptr(), null_mut(), &mut item, 0, null_mut()) })?;
