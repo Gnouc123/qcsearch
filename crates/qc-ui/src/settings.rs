@@ -2,22 +2,26 @@
 #![allow(unsafe_code)]
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
 use qc_service::security::wide;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
-use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW,
     RegGetValueW, RegSetKeyValueW,
 };
-use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, SHGetKnownFolderPath};
+use windows_sys::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData, SHGetKnownFolderPath,
+};
+use windows_sys::core::GUID;
 
+use crate::com::take_text;
 use crate::hotkey::Hotkey;
 
 const KEY: &str = r"Software\QCsearch";
 const HOTKEY: &str = "Hotkey";
+const HISTORY: &str = "History";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const NAME: &str = "QCsearch";
 
@@ -59,13 +63,25 @@ pub fn hotkey() -> Hotkey {
 }
 
 pub fn set_hotkey(h: Hotkey) -> io::Result<()> {
-    let value = h as u32;
+    write_number(HOTKEY, h as u32)
+}
+
+/// Có ghi lịch sử không. Mặc định là có.
+pub fn keeps_history() -> bool {
+    read_number(KEY, HISTORY) != Some(0)
+}
+
+pub fn keep_history(on: bool) -> io::Result<()> {
+    write_number(HISTORY, u32::from(on))
+}
+
+fn write_number(name: &str, value: u32) -> io::Result<()> {
     // SAFETY: tên kết thúc bằng 0; `value` dài đúng 4 byte.
     check(unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
             wide(KEY).as_ptr(),
-            wide(HOTKEY).as_ptr(),
+            wide(name).as_ptr(),
             REG_DWORD,
             (&raw const value).cast(),
             4,
@@ -118,20 +134,23 @@ pub fn forget() -> io::Result<()> {
     Ok(())
 }
 
-/// Desktop, Documents, Downloads ở đúng chỗ hiện tại, kể cả khi đã dời sang ổ khác hoặc OneDrive.
-pub fn usual_folders() -> Vec<String> {
-    let path = |id| {
-        let mut text = null_mut();
-        // SAFETY: `text` nhận chuỗi kết thúc bằng 0 do Windows cấp; được trả lại đúng một lần, kể cả khi lỗi.
-        unsafe {
-            let code = SHGetKnownFolderPath(&id, 0, null_mut(), &mut text);
-            let found = (code >= 0 && !text.is_null()).then(|| {
-                let len = (0..).take_while(|i| *text.add(*i) != 0).count();
-                String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
-            });
-            CoTaskMemFree(text.cast());
-            found
-        }
+/// Chỗ hiện tại của một thư mục Windows, kể cả khi đã dời sang ổ khác hoặc OneDrive.
+pub fn known_folder(id: &GUID) -> Option<PathBuf> {
+    let mut text = null_mut();
+    // SAFETY: `text` nhận chuỗi do Windows cấp; `take_text` trả lại đúng một lần, kể cả khi lỗi.
+    let text = unsafe {
+        let code = SHGetKnownFolderPath(id, 0, null_mut(), &mut text);
+        take_text(text).filter(|_| code >= 0)
     };
-    [FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads].into_iter().filter_map(path).collect()
+    text.map(|t| String::from_utf16_lossy(&t).into())
+}
+
+/// Desktop, Documents, Downloads.
+pub fn usual_folders() -> Vec<String> {
+    let folders = [FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads];
+    folders.iter().filter_map(known_folder).filter_map(|f| f.into_os_string().into_string().ok()).collect()
+}
+
+pub fn history_file() -> Option<PathBuf> {
+    Some(known_folder(&FOLDERID_LocalAppData)?.join(NAME).join("history.txt"))
 }

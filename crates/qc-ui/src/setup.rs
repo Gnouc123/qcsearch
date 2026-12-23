@@ -21,6 +21,11 @@ use crate::settings;
 pub const CLASS: &str = "QCsearch.Window";
 const PROGRAM: &str = "qcsearch.exe";
 
+/// Hỏi có hay không.
+pub fn ask(question: &str) -> bool {
+    dialog(question, MB_YESNO | MB_ICONQUESTION) == IDYES
+}
+
 fn dialog(text: &str, style: MESSAGEBOX_STYLE) -> i32 {
     // SAFETY: hai chuỗi kết thúc bằng 0 và sống hết lời gọi.
     unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("QCsearch").as_ptr(), style | MB_SETFOREGROUND) }
@@ -106,7 +111,7 @@ pub fn install() -> io::Result<()> {
         env!("CARGO_PKG_VERSION"),
         env!("CARGO_PKG_AUTHORS")
     );
-    if dialog(&question, MB_YESNO | MB_ICONQUESTION) != IDYES {
+    if !ask(&question) {
         return Ok(());
     }
     quit_running();
@@ -122,7 +127,7 @@ pub fn install() -> io::Result<()> {
 pub fn uninstall() -> io::Result<bool> {
     let question = "Gỡ QCsearch khỏi máy?\n\nSẽ xóa chương trình, dịch vụ, dữ liệu tìm kiếm và cài đặt phím tắt. \
                     File của bạn không bị đụng tới.";
-    if dialog(question, MB_YESNO | MB_ICONQUESTION) != IDYES {
+    if !ask(question) {
         return Ok(false);
     }
     match run_elevated(&program_folder()?.join(SERVICE_PROGRAM), "--uninstall").and_then(run) {
@@ -130,6 +135,15 @@ pub fn uninstall() -> io::Result<bool> {
         other => other?,
     }
     settings::forget()?;
+    if let Some(file) = settings::history_file().filter(|f| f.exists())
+        && ask("Xóa luôn lịch sử tìm kiếm của QCsearch?\n\nChọn No nếu bạn định cài lại và muốn giữ lịch sử.")
+    {
+        std::fs::remove_file(&file)?;
+        if let Some(folder) = file.parent() {
+            // Thư mục còn thứ khác thì để nguyên.
+            _ = std::fs::remove_dir(folder);
+        }
+    }
     dialog("Đã gỡ QCsearch. Vài file còn lại sẽ tự mất khi khởi động lại máy.", MB_ICONINFORMATION);
     Ok(true)
 }

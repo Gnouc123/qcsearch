@@ -41,6 +41,9 @@ pub enum Ask {
         /// Nơi tìm khi `text` không có `path:`.
         folders: Vec<String>,
     },
+    /// Đường dẫn các mục hay mở kèm điểm cộng, thay cho danh sách gửi lần trước. Không có câu trả lời.
+    /// Xem [`crate::rank::usage_boost`].
+    Usage(Vec<(Vec<u8>, u16)>),
     Status,
 }
 
@@ -225,8 +228,11 @@ const BAD_QUERY: u8 = 2;
 const DRIVES: u8 = 3;
 const CONTENT: u8 = 3;
 const CANDIDATES: u8 = 4;
+const USAGE: u8 = 4;
 /// Số byte của một file trong gói, chưa kể đường dẫn.
 const FILE_OVERHEAD: usize = 17;
+/// Số byte của một mục hay mở trong gói, chưa kể đường dẫn.
+const USAGE_OVERHEAD: usize = 7;
 
 /// Chia danh sách thành các câu trả lời vừa một gói.
 pub fn split_candidates(id: u32, total: u64, updating: bool, files: Vec<FileHit>) -> Vec<Response> {
@@ -270,6 +276,20 @@ impl Request {
                 folders.iter().for_each(|f| w.bytes(f.as_bytes()));
                 w.finish()
             }
+            Ask::Usage(list) => {
+                let mut w = Writer::new(USAGE, self.id);
+                for (path, boost) in list {
+                    // Phần cuối không vừa gói thì bỏ: mục hay mở nhất đứng trước.
+                    if w.0.len() + path.len() + USAGE_OVERHEAD > MAX_FRAME {
+                        break;
+                    }
+                    w.0.push(1);
+                    w.0.extend(boost.to_le_bytes());
+                    w.bytes(path);
+                }
+                w.0.push(END);
+                w.finish()
+            }
             Ask::Status => Writer::new(STATUS, self.id).finish(),
         }
     }
@@ -288,6 +308,19 @@ impl Request {
                 let (utc_offset, text) = (i32::from_le_bytes(r.array()?), r.text()?);
                 let folders = (0..r.u8()?).map(|_| r.text()).collect::<Result<_, _>>()?;
                 Ask::Content { utc_offset, text, folders }
+            }
+            USAGE => {
+                let mut list = Vec::new();
+                loop {
+                    match r.u8()? {
+                        END => break Ask::Usage(list),
+                        1 => {
+                            let boost = u16::from_le_bytes(r.array()?);
+                            list.push((r.bytes()?.to_vec(), boost));
+                        }
+                        _ => return Err(BadMessage),
+                    }
+                }
             }
             STATUS => Ask::Status,
             _ => return Err(BadMessage),

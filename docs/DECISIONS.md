@@ -78,3 +78,19 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - File Office: chỉ giải nén tối đa 200 MB mỗi file. Bảng tính: tìm cả số trong ô, theo dạng Excel lưu (ngày tháng là số nên không tìm được theo ngày).
 - PDF: dùng bộ lọc mà máy đang đăng ký (có sẵn trong Windows), chỉ nạp khi gặp PDF đầu tiên. Đưa file dưới dạng luồng, vì hàm `LoadIFilter` của Windows không dùng được bộ lọc có sẵn (đã thử, báo lỗi E_NOINTERFACE). PDF không có chữ được tính là "không đọc được".
 - File chữ không rõ bảng mã: UTF-8 nếu hợp lệ, không thì Windows-1258. Chưa hỗ trợ phông cũ VNI, TCVN3 (.VnTime).
+
+## Ứng dụng
+
+- **Danh sách** lấy từ thư mục Applications của Windows (`shell:AppsFolder`), thêm shortcut trong Start Menu có tên chưa có. Mở bằng đúng mã đó nên ứng dụng thường và ứng dụng Store dùng chung một cách.
+- **Tự cập nhật** bằng cách chờ Windows báo ba thư mục đổi (hai Start Menu và nơi chứa dữ liệu ứng dụng Store), không thăm dò. Có thay đổi thì đọc lại sau 3 giây và thêm một lần sau đó 25 giây, vì ứng dụng Store tạo thư mục trước rồi mới đăng ký.
+- **Chỉ khớp từ đầu từ hoặc theo chữ cái đầu**, không khớp giữa từ, và hiện tối đa 4 ứng dụng: người dùng cần tìm file nhiều nhất, nên ứng dụng không được chiếm chỗ khi chỉ khớp tình cờ. Có bộ lọc thì không hiện ứng dụng.
+- **Gõ dấu thì dấu phải đúng**, để tên file tiếng Việt không kéo theo ứng dụng tiếng Anh giống chữ.
+- Bảng hàm COM tự khai trong `com.rs` vì `windows-sys` không có; không thêm crate.
+
+## Lịch sử
+
+- File chữ tại `%LOCALAPPDATA%\QCsearch\history.txt`, ghi ra file tạm rồi đổi tên. Dòng hỏng thì bỏ riêng dòng đó.
+- Phím mũi tên lên hiện cả danh sách thay vì điền lần lượt từng câu, vì cần chỗ để chọn và xóa từng mục.
+- **Gợi ý từ lịch sử** (SPEC mục 4) làm bằng cách xếp mục hay mở lên trước, không thêm dòng riêng.
+- Tắt lịch sử thì thôi ghi thêm; phần đã ghi vẫn còn cho đến khi bấm xóa hết.
+- **Xếp hạng file** nằm trong dịch vụ, nên mỗi lần cửa sổ hiện, giao diện gửi đường dẫn các mục hay mở (tối đa 500) qua pipe. Dịch vụ chỉ giữ trong RAM của kết nối đó. Tìm lại chỗ của chúng mỗi lần hiện vì Word, Excel khi lưu sẽ thay file cũ bằng file mới.

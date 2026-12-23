@@ -130,12 +130,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("| **Tất cả** | {} |", summary(&mut all));
 
+    opened(&engine);
     updates(&mut engine)?;
     if let (Some(a), Some(b)) = (before, anonymous_ram()) {
         println!("\nRAM tiến trình sau khi đo xong: {:.1} MB", mb(b - a));
     }
     snapshot(engine)?;
     Ok(())
+}
+
+/// Đo việc tìm chỗ của 500 mục hay mở, làm mỗi lần cửa sổ hiện.
+fn opened(engine: &LocalEngine) {
+    let index = engine.index();
+    let ids: Vec<_> = index.ids().step_by((index.len() / 500).max(1)).take(500).collect();
+    let paths: Vec<_> = ids.iter().filter_map(|id| index.path(*id)).collect();
+    let paths: Vec<&[u8]> = paths.iter().map(Vec::as_slice).collect();
+    let mut times = Vec::new();
+    for _ in 0..REPEATS {
+        let start = Instant::now();
+        black_box(index.locate(&paths));
+        times.push(start.elapsed());
+    }
+    println!("\n| Tìm chỗ {} mục hay mở | {} |", paths.len(), summary(&mut times));
 }
 
 /// Đo việc cập nhật chỉ mục khi file đổi tên.

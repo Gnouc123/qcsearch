@@ -21,7 +21,7 @@ mod windows {
 
     use qc_service::pipe::PIPE_NAME;
     use qc_ui::app::{Options, run};
-    use qc_ui::{open, settings, setup};
+    use qc_ui::{open, settings, setup, start_menu};
 
     /// - không tham số: file vừa tải về thì mời cài; bản đã cài thì chạy và hiện cửa sổ
     /// - `--startup`: chạy ẩn khi đăng nhập
@@ -42,6 +42,9 @@ mod windows {
             tray: true,
             show: argument != Some("--startup"),
             folders: settings::usual_folders(),
+            apps: start_menu::list,
+            history: settings::history_file(),
+            remember: settings::keeps_history(),
             act: Arc::new(open::act),
         })
     }

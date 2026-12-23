@@ -70,6 +70,13 @@ pub struct Accent {
     pub tone: String,
 }
 
+impl Accent {
+    /// Chữ đã gõ có xuất hiện đúng dấu trong `name` không, không kể kiểu đặt dấu thanh (`hoá`, `hóa`).
+    pub fn is_in(&self, name: &str) -> bool {
+        accent_form(name).contains(&self.exact) || tone_form(name).contains(&self.tone)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathFilter {
     /// Bắt đầu bằng tên ổ đĩa, ví dụ `D:\Kho`.

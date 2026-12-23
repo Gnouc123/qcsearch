@@ -11,6 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, GetClie
 
 use crate::content::needle::Snippet;
 use crate::format::{date, size, split_path};
+use crate::history::Past;
 use crate::view::{Line, ROWS};
 
 /// Kích thước ở 96 DPI.
@@ -265,17 +266,34 @@ impl Canvas<'_> {
         let lower = RECT { top: area.top + px(25), bottom: area.top + px(43), ..area };
         let words = |r: RECT| RECT { left: area.left + px(TEXT_LEFT), right: split - px(8), ..r };
         let details = |r: RECT| RECT { left: split, right, ..r };
-        let (hit, snippet) = match row.line {
-            Line::File(hit, snippet) => (hit, snippet),
-            Line::Offer(label) => {
-                let glass = RECT { left: area.left + px(MARGIN), right: area.left + px(MARGIN + ICON), ..area };
-                self.text(&[0xE721], glass, &look.symbol, colors.dim, DT_CENTER);
-                let words = RECT { left: area.left + px(TEXT_LEFT), right, ..area };
-                self.text(&utf16(label), words, &look.name, colors.text, DT_LEFT | DT_END_ELLIPSIS);
-                return;
-            }
+        // Dòng chỉ có một câu, kèm ký hiệu thay cho icon.
+        let sentence = |symbol: u16, label: &str| {
+            let glass = RECT { left: area.left + px(MARGIN), right: area.left + px(MARGIN + ICON), ..area };
+            self.text(&[symbol], glass, &look.symbol, colors.dim, DT_CENTER);
+            let words = RECT { left: area.left + px(TEXT_LEFT), right, ..area };
+            self.text(&utf16(label), words, &look.name, colors.text, DT_LEFT | DT_END_ELLIPSIS);
         };
-        let (name, folder) = split_path(&hit.path);
+        let app = |name: &str| {
+            self.text(&utf16(name), words(upper), &look.name, colors.text, DT_LEFT | DT_END_ELLIPSIS);
+            self.text(&utf16("Ứng dụng"), words(lower), &look.small, colors.dim, DT_LEFT);
+        };
+        let (path, hit, snippet) = match row.line {
+            Line::App(a) => return app(&a.name),
+            Line::Offer(label) => return sentence(0xE721, label),
+            // Ký hiệu đồng hồ quay ngược.
+            Line::Past(Past::Query(text)) => return sentence(0xE81C, text),
+            Line::Past(Past::Opened(item, last)) => {
+                let last = u32::try_from(*last).unwrap_or(u32::MAX);
+                self.text(&utf16("Đã mở"), details(upper), &look.small, colors.dim, DT_RIGHT);
+                self.text(&utf16(&date(last, utc_offset)), details(lower), &look.small, colors.dim, DT_RIGHT);
+                if let Some(name) = &item.app {
+                    return app(name);
+                }
+                (&item.path, None, None)
+            }
+            Line::File(hit, snippet) => (&hit.path, Some(hit), snippet),
+        };
+        let (name, folder) = split_path(path);
         let (name, folder) = (wtf8_to_utf16(name), wtf8_to_utf16(folder));
         self.text(&name, words(upper), &look.name, colors.text, DT_LEFT | DT_END_ELLIPSIS);
         if let Some(snippet) = snippet {
@@ -289,6 +307,7 @@ impl Canvas<'_> {
         } else {
             self.text(&folder, words(lower), &look.small, colors.dim, DT_LEFT | DT_PATH_ELLIPSIS);
         }
+        let Some(hit) = hit else { return };
         let what = if hit.is_dir { "Thư mục".into() } else { size(hit.size) };
         self.text(&utf16(&what), details(upper), &look.small, colors.dim, DT_RIGHT);
         if hit.mtime > 0 {

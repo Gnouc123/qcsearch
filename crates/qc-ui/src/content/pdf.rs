@@ -3,7 +3,6 @@
 
 use std::ffi::c_void;
 use std::io;
-use std::marker::PhantomData;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
@@ -15,8 +14,7 @@ use windows_sys::Win32::Storage::IndexServer::{
     IFILTER_INIT_HARD_LINE_BREAKS, IFILTER_INIT_INDEXING_ONLY, STAT_CHUNK,
 };
 use windows_sys::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, CLSIDFromString, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-    STGM_READ, STGM_SHARE_DENY_NONE,
+    CLSCTX_INPROC_SERVER, CLSIDFromString, CoCreateInstance, STGM_READ, STGM_SHARE_DENY_NONE,
 };
 use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::Threading::{
@@ -26,6 +24,7 @@ use windows_sys::Win32::UI::Shell::SHCreateStreamOnFileEx;
 use windows_sys::core::{GUID, HRESULT};
 
 use super::Sink;
+use crate::com::{Com, Object, Unknown, check};
 
 const IID_IFILTER: GUID = GUID::from_u128(0x89bcb740_6119_101a_bcb7_00dd010655af);
 const IID_INITIALIZE_WITH_STREAM: GUID = GUID::from_u128(0xb824b49d_22ac_4161_ac8a_9916e8fa3f7f);
@@ -34,17 +33,7 @@ const BUFFER: usize = 4096;
 /// Chống bộ lọc hỏng trả lời mãi không hết.
 const MAX_CHUNKS: usize = 1_000_000;
 
-type Query = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
-type Count = unsafe extern "system" fn(*mut c_void) -> u32;
-
-/// Các bảng hàm dưới đây đúng thứ tự trong `unknwn.h`, `filter.h`, `propsys.h` và `objidl.h`.
-#[repr(C)]
-struct Unknown {
-    query: Query,
-    add_ref: Count,
-    release: Count,
-}
-
+/// Các bảng hàm dưới đây đúng thứ tự trong `filter.h`, `propsys.h` và `objidl.h`.
 #[repr(C)]
 struct FilterTable {
     unknown: Unknown,
@@ -67,39 +56,6 @@ struct PersistStream {
     load: unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT,
 }
 
-/// Một con trỏ COM, tự trả lại khi xong.
-struct Object(*mut c_void);
-
-impl Object {
-    fn take(code: HRESULT, pointer: *mut c_void) -> io::Result<Self> {
-        check(code)?;
-        if pointer.is_null() { Err(io::ErrorKind::Unsupported.into()) } else { Ok(Self(pointer)) }
-    }
-
-    fn unknown(&self) -> &Unknown {
-        // SAFETY: đối tượng COM bắt đầu bằng con trỏ tới bảng hàm, và ba hàm đầu có ở mọi đối tượng.
-        unsafe { &**self.0.cast::<*const Unknown>() }
-    }
-
-    fn cast(&self, id: &GUID) -> io::Result<Self> {
-        let mut out = null_mut();
-        // SAFETY: `out` là nơi nhận.
-        let code = unsafe { (self.unknown().query)(self.0, id, &mut out) };
-        Self::take(code, out)
-    }
-}
-
-impl Drop for Object {
-    fn drop(&mut self) {
-        // SAFETY: mỗi `Object` giữ đúng một lượt đếm.
-        unsafe { (self.unknown().release)(self.0) };
-    }
-}
-
-fn check(code: HRESULT) -> io::Result<()> {
-    if code < 0 { Err(io::Error::from_raw_os_error(code)) } else { Ok(()) }
-}
-
 /// Tự tìm bộ lọc trong registry và đưa file cho nó dưới dạng luồng. Hàm `LoadIFilter` của Windows
 /// chỉ đưa đường dẫn, mà bộ lọc PDF có sẵn không nhận đường dẫn.
 fn open(path: &[u16]) -> io::Result<Object> {
@@ -115,17 +71,11 @@ fn open(path: &[u16]) -> io::Result<Object> {
     let stream = Object::take(code, stream)?;
     if let Ok(target) = filter.cast(&IID_INITIALIZE_WITH_STREAM) {
         // SAFETY: đối tượng vừa nhận là IInitializeWithStream; nó tự giữ thêm một lượt đếm của luồng.
-        check(unsafe {
-            let table = &**target.0.cast::<*const InitializeWithStream>();
-            (table.initialize)(target.0, stream.0, STGM_READ)
-        })?;
+        check(unsafe { (target.table::<InitializeWithStream>().initialize)(target.raw(), stream.raw(), STGM_READ) })?;
     } else {
         let target = filter.cast(&IID_PERSIST_STREAM)?;
         // SAFETY: đối tượng vừa nhận là IPersistStream; nó tự giữ thêm một lượt đếm của luồng.
-        check(unsafe {
-            let table = &**target.0.cast::<*const PersistStream>();
-            (table.load)(target.0, stream.0)
-        })?;
+        check(unsafe { (target.table::<PersistStream>().load)(target.raw(), stream.raw()) })?;
     }
     Ok(filter)
 }
@@ -158,7 +108,7 @@ pub fn read(path: &Path, sink: Sink) -> io::Result<()> {
     let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let filter = open(&path)?;
     // SAFETY: đối tượng đã nhận là IFilter.
-    let table = unsafe { &**filter.0.cast::<*const FilterTable>() };
+    let table: &FilterTable = unsafe { filter.table() };
     let flags = IFILTER_INIT_CANON_PARAGRAPHS
         | IFILTER_INIT_HARD_LINE_BREAKS
         | IFILTER_INIT_CANON_SPACES
@@ -166,13 +116,13 @@ pub fn read(path: &Path, sink: Sink) -> io::Result<()> {
         | IFILTER_INIT_INDEXING_ONLY;
     let mut extra = 0;
     // SAFETY: không kèm danh sách thuộc tính; `extra` là nơi nhận.
-    check(unsafe { (table.init)(filter.0, flags as u32, 0, null(), &mut extra) })?;
+    check(unsafe { (table.init)(filter.raw(), flags as u32, 0, null(), &mut extra) })?;
     let mut buffer = vec![0u16; BUFFER];
     let mut empty = true;
     for _ in 0..MAX_CHUNKS {
         let mut chunk = STAT_CHUNK::default();
         // SAFETY: `chunk` là nơi nhận.
-        match unsafe { (table.get_chunk)(filter.0, &mut chunk) } {
+        match unsafe { (table.get_chunk)(filter.raw(), &mut chunk) } {
             FILTER_E_END_OF_CHUNKS if empty => return Err(io::ErrorKind::InvalidData.into()),
             FILTER_E_END_OF_CHUNKS => return Ok(()),
             // Phần nhúng không đọc được thì bỏ qua, đọc tiếp phần sau.
@@ -189,7 +139,7 @@ pub fn read(path: &Path, sink: Sink) -> io::Result<()> {
             // Chừa một chỗ cho số 0 cuối mà vài bộ lọc ghi thêm.
             let mut len = BUFFER as u32 - 1;
             // SAFETY: bộ đệm dài hơn `len` đã báo.
-            let code = unsafe { (table.get_text)(filter.0, &mut len, buffer.as_mut_ptr()) };
+            let code = unsafe { (table.get_text)(filter.raw(), &mut len, buffer.as_mut_ptr()) };
             // Hết chữ của phần này (hoặc phần này hỏng).
             if code < 0 || len == 0 {
                 break;
@@ -205,25 +155,19 @@ pub fn read(path: &Path, sink: Sink) -> io::Result<()> {
 }
 
 /// Trong lúc còn sống, luồng này nhường CPU và ổ đĩa cho mọi việc khác, và dùng được COM.
-pub struct Quiet(PhantomData<*mut ()>);
+pub struct Quiet(#[allow(dead_code)] Com);
 
 impl Quiet {
     pub fn start() -> Self {
-        // SAFETY: chỉ đổi luồng hiện tại; đi cặp với Drop, vốn chạy trên cùng luồng vì kiểu này không chuyển luồng được.
-        unsafe {
-            SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
-            CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
-        }
-        Self(PhantomData)
+        // SAFETY: chỉ đổi luồng hiện tại; đi cặp với Drop, vốn chạy trên cùng luồng vì `Com` không chuyển luồng được.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+        Self(Com::start())
     }
 }
 
 impl Drop for Quiet {
     fn drop(&mut self) {
         // SAFETY: đi cặp với `start`.
-        unsafe {
-            CoUninitialize();
-            SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
-        }
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) };
     }
 }

@@ -1,5 +1,18 @@
 # Nhật ký thay đổi
 
+## 0.5.0 (23/12/2026)
+
+Mở ứng dụng và lịch sử.
+
+- Gõ tên là thấy ứng dụng, đứng trên file: ứng dụng thường, ứng dụng Microsoft Store và shortcut trong Start Menu. Gõ tắt chữ cái đầu được, ví dụ `vsc` ra Visual Studio Code.
+- Ctrl+Shift+Enter mở bằng quyền admin (Windows sẽ hỏi).
+- Cài hoặc gỡ ứng dụng thì danh sách tự cập nhật.
+- Dịch vụ tìm file chưa chạy thì vẫn mở được ứng dụng.
+- Lịch sử: khi ô trống, bấm mũi tên lên để xem lại các câu đã tìm và mục đã mở. Enter để mở hoặc tìm lại, Delete để xóa một mục.
+- File và ứng dụng hay mở, mới mở được xếp lên trước.
+- Chỉ ghi lịch sử khi thật sự mở được kết quả, và chỉ lưu trên máy. Tắt hoặc xóa hết ở biểu tượng cạnh đồng hồ, mục "Lịch sử".
+- Khi gỡ QCsearch có hỏi trước khi xóa lịch sử.
+
 ## 0.4.1 (23/12/2026)
 
 - Phím mở QCsearch mặc định là Win+Space thay cho Alt+Space. Khi QCsearch đang chạy, Win+Space không đổi bàn phím của Windows nữa; Win+Shift+Space vẫn đổi được.

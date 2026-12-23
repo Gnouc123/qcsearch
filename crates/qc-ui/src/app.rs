@@ -3,8 +3,10 @@
 
 use std::cell::{Cell, RefCell};
 use std::io;
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, mpsc};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use qc_core::engine::CancelToken;
 use qc_core::protocol::{Ask, Request};
@@ -26,8 +28,10 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::apps::App as Program;
 use crate::content::scan::scan;
 use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, Frame, INPUT, Look, Row, WIDTH, row_at, scale};
+use crate::history::{self, Past, Saver};
 use crate::hook;
 use crate::hotkey::Hotkey;
 use crate::icon::IconKey;
@@ -35,8 +39,8 @@ use crate::icon_loader::{self, Icon};
 use crate::link::Link;
 use crate::lru::Lru;
 use crate::mail::{Event, Mailbox, WM_MAIL};
-use crate::view::{Action, Line, ROWS, View};
-use crate::{settings, setup};
+use crate::view::{Action, How, Line, ROWS, View};
+use crate::{settings, setup, start_menu};
 
 /// Tên tin nhắn để tiến trình khác yêu cầu QCsearch hiện cửa sổ hoặc thoát.
 pub const SHOW: &str = "QCsearch.Show";
@@ -55,6 +59,8 @@ const MENU_OPEN: usize = 1;
 const MENU_STARTUP: usize = 2;
 const MENU_UNINSTALL: usize = 3;
 const MENU_QUIT: usize = 4;
+const MENU_REMEMBER: usize = 5;
+const MENU_FORGET: usize = 6;
 const MENU_HOTKEY: usize = 10;
 
 /// Làm việc người dùng chọn. Chạy trên luồng riêng.
@@ -70,6 +76,12 @@ pub struct Options {
     pub show: bool,
     /// Nơi tìm trong nội dung khi người dùng không gõ `path:`.
     pub folders: Vec<String>,
+    /// Lấy danh sách ứng dụng. Chạy trên luồng riêng, gọi lại khi có ứng dụng được cài hay gỡ.
+    pub apps: fn() -> Vec<Program>,
+    /// File lịch sử; `None` thì chỉ nhớ đến khi thoát.
+    pub history: Option<PathBuf>,
+    /// Có ghi thêm vào lịch sử không.
+    pub remember: bool,
     pub act: Act,
 }
 
@@ -108,6 +120,8 @@ struct App {
     /// Bắt đầu lượt mới là hủy lượt đọc file đang chạy.
     scans: CancelToken,
     act: Act,
+    /// Hủy cùng `App` khi thoát, lúc đó chờ ghi xong.
+    saver: Option<Saver>,
     hotkey: Cell<Hotkey>,
     /// Ô nhập đã đổi nhưng chưa gửi truy vấn.
     dirty: Cell<bool>,
@@ -129,6 +143,12 @@ pub fn run(options: Options) -> io::Result<()> {
     let edit = create_edit(instance, window)?;
     let mail = Arc::new(Mailbox::new(window));
     let ask = icon_loader::start(Arc::clone(&mail));
+    start_menu::start(Arc::clone(&mail), options.apps);
+    let mut view = View::new(utc_offset(), options.folders);
+    view.keep_history(options.remember);
+    if let Some(path) = &options.history {
+        view.set_history(history::load(path));
+    }
     let message = |name: &str| {
         // SAFETY: tên kết thúc bằng 0.
         unsafe { RegisterWindowMessageW(wide(name).as_ptr()) }
@@ -144,13 +164,14 @@ pub fn run(options: Options) -> io::Result<()> {
                 edit_proc as *const () as isize,
             ))
         },
-        view: RefCell::new(View::new(utc_offset(), options.folders)),
+        view: RefCell::new(view),
         look: RefCell::new(Look::new(96, settings::is_dark())),
         icons: RefCell::new(Icons { known: Lru::new(ICONS), wanted: Vec::new(), ask }),
         link: Link::new(options.pipe, Arc::clone(&mail)),
         mail,
         scans: CancelToken::default(),
         act: options.act,
+        saver: options.history.map(Saver::new),
         hotkey: Cell::new(options.hotkey),
         dirty: Cell::new(false),
         wheel: Cell::new(0),
@@ -236,7 +257,7 @@ fn create_edit(instance: HINSTANCE, window: HWND) -> io::Result<HWND> {
             return Err(io::Error::last_os_error());
         }
         SendMessageW(edit, EM_SETLIMITTEXT, 1000, 0);
-        SendMessageW(edit, EM_SETCUEBANNER, 1, wide("Tìm file, thư mục").as_ptr() as isize);
+        SendMessageW(edit, EM_SETCUEBANNER, 1, wide("Tìm file, thư mục, ứng dụng").as_ptr() as isize);
         Ok(edit)
     }
 }
@@ -249,6 +270,20 @@ fn utc_offset() -> i32 {
     // 2: đang giờ mùa hè.
     let extra = if season == 2 { zone.DaylightBias } else { zone.StandardBias };
     -(zone.Bias + extra) * 60
+}
+
+/// Giây tính từ 1/1/1970 UTC.
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs())
+}
+
+/// Các phím đang giữ cho biết muốn mở kiểu nào.
+fn how() -> How {
+    match (is_down(VK_CONTROL), is_down(VK_SHIFT)) {
+        (true, true) => How::Admin,
+        (true, false) => How::Folder,
+        _ => How::Open,
+    }
 }
 
 fn is_down(key: u16) -> bool {
@@ -300,6 +335,8 @@ impl App {
             self.read_text();
         }
         self.view.borrow_mut().forget_drives();
+        let usage = self.view.borrow_mut().usage(now());
+        self.send(Some(usage));
         if !self.view.borrow().is_connected() {
             self.link.connect();
         }
@@ -402,10 +439,14 @@ impl App {
     fn paint(&self) {
         let view = self.view.borrow();
         let mut icons = self.icons.borrow_mut();
-        let rows = view.lines().enumerate().skip(view.top()).take(ROWS).map(|(i, line)| Row {
-            icon: if let Line::File(hit, _) = line { icons.get(IconKey::of(hit)) } else { None },
-            line,
-            selected: i == view.selected(),
+        let rows = view.lines().enumerate().skip(view.top()).take(ROWS).map(|(i, line)| {
+            let key = match &line {
+                Line::App(a) => Some(IconKey::of_path(&a.path, false)),
+                Line::File(hit, _) => Some(IconKey::of(hit)),
+                Line::Past(Past::Opened(item, _)) => Some(IconKey::of_path(&item.path, item.is_dir)),
+                Line::Past(Past::Query(_)) | Line::Offer(_) => None,
+            };
+            Row { icon: key.and_then(|k| icons.get(k)), line, selected: i == view.selected() }
         });
         let frame = Frame { rows: rows.collect(), footer: view.footer(), utc_offset: view.utc_offset() };
         draw::paint(self.window, &self.look.borrow(), &frame);
@@ -458,10 +499,24 @@ impl App {
         }
     }
 
+    fn save_history(&self) {
+        let changed = self.view.borrow_mut().take_changed_history();
+        if let (Some(data), Some(saver)) = (changed, &self.saver) {
+            saver.save(data);
+        }
+    }
+
     fn read_mail(&self) {
         for event in self.mail.take() {
+            if let Event::Done(action, result) = &event {
+                self.view.borrow_mut().done(action, result.is_ok(), now());
+                self.save_history();
+            }
             match event {
+                Event::Apps(apps) => self.view.borrow_mut().set_apps(apps),
                 Event::Connected => {
+                    let usage = self.view.borrow_mut().usage(now());
+                    self.send(Some(usage));
                     let request = self.view.borrow_mut().connected();
                     self.send(request);
                 }
@@ -554,7 +609,7 @@ impl App {
 
     /// `true` nếu phím đã được xử lý, không đưa vào ô nhập nữa.
     fn key(&self, key: u16) -> bool {
-        let known = [VK_RETURN, VK_ESCAPE, VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT];
+        let known = [VK_RETURN, VK_ESCAPE, VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT, VK_DELETE];
         if !known.contains(&key) {
             return false;
         }
@@ -564,17 +619,29 @@ impl App {
         }
         let step = |by| self.view.borrow_mut().step(by);
         match key {
-            VK_UP => step(-1),
+            VK_UP => {
+                let recalled = self.view.borrow_mut().recall();
+                if !recalled {
+                    step(-1);
+                }
+            }
+            VK_DELETE => {
+                if !self.view.borrow_mut().delete() {
+                    return false;
+                }
+                self.save_history();
+            }
             VK_DOWN => step(1),
             VK_PRIOR => step(-(ROWS as isize)),
             VK_NEXT => step(ROWS as isize),
             VK_RETURN => {
-                let action = self.view.borrow_mut().enter(is_down(VK_CONTROL));
+                let action = self.view.borrow_mut().enter(how());
                 return {
                     self.act(action);
                     true
                 };
             }
+            _ if self.view.borrow_mut().leave_history() => {}
             // SAFETY: ô nhập còn sống; chuỗi rỗng kết thúc bằng 0.
             _ => unsafe {
                 if GetWindowTextLengthW(self.edit) == 0 {
@@ -608,7 +675,7 @@ impl App {
     fn click(&self, y: i32) {
         let dpi = self.look.borrow().dpi;
         if let Some(row) = row_at(y, dpi) {
-            let action = self.view.borrow_mut().click(row, is_down(VK_CONTROL));
+            let action = self.view.borrow_mut().click(row, how());
             self.act(action);
         }
     }
@@ -661,9 +728,13 @@ impl App {
 
     fn menu(&self) {
         let at = cursor();
+        let (remembers, empty) = {
+            let v = self.view.borrow();
+            (v.keeps_history(), v.history().is_empty())
+        };
         // SAFETY: các menu được tạo và hủy trong khối này; menu con bị hủy cùng menu cha; chuỗi kết thúc bằng 0.
         let chosen = unsafe {
-            let (menu, keys) = (CreatePopupMenu(), CreatePopupMenu());
+            let (menu, keys, past) = (CreatePopupMenu(), CreatePopupMenu(), CreatePopupMenu());
             let add = |menu, flags, id, text: &str| AppendMenuW(menu, MF_STRING | flags, id, wide(text).as_ptr());
             let checked = |on| if on { MF_CHECKED } else { 0 };
             for h in Hotkey::ALL {
@@ -674,6 +745,9 @@ impl App {
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             add(menu, 0, MENU_OPEN, "Mở");
             add(menu, MF_POPUP, keys as usize, "Phím tắt");
+            add(past, checked(remembers), MENU_REMEMBER, "Ghi lịch sử");
+            add(past, if empty { MF_GRAYED } else { 0 }, MENU_FORGET, "Xóa hết lịch sử...");
+            add(menu, MF_POPUP, past as usize, "Lịch sử");
             add(menu, checked(settings::starts_with_windows()), MENU_STARTUP, "Tự chạy khi mở máy");
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             add(menu, 0, MENU_UNINSTALL, "Gỡ QCsearch...");
@@ -694,6 +768,18 @@ impl App {
                     std::env::current_exe().and_then(|p| settings::start_with_windows(Some(&p)))
                 };
                 self.report(result);
+            }
+            MENU_REMEMBER => {
+                self.view.borrow_mut().keep_history(!remembers);
+                self.report(settings::keep_history(!remembers));
+            }
+            MENU_FORGET => {
+                if setup::ask("Xóa hết lịch sử tìm kiếm và danh sách mục đã mở?\n\nFile của bạn không bị đụng tới.")
+                {
+                    self.view.borrow_mut().clear_history();
+                    self.save_history();
+                    self.update();
+                }
             }
             MENU_UNINSTALL => match setup::uninstall() {
                 Ok(true) => self.quit(),

@@ -1,9 +1,11 @@
 //! Trạng thái cửa sổ: gõ, nhận kết quả, chọn, mở.
 
 use qc_core::protocol::{Answer, Ask, DriveState, DriveStatus, FileHit, Request, Response};
+use qc_ui::apps::App;
 use qc_ui::content::needle::Snippet;
 use qc_ui::content::scan::{Progress, Skipped};
-use qc_ui::view::{Action, Line, ROWS, View};
+use qc_ui::history::{History, Item, Past};
+use qc_ui::view::{Action, How, Line, ROWS, View};
 
 fn hits(names: &[&str]) -> Vec<FileHit> {
     names.iter().map(|n| FileHit { path: format!(r"D:\{n}").into_bytes(), is_dir: false, size: 1, mtime: 0 }).collect()
@@ -73,10 +75,10 @@ fn enter_opens_the_selected_file_and_ctrl_enter_its_folder() {
     let mut v = view();
     let id = typed(&mut v, "a");
     v.answer(files(id, &["a.txt", "b.txt"]));
-    assert_eq!(v.enter(false), open("a.txt"));
+    assert_eq!(v.enter(How::Open), open("a.txt"));
     v.step(1);
-    assert_eq!(v.enter(false), open("b.txt"));
-    assert_eq!(v.enter(true), Action::Reveal(br"D:\b.txt".to_vec()));
+    assert_eq!(v.enter(How::Open), open("b.txt"));
+    assert_eq!(v.enter(How::Folder), Action::Reveal(br"D:\b.txt".to_vec()));
 }
 
 /// Gõ nhanh rồi Enter ngay không được mở nhầm file của lần tìm trước.
@@ -86,7 +88,7 @@ fn enter_before_the_answer_waits_for_it() {
     let id = typed(&mut v, "a");
     v.answer(files(id, &["sai.txt"]));
     let id = typed(&mut v, "ab");
-    assert_eq!(v.enter(false), Action::None);
+    assert_eq!(v.enter(How::Open), Action::None);
     assert_eq!(v.answer(files(id, &["dung.txt"])), open("dung.txt"));
 }
 
@@ -94,7 +96,7 @@ fn enter_before_the_answer_waits_for_it() {
 fn typing_more_cancels_a_waiting_enter() {
     let mut v = view();
     typed(&mut v, "a");
-    v.enter(false);
+    v.enter(How::Open);
     let id = typed(&mut v, "ab");
     assert_eq!(v.answer(files(id, &["x.txt"])), Action::None);
 }
@@ -102,10 +104,10 @@ fn typing_more_cancels_a_waiting_enter() {
 #[test]
 fn enter_without_results_does_nothing() {
     let mut v = view();
-    assert_eq!(v.enter(false), Action::None);
+    assert_eq!(v.enter(How::Open), Action::None);
     let id = typed(&mut v, "a");
     v.answer(files(id, &[]));
-    assert_eq!(v.enter(false), Action::None);
+    assert_eq!(v.enter(How::Open), Action::None);
     assert!(v.footer().contains("Không tìm thấy"), "{}", v.footer());
 }
 
@@ -172,10 +174,10 @@ fn a_lost_service_can_be_started_with_enter() {
     v.disconnected();
     assert!(v.hits().is_empty());
     assert!(v.footer().contains("chưa chạy"), "{}", v.footer());
-    assert_eq!(v.enter(false), Action::StartService);
+    assert_eq!(v.enter(How::Open), Action::StartService);
     let again = v.connected().expect("nối lại thì hỏi lại câu đang gõ");
     v.answer(files(again.id, &["a.txt"]));
-    assert_eq!(v.enter(false), open("a.txt"));
+    assert_eq!(v.enter(How::Open), open("a.txt"));
 }
 
 #[test]
@@ -213,7 +215,7 @@ fn refreshing_keeps_the_chosen_file() {
     v.step(1);
     let id = v.refresh().unwrap().id;
     v.answer(files(id, &["moi.txt", "a.txt", "b.txt"]));
-    assert_eq!(v.enter(false), open("b.txt"));
+    assert_eq!(v.enter(How::Open), open("b.txt"));
 }
 
 #[test]
@@ -241,9 +243,9 @@ fn a_click_opens_what_is_under_the_mouse_even_while_searching() {
     let id = typed(&mut v, "a");
     v.answer(files(id, &["a.txt", "b.txt"]));
     typed(&mut v, "ab");
-    assert_eq!(v.click(1, false), open("b.txt"));
-    assert_eq!(v.click(1, true), Action::Reveal(br"D:\b.txt".to_vec()));
-    assert_eq!(v.click(2, false), Action::None);
+    assert_eq!(v.click(1, How::Open), open("b.txt"));
+    assert_eq!(v.click(1, How::Folder), Action::Reveal(br"D:\b.txt".to_vec()));
+    assert_eq!(v.click(2, How::Open), Action::None);
 }
 
 // ----- Tìm trong nội dung -----
@@ -295,7 +297,7 @@ fn content_results_are_added_below_without_moving_the_choice() {
     v.step(1);
     v.progress(id, progress(3, &["c.txt"], false));
     v.progress(id, progress(3, &[], true));
-    assert_eq!(v.enter(false), open("b.txt"));
+    assert_eq!(v.enter(How::Open), open("b.txt"));
     assert!(matches!(v.lines().next(), Some(Line::File(_, Some(s))) if &s.text[s.hit.clone()] == "abc"));
     assert_eq!(v.lines().count(), 3);
     assert!(v.footer().contains("Thấy 3"), "{}", v.footer());
@@ -306,10 +308,10 @@ fn enter_before_any_content_result_does_not_open_a_later_one() {
     let mut v = view();
     assert_eq!(v.typed("nd:abc"), None);
     let id = v.start_content().unwrap().id;
-    assert_eq!(v.enter(false), Action::None);
+    assert_eq!(v.enter(How::Open), Action::None);
     assert_eq!(v.answer(candidates(id, false, &["a.txt"])), Action::None);
     v.progress(id, progress(1, &["a.txt"], true));
-    assert_eq!(v.enter(false), open("a.txt"));
+    assert_eq!(v.enter(How::Open), open("a.txt"));
 }
 
 #[test]
@@ -384,8 +386,8 @@ fn the_last_row_offers_to_look_inside_files() {
     assert!(matches!(v.lines().last(), Some(Line::Offer(t)) if t.contains("hoa don") && !t.contains("ext")));
     assert_eq!(v.len(), 2);
     v.step(5);
-    assert_eq!(v.enter(false), Action::Type("nd:\"hoa don\" ext:pdf".into()));
-    assert_eq!(v.click(1, true), Action::Type("nd:\"hoa don\" ext:pdf".into()));
+    assert_eq!(v.enter(How::Open), Action::Type("nd:\"hoa don\" ext:pdf".into()));
+    assert_eq!(v.click(1, How::Folder), Action::Type("nd:\"hoa don\" ext:pdf".into()));
     // Danh sách tự làm mới thì vẫn chọn dòng đó.
     let id = v.refresh().unwrap().id;
     v.answer(files(id, &["a.pdf", "b.pdf"]));
@@ -393,4 +395,245 @@ fn the_last_row_offers_to_look_inside_files() {
     let id = typed(&mut v, "ext:pdf");
     v.answer(files(id, &["a.pdf"]));
     assert_eq!(v.len(), 1, "không có chữ thì không mời");
+}
+
+// ----- Ứng dụng -----
+
+const NOW: u64 = 1_800_000_000;
+
+fn app_path(name: &str) -> Vec<u8> {
+    format!("shell:AppsFolder\\{name}").into_bytes()
+}
+
+fn with_apps(names: &[&str]) -> View {
+    let mut v = view();
+    v.set_apps(names.iter().map(|n| App::new((*n).into(), app_path(n))).collect());
+    v
+}
+
+/// Các dòng đang có, viết gọn.
+fn shown(v: &View) -> Vec<String> {
+    v.lines()
+        .map(|l| match l {
+            Line::App(a) => a.name.clone(),
+            Line::File(h, _) => String::from_utf8_lossy(&h.path).into_owned(),
+            Line::Offer(_) => "...".into(),
+            Line::Past(Past::Query(q)) => format!("? {q}"),
+            Line::Past(Past::Opened(i, _)) => {
+                i.app.clone().unwrap_or_else(|| String::from_utf8_lossy(&i.path).into_owned())
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn apps_are_listed_above_files_without_waiting_for_the_service() {
+    let mut v = with_apps(&["Zalo", "Zoom"]);
+    let id = typed(&mut v, "zalo");
+    assert_eq!(shown(&v), ["Zalo"]);
+    assert_eq!(v.enter(How::Open), Action::Open(app_path("Zalo")), "không phải chờ dịch vụ");
+    v.answer(files(id, &["zalo.txt"]));
+    assert_eq!(shown(&v), ["Zalo", r"D:\zalo.txt", "..."]);
+    assert_eq!(v.enter(How::Admin), Action::RunAsAdmin(app_path("Zalo")));
+    v.step(1);
+    assert_eq!(v.enter(How::Open), open("zalo.txt"));
+    assert_eq!(v.enter(How::Folder), Action::Reveal(br"D:\zalo.txt".to_vec()));
+    assert_eq!(v.click(0, How::Open), Action::Open(app_path("Zalo")));
+}
+
+#[test]
+fn the_chosen_app_stays_chosen_when_files_arrive() {
+    let mut v = with_apps(&["Word", "WordPad"]);
+    let id = typed(&mut v, "word");
+    v.step(1);
+    v.answer(files(id, &["word.txt"]));
+    assert_eq!(v.enter(How::Open), Action::Open(app_path("WordPad")));
+    v.step(1);
+    let id = v.refresh().unwrap().id;
+    v.answer(files(id, &["moi.txt", "word.txt"]));
+    assert_eq!(v.enter(How::Open), open("word.txt"), "làm mới vẫn giữ file đang chọn");
+}
+
+/// Đã đi xuống phần file thì Enter mở file của câu mới, không quay lên mở ứng dụng.
+#[test]
+fn enter_on_an_old_file_waits_for_the_new_ones() {
+    let mut v = with_apps(&["Word"]);
+    let id = typed(&mut v, "wor");
+    v.answer(files(id, &["cu.txt"]));
+    let id = typed(&mut v, "word");
+    assert_eq!(v.selected(), 0);
+    v.step(1);
+    assert_eq!(v.enter(How::Open), Action::None);
+    assert_eq!(v.answer(files(id, &["moi.txt"])), open("moi.txt"));
+}
+
+#[test]
+fn apps_work_while_the_service_is_off() {
+    let mut v = with_apps(&["Zalo"]);
+    v.disconnected();
+    v.typed("zalo");
+    assert_eq!(shown(&v), ["Zalo", "..."]);
+    assert!(v.footer().contains("chưa chạy"), "{}", v.footer());
+    assert_eq!(v.enter(How::Open), Action::Open(app_path("Zalo")));
+    v.step(1);
+    assert_eq!(v.enter(How::Open), Action::StartService);
+    assert!(v.connected().is_some());
+    assert_eq!(shown(&v), ["Zalo"]);
+    v.disconnected();
+    assert_eq!(shown(&v), ["Zalo", "..."]);
+    v.typed("khong co");
+    assert_eq!(v.enter(How::Open), Action::StartService);
+}
+
+#[test]
+fn a_new_app_list_is_used_at_once() {
+    let mut v = view();
+    let id = typed(&mut v, "zalo");
+    v.answer(files(id, &["a.txt", "b.txt"]));
+    v.step(1);
+    v.set_apps(vec![App::new("Zalo".into(), app_path("Zalo"))]);
+    assert_eq!(shown(&v)[0], "Zalo");
+    assert_eq!(v.enter(How::Open), open("b.txt"), "dòng đang chọn không đổi");
+}
+
+#[test]
+fn filters_and_content_searches_show_no_apps() {
+    let mut v = with_apps(&["Zalo"]);
+    for text in ["zalo ext:pdf", "nd:zalo", "g zalo", ""] {
+        v.typed("zalo");
+        v.typed(text);
+        assert!(!shown(&v).contains(&"Zalo".into()), "{text}");
+    }
+}
+
+#[test]
+fn an_app_without_files_is_not_called_nothing_found() {
+    let mut v = with_apps(&["Zalo"]);
+    let id = typed(&mut v, "zalo");
+    v.answer(files(id, &[]));
+    assert!(!v.footer().contains("Không tìm thấy"), "{}", v.footer());
+}
+
+// ----- Lịch sử -----
+
+/// Gõ, mở kết quả đầu tiên, rồi báo là đã mở được.
+fn open_first(v: &mut View, text: &str, name: &str, now: u64) {
+    let id = typed(v, text);
+    v.answer(files(id, &[name]));
+    let action = v.enter(How::Open);
+    v.stop();
+    v.typed("");
+    v.done(&action, true, now);
+}
+
+#[test]
+fn only_what_was_really_opened_is_remembered() {
+    let mut v = view();
+    assert!(v.take_changed_history().is_none());
+    let id = typed(&mut v, "hoa");
+    v.answer(files(id, &["a.pdf"]));
+    assert!(v.history().is_empty(), "chỉ gõ thì không lưu");
+    let action = v.enter(How::Open);
+    v.done(&action, false, NOW);
+    assert!(v.history().is_empty(), "không mở được thì không lưu");
+    open_first(&mut v, "hoa don", "a.pdf", NOW);
+    assert_eq!(History::parse(&v.take_changed_history().unwrap()), *v.history());
+    assert!(v.take_changed_history().is_none(), "chỉ ghi file khi có thay đổi");
+    v.typed("");
+    assert!(v.recall());
+    assert_eq!(shown(&v), [r"D:\a.pdf", "? hoa don"]);
+}
+
+#[test]
+fn the_history_is_recalled_only_from_an_empty_box() {
+    let mut v = view();
+    assert!(v.recall());
+    assert!(v.footer().contains("Chưa có"), "{}", v.footer());
+    open_first(&mut v, "hoa don", "a.pdf", NOW);
+    typed(&mut v, "b");
+    assert!(!v.recall());
+    v.typed("");
+    assert!(v.recall());
+    assert_eq!(v.selected(), 0);
+    assert!(!v.recall(), "đang xem rồi thì phím lên chỉ di chuyển");
+    assert_eq!(v.enter(How::Open), open("a.pdf"));
+    v.step(1);
+    assert_eq!(v.enter(How::Open), Action::Type("hoa don".into()));
+    typed(&mut v, "hoa don");
+    assert!(shown(&v).is_empty(), "gõ chữ thì thôi xem lịch sử");
+}
+
+#[test]
+fn leaving_the_history_goes_back_to_the_empty_box() {
+    let mut v = view();
+    open_first(&mut v, "hoa don", "a.pdf", NOW);
+    v.recall();
+    assert!(v.leave_history());
+    assert!(v.is_empty() && !v.leave_history());
+    v.recall();
+    v.stop();
+    assert!(v.is_empty(), "ẩn cửa sổ thì lần sau mở ra trống");
+}
+
+#[test]
+fn one_entry_can_be_deleted() {
+    let mut v = view();
+    open_first(&mut v, "mot", "a.pdf", NOW);
+    open_first(&mut v, "hai", "b.pdf", NOW + 1);
+    v.take_changed_history();
+    assert!(!v.delete(), "chưa xem lịch sử thì phím Delete vẫn của ô nhập");
+    v.recall();
+    v.step(3);
+    assert!(v.delete());
+    assert_eq!(shown(&v), [r"D:\b.pdf", "? hai", r"D:\a.pdf"]);
+    assert_eq!(v.selected(), 2);
+    assert_eq!(History::parse(&v.take_changed_history().unwrap()), *v.history());
+    for _ in 0..3 {
+        assert!(v.delete());
+    }
+    assert!(v.is_empty() && v.history().is_empty());
+    assert_eq!(v.enter(How::Open), Action::None);
+}
+
+#[test]
+fn the_history_can_be_cleared_and_turned_off() {
+    let mut v = view();
+    open_first(&mut v, "mot", "a.pdf", NOW);
+    v.recall();
+    v.clear_history();
+    assert!(v.is_empty() && v.history().is_empty());
+    assert!(v.take_changed_history().is_some());
+    v.keep_history(false);
+    open_first(&mut v, "hai", "b.pdf", NOW);
+    assert!(v.history().is_empty());
+    v.recall();
+    assert!(v.footer().contains("tắt"), "{}", v.footer());
+}
+
+#[test]
+fn opened_apps_and_files_rise_in_the_ranking() {
+    let mut v = with_apps(&["Word", "WordPad"]);
+    v.typed("wordp");
+    let action = v.enter(How::Open);
+    v.done(&action, true, NOW);
+    open_first(&mut v, "bao cao", "a.pdf", NOW);
+    v.typed("wor");
+    assert_eq!(shown(&v), ["WordPad", "Word"]);
+    let Request { id: 0, body: Ask::Usage(list) } = v.usage(NOW) else { panic!() };
+    assert_eq!(list.iter().map(|(p, _)| p.as_slice()).collect::<Vec<_>>(), [br"D:\a.pdf"]);
+    assert!(list[0].1 > 0);
+}
+
+#[test]
+fn a_reopened_app_keeps_its_name() {
+    let mut h = History::default();
+    h.add("", Item { path: app_path("Zalo"), app: Some("Zalo".into()), is_dir: false }, NOW);
+    let mut v = view();
+    v.set_history(h);
+    v.recall();
+    let action = v.enter(How::Open);
+    v.done(&action, true, NOW + 5);
+    v.stop();
+    v.recall();
+    assert_eq!(shown(&v), ["Zalo"]);
 }

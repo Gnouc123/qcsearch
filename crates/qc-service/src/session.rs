@@ -8,7 +8,7 @@ use qc_core::engine::{CancelToken, Ticket};
 use qc_core::protocol::{Answer, Ask, MAX_QUERY, Request, Response, frame_len, split_candidates};
 use qc_core::query::{Clock, Input, PathFilter, content_candidates, parse};
 
-use crate::catalog::{Catalog, locked};
+use crate::catalog::{Catalog, Usage, locked};
 
 /// Đã bắt đầu gửi một gói thì phải gửi xong trong thời gian này; nhận câu trả lời cũng vậy.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(5);
@@ -43,6 +43,7 @@ struct Search {
 struct Waiting {
     search: Option<Search>,
     status: Option<u32>,
+    usage: Option<Vec<(Vec<u8>, u16)>>,
     closed: bool,
 }
 
@@ -76,6 +77,7 @@ pub fn serve(channel: &impl Channel, catalog: &Catalog) {
                     search(What::Names(usize::from(limit).min(MAX_RESULTS)), utc_offset, text);
                 }
                 Ask::Content { utc_offset, text, folders } => search(What::Content(folders), utc_offset, text),
+                Ask::Usage(list) => inbox.put(|w| w.usage = Some(list)),
                 Ask::Status => inbox.put(|w| w.status = Some(id)),
             }
         }
@@ -109,18 +111,22 @@ pub fn read_exact(channel: &impl Channel, mut buf: &mut [u8]) -> io::Result<()> 
 }
 
 fn answer_all(channel: &impl Channel, catalog: &Catalog, inbox: &Inbox) {
+    let mut usage = Usage::default();
     loop {
-        let idle = |w: &mut Waiting| !w.closed && w.search.is_none() && w.status.is_none();
+        let idle = |w: &mut Waiting| !w.closed && w.search.is_none() && w.status.is_none() && w.usage.is_none();
         let mut w = inbox.changed.wait_while(locked(&inbox.waiting), idle).unwrap_or_else(|e| e.into_inner());
         if w.closed {
             return;
         }
-        let (status, search) = (w.status.take(), w.search.take());
+        let (status, search, opened) = (w.status.take(), w.search.take(), w.usage.take());
         drop(w);
+        if let Some(list) = opened {
+            usage = catalog.locate(&list);
+        }
         let status = status.map(|id| Response { id, body: Answer::Status(catalog.status()) });
         let send = |r: Response| channel.write_all(&r.encode(), PATIENCE);
         let sent = status.map_or(Ok(()), send).and_then(|()| match search {
-            Some(s) => run(catalog, &s).into_iter().take_while(|_| !s.ticket.is_cancelled()).try_for_each(send),
+            Some(s) => run(catalog, &usage, &s).into_iter().take_while(|_| !s.ticket.is_cancelled()).try_for_each(send),
             None => Ok(()),
         });
         if sent.is_err() {
@@ -131,7 +137,7 @@ fn answer_all(channel: &impl Channel, catalog: &Catalog, inbox: &Inbox) {
 }
 
 /// Các gói trả lời. Trống nếu đã có truy vấn mới hơn.
-fn run(catalog: &Catalog, s: &Search) -> Vec<Response> {
+fn run(catalog: &Catalog, usage: &Usage, s: &Search) -> Vec<Response> {
     let one = |body| vec![Response { id: s.id, body }];
     if s.text.len() > MAX_QUERY {
         return one(Answer::BadQuery("truy vấn quá dài".into()));
@@ -144,14 +150,14 @@ fn run(catalog: &Catalog, s: &Search) -> Vec<Response> {
         Err(e) => return one(Answer::BadQuery(e.to_string())),
     };
     match &s.what {
-        What::Names(limit) => catalog.search(&query, *limit, &s.ticket).map_or(Vec::new(), |found| {
+        What::Names(limit) => catalog.search(&query, *limit, usage, &s.ticket).map_or(Vec::new(), |found| {
             one(Answer::Files { total: found.total, updating: found.updating, hits: found.hits })
         }),
         What::Content(folders) => {
             let folders: Vec<_> = folders.iter().filter_map(|f| PathFilter::new(f)).collect();
             let query = content_candidates(&query, &folders);
             catalog
-                .search(&query, MAX_CANDIDATES, &s.ticket)
+                .search(&query, MAX_CANDIDATES, usage, &s.ticket)
                 .map_or(Vec::new(), |found| split_candidates(s.id, found.total, found.updating, found.hits))
         }
     }

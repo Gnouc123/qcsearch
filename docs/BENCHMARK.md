@@ -1,5 +1,20 @@
 # Số đo hiệu năng
 
+## Ứng dụng và lịch sử (0.5.0)
+
+**Đo ở đâu:** máy ảo Windows của GitHub Actions (2 nhân ảo), bản release, [lần chạy 51257513079](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51257513079). Chưa đo trên máy của người dùng.
+
+| Việc | Kết quả |
+|---|---|
+| Đọc danh sách 175 ứng dụng, chạy nền, đo một lần | 99 ms |
+| Tìm chỗ 500 mục hay mở trong 1 triệu file, mỗi lần cửa sổ hiện | p50 15,4 ms, p95 21,7 ms |
+| RAM giao diện khi ẩn, đã đọc danh sách ứng dụng (private working set) | 3,5 MB |
+| CPU giao diện khi ẩn | 0 ms trong 5 giây |
+| RAM dịch vụ (private working set) | 72,9 MB |
+| Tổng dung lượng hai file .exe | 1,9 MB |
+
+Phím đầu tiên đến khi danh sách file hiện, p95: `h` 31,4; `1` 33,5; `a` 48,9; `e` 57,9 ms (mỗi chữ 40 lần). Vẫn **chưa đạt** mức 20 ms trên máy 2 nhân. Cùng lần chạy, riêng phần lõi của câu `a` mất 19,6 ms (p50). Danh sách ứng dụng hiện ngay khi gõ, không chờ dịch vụ.
+
 ## Tìm trong nội dung (0.4.0)
 
 **Đo ở đâu:** máy ảo Windows của GitHub Actions (2 nhân ảo), bản release, dịch vụ thật, [lần chạy 51252603393](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51252603393). Chưa đo trên máy của người dùng. File thử do bài thử tạo ra, nhỏ và giống nhau nên file thật (nhất là PDF dài) sẽ chậm hơn.

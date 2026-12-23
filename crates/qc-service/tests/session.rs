@@ -162,3 +162,23 @@ fn a_long_candidate_list_arrives_in_several_messages() {
     assert_eq!(got, all);
     assert_eq!(split_candidates(1, 0, false, Vec::new()).len(), 1, "danh sách trống vẫn phải trả lời");
 }
+
+#[test]
+fn often_opened_files_come_first() {
+    with_session(|c| {
+        let first = |id| {
+            send(c, id, "hoa don");
+            let Answer::Files { hits, .. } = receive(c).body else { panic!() };
+            String::from_utf8(hits[0].path.clone()).unwrap()
+        };
+        let usage = |list: &[(&str, u16)]| {
+            let list = list.iter().map(|(p, b)| (p.as_bytes().to_vec(), *b)).collect();
+            c.write_all(&Request { id: 0, body: Ask::Usage(list) }.encode(), Duration::ZERO).unwrap();
+        };
+        assert_eq!(first(1), r"D:\Hóa đơn.pdf");
+        usage(&[(r"C:\hoa don.txt", 900), (r"C:\khong con.txt", 900), (r"X:\la.txt", 900)]);
+        assert_eq!(first(2), r"C:\hoa don.txt");
+        usage(&[]);
+        assert_eq!(first(3), r"D:\Hóa đơn.pdf");
+    });
+}

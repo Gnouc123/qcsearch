@@ -1,9 +1,10 @@
 //! Chỉ mục của mọi ổ và việc tìm trên tất cả các ổ.
 
 use std::cmp::Reverse;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use qc_core::engine::{Request, SearchEngine, Ticket};
+use qc_core::index::EntryId;
 use qc_core::protocol::{DriveState, DriveStatus, FileHit};
 use qc_core::query::Query;
 use qc_ntfs::live::VolumeIndex;
@@ -67,6 +68,25 @@ pub struct Found {
     pub hits: Vec<FileHit>,
 }
 
+/// Điểm cộng của các mục hay mở trên một chỉ mục.
+struct Boosts {
+    /// Không giữ chỉ mục cũ trong RAM khi ổ đã được quét lại.
+    index: Weak<Mutex<VolumeIndex>>,
+    /// Tăng dần theo mã.
+    list: Vec<(EntryId, u16)>,
+}
+
+/// Các mục hay mở của một người dùng, đã tìm ra chỗ trong chỉ mục.
+#[derive(Default)]
+pub struct Usage(Vec<Boosts>);
+
+impl Usage {
+    fn of(&self, index: &Arc<Mutex<VolumeIndex>>) -> &[(EntryId, u16)] {
+        let same = |b: &&Boosts| std::ptr::eq(b.index.as_ptr(), Arc::as_ptr(index));
+        self.0.iter().find(same).map_or(&[], |b| &b.list)
+    }
+}
+
 pub struct Catalog {
     pub drives: Vec<Drive>,
 }
@@ -80,13 +100,33 @@ impl Catalog {
         self.drives.iter().map(Drive::status).collect()
     }
 
+    /// Đường dẫn không còn trên ổ nào thì bỏ qua.
+    pub fn locate(&self, list: &[(Vec<u8>, u16)]) -> Usage {
+        let paths: Vec<&[u8]> = list.iter().map(|(p, _)| p.as_slice()).collect();
+        if paths.is_empty() {
+            return Usage::default();
+        }
+        let boosts = self.drives.iter().filter_map(Drive::index).map(|index| {
+            let ids = locked(&index).index().locate(&paths);
+            let mut found: Vec<_> = ids.into_iter().zip(list).filter_map(|(id, (_, b))| Some((id?, *b))).collect();
+            found.sort_unstable();
+            found.dedup_by_key(|(id, _)| *id);
+            Boosts { index: Arc::downgrade(&index), list: found }
+        });
+        Usage(boosts.collect())
+    }
+
     /// `None` nếu truy vấn bị hủy giữa chừng.
-    pub fn search(&self, query: &Query, limit: usize, ticket: &Ticket) -> Option<Found> {
+    pub fn search(&self, query: &Query, limit: usize, usage: &Usage, ticket: &Ticket) -> Option<Found> {
         let mut found = Vec::new();
         let mut total = 0;
         for index in self.drives.iter().filter_map(Drive::index) {
             let mut volume = locked(&index);
-            let r = volume.engine.search(&Request { ticket: Some(ticket), ..Request::new(query, limit) })?;
+            let r = volume.engine.search(&Request {
+                boosts: usage.of(&index),
+                ticket: Some(ticket),
+                ..Request::new(query, limit)
+            })?;
             total += r.total as u64;
             found.extend(r.hits.iter().filter_map(|h| Some((h.score, volume.engine.info(h.id)?))));
         }

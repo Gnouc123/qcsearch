@@ -4,14 +4,18 @@ use qc_core::protocol::{Answer, Ask, DriveState, DriveStatus, FileHit, Request, 
 use qc_core::query::{Atom, Clock, Input, MIN_CONTENT, Query, Test, as_content_search, parse};
 use qc_core::text::{accent_form, fold};
 
+use crate::apps::{self, App};
 use crate::content::needle::{Needle, Snippet};
 use crate::content::scan::{MAX_FOUND, Progress, Skipped};
 use crate::format::count;
+use crate::history::{History, Item, Past};
 
 /// Số dòng nhìn thấy cùng lúc.
 pub const ROWS: usize = 8;
 const LIMIT: u16 = 50;
-const HINT: &str = "Lọc: loai:anh   ext:pdf   size:>100mb   ngay:homnay   path:D:\\Kho   nd:\"chữ trong file\"";
+const HINT: &str =
+    "↑: lịch sử   Lọc: loai:anh   ext:pdf   size:>100mb   ngay:homnay   path:D:\\Kho   nd:\"chữ trong file\"";
+const START_SERVICE: &str = "Khởi động dịch vụ tìm file (Windows sẽ hỏi quyền)";
 
 /// Việc cửa sổ phải làm sau một thao tác. Đường dẫn là WTF-8.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,17 +24,30 @@ pub enum Action {
     Open(Vec<u8>),
     /// Mở thư mục chứa và chọn sẵn mục này.
     Reveal(Vec<u8>),
+    RunAsAdmin(Vec<u8>),
     StartService,
     /// Thay chữ trong ô nhập.
     Type(String),
 }
 
+/// Cách mở một kết quả.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    Open,
+    /// Mở thư mục chứa.
+    Folder,
+    Admin,
+}
+
 /// Một dòng trong danh sách.
 pub enum Line<'a> {
+    App(&'a App),
     /// Kèm đoạn chữ khớp nếu là kết quả tìm trong nội dung.
     File(&'a FileHit, Option<&'a Snippet>),
-    /// Lời mời tìm trong nội dung.
+    /// Lời mời tìm trong nội dung, hoặc khởi động dịch vụ.
     Offer(&'a str),
+    /// Một mục trong lịch sử.
+    Past(&'a Past),
 }
 
 /// Các file cần đọc cho một lượt tìm nội dung.
@@ -145,10 +162,13 @@ pub struct View {
     /// Số của truy vấn mới nhất. Câu trả lời mang số khác bị bỏ qua.
     latest: u32,
     waiting: bool,
-    /// Đã bấm Enter khi chưa có kết quả; `true` là mở thư mục chứa.
-    enter: Option<bool>,
+    /// Đã bấm Enter khi chưa có kết quả.
+    enter: Option<How>,
     keep: Option<Keep>,
     connected: bool,
+    apps: Vec<App>,
+    /// Vị trí trong `apps` của các ứng dụng khớp, đứng trên file.
+    found_apps: Vec<usize>,
     hits: Vec<FileHit>,
     /// `None` khi chưa có câu trả lời nào cho chữ đang gõ.
     total: Option<u64>,
@@ -158,8 +178,18 @@ pub struct View {
     top: usize,
     notice: Option<String>,
     content: Option<Content>,
-    /// Lời mời ở dòng cuối và chữ sẽ thay vào ô nhập.
-    offer: Option<(String, String)>,
+    /// Lời mời ở dòng cuối và việc sẽ làm.
+    offer: Option<(String, Action)>,
+    history: History,
+    history_changed: bool,
+    /// Có ghi thêm vào lịch sử không.
+    remembers: bool,
+    /// Giờ lúc cửa sổ hiện hoặc lúc mở mục gần nhất, đủ chính xác để tính mục nào mới mở.
+    now: u64,
+    /// Đang xem lại lịch sử, thay cho danh sách kết quả.
+    past: Option<Vec<Past>>,
+    /// Đã yêu cầu mở nhưng chưa biết có được không, kèm chữ đã gõ.
+    opening: Vec<(Action, String, Item)>,
 }
 
 impl View {
@@ -173,6 +203,8 @@ impl View {
             enter: None,
             keep: None,
             connected: false,
+            apps: Vec::new(),
+            found_apps: Vec::new(),
             hits: Vec::new(),
             total: None,
             updating: false,
@@ -182,6 +214,12 @@ impl View {
             notice: None,
             content: None,
             offer: None,
+            history: History::default(),
+            history_changed: false,
+            remembers: true,
+            now: 0,
+            past: None,
+            opening: Vec::new(),
         }
     }
 
@@ -192,12 +230,16 @@ impl View {
     pub fn lines(&self) -> impl Iterator<Item = Line<'_>> {
         let snippets = self.content.as_ref().map_or(&[][..], |c| &c.snippets);
         let files = self.hits.iter().enumerate().map(|(i, h)| Line::File(h, snippets.get(i)));
-        files.chain(self.offer.iter().map(|(label, _)| Line::Offer(label)))
+        let apps = self.found_apps.iter().map(|i| Line::App(&self.apps[*i]));
+        let offer = self.offer.iter().map(|(label, _)| Line::Offer(label));
+        // Đang xem lịch sử thì ô nhập trống, nên các phần khác đều trống.
+        self.past.iter().flatten().map(Line::Past).chain(apps).chain(files).chain(offer)
     }
 
     /// Số dòng trong danh sách.
     pub fn len(&self) -> usize {
-        self.hits.len() + usize::from(self.offer.is_some())
+        let past = self.past.as_ref().map_or(0, Vec::len);
+        past + self.found_apps.len() + self.hits.len() + usize::from(self.offer.is_some())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -221,6 +263,7 @@ impl View {
         self.utc_offset
     }
 
+    /// Bỏ mọi kết quả đến từ dịch vụ. Ứng dụng vẫn giữ vì tìm ngay tại chỗ.
     fn clear(&mut self) {
         self.hits.clear();
         self.total = None;
@@ -229,6 +272,37 @@ impl View {
         self.content = None;
         self.offer = None;
         (self.selected, self.top) = (0, 0);
+    }
+
+    fn find_apps(&mut self) {
+        let boost = |a: &App| self.history.boost(&a.path, self.now);
+        self.found_apps = apps::find(&self.apps, &self.text, boost);
+        self.offer_service();
+    }
+
+    /// Có ứng dụng để chọn thì Enter dành cho ứng dụng, nên việc khởi động dịch vụ cần một dòng riêng.
+    fn offer_service(&mut self) {
+        if !self.connected {
+            let needed = !self.found_apps.is_empty();
+            self.offer = needed.then(|| (START_SERVICE.into(), Action::StartService));
+        }
+    }
+
+    /// Danh sách ứng dụng mới. Dòng đang chọn không đổi.
+    pub fn set_apps(&mut self, apps: Vec<App>) {
+        let (before, showing) = (self.found_apps.len(), !self.is_empty());
+        let chosen = self.found_apps.get(self.selected).map(|i| self.apps[*i].path.clone());
+        self.apps = apps;
+        self.find_apps();
+        let after = self.found_apps.len();
+        if let Some(path) = chosen {
+            let same = self.found_apps.iter().position(|i| self.apps[*i].path == path);
+            self.selected = same.unwrap_or_default();
+        } else if showing {
+            self.selected = self.selected - before + after;
+        }
+        self.selected = self.selected.min(self.len().saturating_sub(1));
+        self.follow_selection();
     }
 
     fn ask(&mut self) -> Option<Request> {
@@ -255,7 +329,10 @@ impl View {
         self.notice = None;
         self.enter = None;
         self.keep = None;
+        self.past = None;
         self.renumber();
+        self.find_apps();
+        (self.selected, self.top) = (0, 0);
         if let Some(why) = later_feature(text) {
             self.clear();
             self.notice = Some(why.into());
@@ -271,6 +348,7 @@ impl View {
         }
         if text.trim().is_empty() || !self.connected || self.content.is_some() {
             self.clear();
+            self.offer_service();
         }
         self.ask()
     }
@@ -307,8 +385,9 @@ impl View {
         }
     }
 
-    /// Thôi tìm trong nội dung, giữ những gì đã thấy.
+    /// Cửa sổ ẩn: thôi tìm trong nội dung (giữ những gì đã thấy) và thôi xem lịch sử.
     pub fn stop(&mut self) {
+        self.leave_history();
         if let Some(c) = self.content.as_mut().filter(|c| c.stage != Stage::Done) {
             c.stage = Stage::Stopped;
             c.files = Vec::new();
@@ -321,9 +400,11 @@ impl View {
         if later_feature(&self.text).is_some() || content_of(&self.text).is_some() {
             return None;
         }
-        self.keep = match self.hits.get(self.selected) {
-            Some(h) => Some(Keep::File(h.path.clone())),
-            None => self.offer.as_ref().map(|_| Keep::Offer),
+        self.keep = match self.selected.checked_sub(self.found_apps.len()).map(|i| self.hits.get(i)) {
+            // Đang chọn một ứng dụng: câu trả lời không làm đổi phần đó.
+            None => None,
+            Some(Some(h)) => Some(Keep::File(h.path.clone())),
+            Some(None) => self.offer.as_ref().map(|_| Keep::Offer),
         };
         self.renumber();
         self.ask()
@@ -348,28 +429,36 @@ impl View {
             }
             return Action::None;
         }
+        // Đã đi xuống phần file thì chọn file đầu tiên của câu trả lời mới, không quay lên ứng dụng.
+        let first = self.selected.min(self.found_apps.len());
         self.clear();
+        self.selected = first;
         let enter = self.enter.take();
         match response.body {
             Answer::Files { total, updating, hits } => {
                 self.offer = offer(&self.text);
                 self.selected = match self.keep.take() {
-                    Some(Keep::File(path)) => hits.iter().position(|h| h.path == path).unwrap_or_default(),
-                    Some(Keep::Offer) if self.offer.is_some() => hits.len(),
-                    _ => 0,
+                    Some(Keep::File(path)) => {
+                        self.found_apps.len() + hits.iter().position(|h| h.path == path).unwrap_or_default()
+                    }
+                    Some(Keep::Offer) if self.offer.is_some() => self.found_apps.len() + hits.len(),
+                    _ => first,
                 };
                 (self.total, self.updating, self.hits) = (Some(total), updating, hits);
+                self.selected = self.selected.min(self.len().saturating_sub(1));
                 self.follow_selection();
             }
             Answer::BadQuery(why) => self.notice = Some(why),
             Answer::Candidates { .. } | Answer::Status(_) => {}
         }
-        enter.map_or(Action::None, |folder| self.enter(folder))
+        enter.map_or(Action::None, |how| self.enter(how))
     }
 
     /// Đã nối được dịch vụ. Trả về câu cần hỏi lại, nếu có.
     pub fn connected(&mut self) -> Option<Request> {
         self.connected = true;
+        self.offer = None;
+        self.selected = self.selected.min(self.len().saturating_sub(1));
         if let Some(Ok(c)) = content_of(&self.text) {
             self.renumber();
             self.clear();
@@ -384,6 +473,7 @@ impl View {
         self.enter = None;
         self.drives.clear();
         self.clear();
+        self.offer_service();
     }
 
     pub fn is_connected(&self) -> bool {
@@ -396,29 +486,126 @@ impl View {
         self.updating && (self.drives.is_empty() || self.drives.iter().any(busy))
     }
 
-    pub fn enter(&mut self, folder: bool) -> Action {
-        if !self.connected {
+    pub fn enter(&mut self, how: How) -> Action {
+        if !self.connected && self.is_empty() {
             return Action::StartService;
         }
         // Tìm nội dung có thể lâu; không mở bất ngờ một file đến sau.
-        if self.waiting && self.content.is_none() {
-            self.enter = Some(folder);
+        if self.waiting && self.content.is_none() && self.selected >= self.found_apps.len() {
+            self.enter = Some(how);
             return Action::None;
         }
-        self.act_on(self.selected, folder)
+        self.act_on(self.selected, how)
     }
 
     /// Bấm chuột vào dòng `row`: mở đúng thứ đang nhìn thấy, kể cả khi danh sách mới sắp tới.
-    pub fn click(&mut self, row: usize, folder: bool) -> Action {
-        if self.point(row) { self.act_on(self.selected, folder) } else { Action::None }
+    pub fn click(&mut self, row: usize, how: How) -> Action {
+        if self.point(row) { self.act_on(self.selected, how) } else { Action::None }
     }
 
-    fn act_on(&self, hit: usize, folder: bool) -> Action {
-        match self.hits.get(hit) {
-            Some(h) if folder => Action::Reveal(h.path.clone()),
-            Some(h) => Action::Open(h.path.clone()),
-            None => self.offer.as_ref().map_or(Action::None, |(_, text)| Action::Type(text.clone())),
+    fn act_on(&mut self, row: usize, how: How) -> Action {
+        let item = match self.lines().nth(row) {
+            Some(Line::App(a)) => Item { path: a.path.clone(), app: Some(a.name.clone()), is_dir: false },
+            Some(Line::File(h, _)) => Item { path: h.path.clone(), app: None, is_dir: h.is_dir },
+            Some(Line::Past(Past::Opened(item, _))) => item.clone(),
+            Some(Line::Past(Past::Query(text))) => return Action::Type(text.clone()),
+            Some(Line::Offer(_)) => return self.offer.as_ref().map_or(Action::None, |(_, action)| action.clone()),
+            None => return Action::None,
+        };
+        let path = item.path.clone();
+        let action = match how {
+            How::Open => Action::Open(path),
+            How::Folder => Action::Reveal(path),
+            How::Admin => Action::RunAsAdmin(path),
+        };
+        self.opening.push((action.clone(), self.text.clone(), item));
+        action
+    }
+
+    /// Việc `action` đã làm xong. Mở được thì ghi vào lịch sử.
+    pub fn done(&mut self, action: &Action, ok: bool, now: u64) {
+        let Some(i) = self.opening.iter().position(|(a, ..)| a == action) else { return };
+        let (_, text, item) = self.opening.remove(i);
+        self.now = now;
+        if ok && self.remembers {
+            self.history.add(&text, item, now);
+            self.history_changed = true;
         }
+    }
+
+    // ----- Lịch sử -----
+
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    pub fn set_history(&mut self, history: History) {
+        self.history = history;
+    }
+
+    pub fn keeps_history(&self) -> bool {
+        self.remembers
+    }
+
+    /// Bật hoặc tắt việc ghi thêm. Những gì đã ghi vẫn còn cho đến khi xóa.
+    pub fn keep_history(&mut self, on: bool) {
+        self.remembers = on;
+    }
+
+    /// Nội dung file lịch sử cần ghi, nếu có thay đổi từ lần gọi trước.
+    pub fn take_changed_history(&mut self) -> Option<Vec<u8>> {
+        std::mem::take(&mut self.history_changed).then(|| self.history.encode())
+    }
+
+    /// Báo cho dịch vụ biết file nào hay mở, mỗi lần cửa sổ hiện. Không có câu trả lời.
+    pub fn usage(&mut self, now: u64) -> Request {
+        self.now = now;
+        Request { id: 0, body: Ask::Usage(self.history.usage(now)) }
+    }
+
+    /// Phím ↑ khi ô nhập trống: xem lại lịch sử. `false` nếu phím này chỉ để di chuyển.
+    pub fn recall(&mut self) -> bool {
+        if !self.text.trim().is_empty() || self.past.is_some() {
+            return false;
+        }
+        if self.history.is_empty() {
+            let why = if self.remembers { "Chưa có lịch sử." } else { "Lịch sử đang tắt." };
+            self.notice = Some(why.into());
+        } else {
+            self.notice = None;
+            self.past = Some(self.history.recent());
+        }
+        (self.selected, self.top) = (0, 0);
+        true
+    }
+
+    /// `false` nếu không đang xem lịch sử.
+    pub fn leave_history(&mut self) -> bool {
+        let was = self.past.take().is_some();
+        if was {
+            (self.selected, self.top) = (0, 0);
+        }
+        was
+    }
+
+    /// Xóa mục lịch sử đang chọn. `false` nếu không đang xem lịch sử.
+    pub fn delete(&mut self) -> bool {
+        let Some(past) = &mut self.past else { return false };
+        if self.selected < past.len() {
+            self.history.remove(&past.remove(self.selected));
+            self.history_changed = true;
+        }
+        if past.is_empty() {
+            self.past = None;
+        }
+        self.step(0);
+        true
+    }
+
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.history_changed = true;
+        self.leave_history();
     }
 
     fn follow_selection(&mut self) {
@@ -459,6 +646,13 @@ impl View {
         if let Some(n) = &self.notice {
             return n.clone();
         }
+        if self.past.is_some() {
+            let off = if self.remembers { "" } else { "   (đang tắt ghi thêm)" };
+            return format!("Lịch sử   Enter: mở hoặc tìm lại   Delete: xóa mục này   Esc: thoát{off}");
+        }
+        if !self.connected && !self.found_apps.is_empty() {
+            return "Dịch vụ tìm file chưa chạy nên chỉ thấy ứng dụng.".into();
+        }
         if !self.connected {
             return "Dịch vụ tìm file chưa chạy. Bấm Enter để khởi động (Windows sẽ hỏi quyền).".into();
         }
@@ -467,6 +661,7 @@ impl View {
         }
         let Some(total) = self.total else { return HINT.into() };
         let mut out = match total {
+            0 if !self.found_apps.is_empty() => "Không có file nào   Enter: mở ứng dụng".to_owned(),
             0 => "Không tìm thấy".to_owned(),
             n => format!("{} kết quả   Enter: mở   Ctrl+Enter: mở thư mục chứa", count(n)),
         };
@@ -510,8 +705,8 @@ fn content_of(text: &str) -> Option<Result<Content, String>> {
     })
 }
 
-fn offer(text: &str) -> Option<(String, String)> {
+fn offer(text: &str) -> Option<(String, Action)> {
     let search = as_content_search(text)?;
     let words = content_of(&search)?.ok()?.text;
-    Some((format!("Tìm “{words}” trong nội dung file"), search))
+    Some((format!("Tìm “{words}” trong nội dung file"), Action::Type(search)))
 }
