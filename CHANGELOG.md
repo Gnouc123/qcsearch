@@ -1,5 +1,14 @@
 # Nhật ký thay đổi
 
+## 0.8.0 (23/12/2026)
+
+Nhanh hơn khi gõ chữ đầu tiên, và có hướng dẫn cài đặt.
+
+- Gõ một chữ cái hoặc chữ số thì danh sách hiện sớm hơn. Kết quả và thứ tự không đổi. Đổi lại, dịch vụ dùng thêm khoảng 4 MB RAM cho mỗi 1 triệu file.
+- Khi đã có lịch sử mở file, việc xếp hạng cũng nhẹ hơn.
+- Thêm HUONG-DAN.txt trong file zip: cách cài, dùng, cập nhật, gỡ và xử lý trục trặc.
+- Thêm bài thử tự động khi dịch vụ bị tắt ngang: lúc đang chạy, lúc đang quét, và khi bản lưu bị hỏng.
+
 ## 0.7.0 (23/12/2026)
 
 Cửa sổ Cài đặt và chép đường dẫn.

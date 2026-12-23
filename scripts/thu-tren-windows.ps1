@@ -20,6 +20,84 @@ function Check([string]$What) {
     Write-Host "ĐẠT: $What"
 }
 
+# Chờ dịch vụ trả lời và không còn ổ nào đang quét.
+function Wait-Ready([string]$Exe) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($clock.Elapsed.TotalSeconds -gt 120) { throw "KHÔNG ĐẠT: dịch vụ chưa sẵn sàng sau 120 giây: $status" }
+        Start-Sleep -Milliseconds 20
+        $status = & $Exe --status 2>$null
+    } while (-not $status -or $status -match 'Scanning|Updating')
+    if ($status -match 'Failed') { throw "KHÔNG ĐẠT: có ổ bị lỗi: $status" }
+}
+
+function Get-ServiceProcess { (Get-CimInstance Win32_Service -Filter "Name='QCsearch'").ProcessId }
+
+# Tắt ngang tiến trình, như khi nó bị lỗi hoặc bị End task: không kịp lưu gì.
+function Stop-Abruptly {
+    $id = Get-ServiceProcess
+    if (-not $id) { throw 'KHÔNG ĐẠT: dịch vụ không chạy' }
+    taskkill.exe /f /pid $id | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Không tắt được tiến trình $id" }
+    while (Get-Process -Id $id -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 10 }
+}
+
+# Mỗi tên trong $Present phải tìm thấy, mỗi tên trong $Absent thì không. File mới có thể trễ đến 1 giây.
+function Check-Files([string]$Exe, [string[]]$Present, [string[]]$Absent, [string]$What) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $wrong = @($Present | Where-Object { -not ((& $Exe --query $_) -match [regex]::Escape("\$_")) }) +
+            @($Absent | Where-Object { (& $Exe --query $_) -match [regex]::Escape("\$_") })
+        if (-not $wrong) { Write-Host "ĐẠT: $What"; return }
+        Start-Sleep -Milliseconds 100
+    } while ($clock.Elapsed.TotalSeconds -lt 10)
+    throw "KHÔNG ĐẠT: $What, sai ở: $wrong"
+}
+
+# SPEC mục 11: dịch vụ bị tắt giữa chừng.
+function Test-AbruptStop([string]$Exe, [string]$Top) {
+    $data = "$env:ProgramData\QCsearch"
+    $snapshot = Join-Path $data "$($Top[0]).qcsnap"
+
+    # 1. Tắt ngang khi đang theo dõi ổ. Có thay đổi chưa lưu, và thay đổi trong lúc dịch vụ không chạy.
+    'qctat-xoa.txt', 'qctat-cu.txt', 'qctat-truoc.txt' | ForEach-Object { Set-Content (Join-Path $Top $_) 'x' }
+    Check-Files $Exe 'qctat-xoa.txt', 'qctat-cu.txt', 'qctat-truoc.txt' @() 'thấy file mới trước khi tắt ngang'
+    $before = Get-ServiceProcess
+    Stop-Abruptly
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Remove-Item (Join-Path $Top 'qctat-xoa.txt')
+    Rename-Item (Join-Path $Top 'qctat-cu.txt') 'qctat-doi-ten.txt'
+    Set-Content (Join-Path $Top 'qctat-trong-luc-tat.txt') 'x'
+    Wait-Ready $Exe
+    if ((Get-ServiceProcess) -eq $before) { throw 'KHÔNG ĐẠT: dịch vụ chưa hề bị tắt' }
+    Write-Host "Windows tự chạy lại dịch vụ, sẵn sàng sau $($clock.ElapsedMilliseconds) ms"
+    $present = 'qctat-truoc.txt', 'qctat-doi-ten.txt', 'qctat-trong-luc-tat.txt'
+    $absent = 'qctat-xoa.txt', 'qctat-cu.txt'
+    Check-Files $Exe $present $absent 'không sót, không thừa file sau khi bị tắt ngang'
+
+    # 2. Tắt ngang khi đang quét lần đầu, rồi chạy lại như nút trong cửa sổ.
+    Stop-Service QCsearch
+    Remove-Item (Join-Path $data '*.qcsnap')
+    Start-Service QCsearch
+    do { $status = & $Exe --status 2>$null } while (-not $status)
+    if (-not ($status -match 'Scanning')) { throw "KHÔNG ĐẠT: quét xong trước khi kịp tắt: $status" }
+    Stop-Abruptly
+    & $Exe --start
+    Check 'chạy lại dịch vụ bị tắt ngang'
+    Wait-Ready $Exe
+    Check-Files $Exe $present $absent 'quét lại đủ sau khi bị tắt lúc đang quét'
+
+    # 3. Mất điện khi đang lưu: bản lưu bị cụt và còn sót file tạm.
+    Stop-Service QCsearch
+    $bytes = [IO.File]::ReadAllBytes($snapshot)
+    [IO.File]::WriteAllBytes($snapshot, $bytes[0..([int]($bytes.Length / 2))])
+    [IO.File]::WriteAllBytes([IO.Path]::ChangeExtension($snapshot, 'tmp'), $bytes[0..99])
+    Start-Service QCsearch
+    Wait-Ready $Exe
+    Check-Files $Exe $present $absent 'bản lưu hỏng thì tự quét lại'
+    $present | ForEach-Object { Remove-Item (Join-Path $Top $_) }
+}
+
 $vhd = Join-Path $env:TEMP "qcsearch-thu-$PID.vhdx"
 $used = (Get-PSDrive -PSProvider FileSystem).Name
 $letter = 'QRSTUVWXYZ'.ToCharArray() | Where-Object { "$_" -notin $used } | Select-Object -First 1
@@ -63,8 +141,9 @@ try {
             }
             $clock = [Diagnostics.Stopwatch]::StartNew()
             Restart-Service QCsearch
-            do { Start-Sleep -Milliseconds 20; $status = & $exe --status 2>$null } while (-not $status -or $status -match 'Scanning')
+            Wait-Ready $exe
             Write-Host "Dừng, lưu, khởi động lại và sẵn sàng sau $($clock.ElapsedMilliseconds) ms"
+            Test-AbruptStop $exe "${letter}:\"
             $window = Join-Path $Tests 'real_service.exe'
             if (Test-Path $window) {
                 & $window --ignored --nocapture --test-threads 1

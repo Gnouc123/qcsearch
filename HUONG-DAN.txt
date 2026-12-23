@@ -1,0 +1,86 @@
+HƯỚNG DẪN CÀI VÀ DÙNG QCSEARCH
+Tác giả: Trương Quốc Cường
+
+Cần có: Windows 10 hoặc 11 (64-bit) và mật khẩu của tài khoản quản trị máy (admin).
+QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
+
+
+1. CÀI
+
+  1. Tải file qcsearch-v...-windows-x64.zip ở trang Releases:
+     https://github.com/quoccuong9969ag-oss/qcsearch/releases
+     (phải đăng nhập GitHub, vì kho mã để riêng tư).
+  2. Bấm chuột phải vào file vừa tải, chọn "Extract All..." (Giải nén tất cả), bấm Extract.
+     Đừng mở qcsearch.exe ngay bên trong file zip.
+  3. Trong thư mục vừa giải nén, mở qcsearch.exe.
+  4. Nếu hiện bảng xanh "Windows protected your PC": bấm "More info", rồi "Run anyway".
+     Bảng này hiện vì chương trình chưa mua chữ ký số. Chỉ bấm tiếp khi file tải đúng từ trang ở bước 1.
+  5. Bấm Yes ở câu hỏi cài, rồi Yes lần nữa khi Windows hỏi quyền admin.
+  6. Cửa sổ tìm hiện ra là xong. Lần đầu phải đọc hết ổ đĩa, thường mất vài chục giây;
+     trong lúc đó kết quả có thể còn thiếu.
+
+  Sau khi cài, xóa file zip và thư mục giải nén được.
+  Lưu ý: ai dùng tài khoản Windows này đều tìm thấy tên mọi file trên ổ, kể cả file họ không có quyền mở.
+
+
+2. DÙNG
+
+  Bấm Win+Space để mở, gõ tên file, bấm Enter. Không cần gõ dấu: "hoa don" tìm ra "Hóa đơn".
+
+  Win+Space            mở hoặc ẩn cửa sổ
+  Mũi tên lên, xuống   chọn dòng; khi ô trống, mũi tên lên để xem lịch sử
+  Enter                mở file, hoặc chép kết quả phép tính
+  Ctrl+Enter           mở thư mục chứa file
+  Ctrl+Shift+C         chép đường dẫn
+  Ctrl+Shift+Enter     mở bằng quyền admin
+  Esc                  xóa chữ; bấm lần nữa để ẩn
+
+  Lọc kết quả (gõ kèm tên file hoặc gõ riêng):
+  loai:anh             cũng có video, nhac, tailieu, thumuc
+  ext:pdf              theo đuôi file
+  size:>100mb          theo dung lượng
+  ngay:homnay          cũng có homqua, 7ngay, >=01/12/2026
+  path:D:\Kho          chỉ tìm trong thư mục này
+  nd:số lô 42          tìm chữ bên trong file (chậm hơn tìm tên)
+
+  Việc khác:
+  15% * 200            máy tính
+  5 ft sang m          đổi đơn vị
+  td warehouse         từ điển Anh-Việt, Việt-Anh
+  g thời tiết          tìm trên web
+
+
+3. ĐỔI CÀI ĐẶT, CẬP NHẬT, GỠ
+
+  Biểu tượng QCsearch (kính lúp) nằm cạnh đồng hồ. Không thấy thì bấm dấu ^ ở đó.
+  Bấm chuột phải vào biểu tượng:
+  - "Cài đặt...": đổi phím mở, chọn ổ được tìm, thư mục loại trừ, lịch sử. Nhớ bấm Lưu.
+  - "Gỡ QCsearch...": gỡ khỏi máy. File của bạn vẫn còn nguyên.
+
+  Cập nhật: tải bản mới và làm lại mục 1. Không cần gỡ bản cũ.
+
+
+4. KHI CÓ TRỤC TRẶC
+
+  Win+Space không mở QCsearch
+    - Mở QCsearch từ biểu tượng cạnh đồng hồ. Không có biểu tượng thì mở file
+      C:\Program Files\QCsearch\qcsearch.exe.
+    - Nếu cửa sổ đang dùng chạy bằng quyền admin, Win+Space không tới được QCsearch.
+      Bấm ra màn hình nền rồi thử lại.
+    - Phím bị phần mềm khác chiếm: đổi phím trong "Cài đặt...".
+
+  Có dòng "Khởi động dịch vụ tìm file"
+    - Chọn dòng đó, bấm Enter, rồi bấm Yes. Trong lúc chờ, máy tính và từ điển vẫn dùng được.
+
+  Không thấy một file
+    - Xem ổ chứa file có được chọn trong "Cài đặt..." không, và thư mục có bị loại trừ không.
+    - QCsearch chỉ tìm trên ổ cứng định dạng NTFS gắn trong máy. USB, ổ mạng, và file chỉ
+      nằm trên mạng thì không tìm được.
+    - Ổ mới gắn thêm: khởi động lại máy.
+
+  Báo "Không thấy file qcsearch-svc.exe bên cạnh"
+    - Bạn đang mở ngay trong file zip. Làm lại bước 2 ở mục 1.
+
+  Windows 11 chặn hẳn, không có nút "Run anyway"
+    - Smart App Control của Windows đang bật và không cho chạy chương trình chưa có chữ ký số.
+      Tắt nó làm máy kém an toàn hơn và có thể khó bật lại, nên hãy hỏi trước khi tắt.
