@@ -206,3 +206,61 @@ fn web_and_dictionary_prefixes() {
 fn control_characters_are_dropped() {
     assert_eq!(texts(&files("a\0\u{1}b").alternatives[0]), [(false, "ab")]);
 }
+
+/// Người dùng thường quên ngoặc kép: các chữ đứng ngay sau `nd:` vẫn là một cụm.
+#[test]
+fn unquoted_words_after_nd_belong_to_the_content() {
+    for (text, content, names) in [
+        ("nd:hoa don", "hoa don", 0),
+        ("nd: hoa don", "hoa don", 0),
+        ("nd: \"số lô\" kho", "số lô", 1),
+        ("nd:hoa don ext:pdf", "hoa don", 1),
+        ("bao cao nd:hoa don", "hoa don", 2),
+        ("nd:\"hoa don\" thang", "hoa don", 1),
+        ("nd:hoa don !nhap", "hoa don", 1),
+    ] {
+        let q = files(text);
+        assert_eq!(q.content.as_deref(), Some(content), "{text}");
+        assert_eq!(q.alternatives.first().map_or(0, Vec::len), names, "{text}");
+    }
+    assert!(error("nd: ext:pdf").contains("nd"));
+}
+
+#[test]
+fn a_name_search_can_become_a_content_search() {
+    for (text, expected) in [
+        ("hoa don", "nd:\"hoa don\""),
+        ("  số  lô ext:docx  path:\"D:\\Kho hàng\" ", "nd:\"số lô\" ext:docx path:\"D:\\Kho hàng\""),
+        ("\"hoa don\" thang", "nd:\"hoa don thang\""),
+        ("hoa !ext:pdf", "nd:\"hoa\" !ext:pdf"),
+    ] {
+        assert_eq!(as_content_search(text).as_deref(), Some(expected));
+    }
+    for text in ["", "a", "ext:pdf", "a | bc", "hoa !don", "*.pdf", "nd:abc", "g abc", "td abc", "hoa size:abc"] {
+        assert_eq!(as_content_search(text), None, "{text}");
+    }
+}
+
+fn dir(path: &str) -> PathFilter {
+    PathFilter::new(path).unwrap()
+}
+
+#[test]
+fn content_candidates_are_readable_files_in_the_usual_folders() {
+    let folders = [dir("C:\\Users\\A\\Desktop"), dir("C:\\Users\\A\\Tài liệu")];
+    let q = content_candidates(&files("nd:abc bao ext:docx | kho path:D:\\Kho"), &folders);
+    let paths: Vec<Vec<&PathFilter>> = q
+        .alternatives
+        .iter()
+        .map(|a| a.iter().filter_map(|a| if let Test::Path(p) = &a.test { Some(p) } else { None }).collect())
+        .collect();
+    // Vế không có `path:` được tìm ở từng thư mục quen thuộc; vế có thì giữ nguyên.
+    assert_eq!(paths, [vec![&folders[0]], vec![&folders[1]], vec![&dir("D:\\Kho")]]);
+    for a in &q.alternatives {
+        assert!(a.iter().any(|a| matches!(&a.test, Test::Ext(e) if e.iter().any(|e| e == "pdf"))));
+    }
+    // Chỉ gõ nd: thì vẫn phải có nơi để tìm; !path: không thay cho path:.
+    assert_eq!(content_candidates(&files("nd:abc"), &folders).alternatives.len(), 2);
+    assert_eq!(content_candidates(&files("nd:abc !path:cu"), &folders).alternatives.len(), 2);
+    assert_eq!(content_candidates(&files("nd:abc"), &[]).alternatives.len(), 1);
+}

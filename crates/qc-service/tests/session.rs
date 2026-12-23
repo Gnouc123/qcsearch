@@ -112,3 +112,53 @@ fn a_client_that_stops_mid_message_is_dropped() {
         assert!(started.elapsed() < Duration::from_secs(8));
     });
 }
+
+fn candidates(c: &Socket, id: u32, text: &str, folders: &[&str]) -> Vec<String> {
+    let folders = folders.iter().map(|f| f.to_string()).collect();
+    let body = Ask::Content { utc_offset: 25200, text: text.into(), folders };
+    c.write_all(&Request { id, body }.encode(), Duration::ZERO).unwrap();
+    let mut all = Vec::new();
+    loop {
+        let r = receive(c);
+        assert_eq!(r.id, id);
+        let Answer::Candidates { total, more, updating: true, files } = r.body else { panic!("{r:?}") };
+        all.extend(files.iter().map(|f| String::from_utf8_lossy(&f.path).into_owned()));
+        if !more {
+            assert_eq!(total as usize, all.len());
+            return all;
+        }
+    }
+}
+
+#[test]
+fn a_content_search_gets_the_files_worth_reading() {
+    with_session(|c| {
+        assert_eq!(candidates(c, 1, "nd:abc", &["C:\\"]), [r"C:\khac.txt", r"C:\hoa don.txt"], "mới sửa trước");
+        assert_eq!(candidates(c, 2, "hoa nd:\"abc\"", &["C:\\", "D:\\"]), [r"D:\Hóa đơn.pdf", r"C:\hoa don.txt"]);
+        assert_eq!(candidates(c, 3, "nd:abc path:D:\\", &["C:\\"]), [r"D:\Hóa đơn.pdf"]);
+        assert!(candidates(c, 4, "nd:abc ext:exe", &["C:\\"]).is_empty());
+    });
+}
+
+#[test]
+fn a_long_candidate_list_arrives_in_several_messages() {
+    let file =
+        |i: u32| FileHit { path: format!("D:\\{}{i}", "x".repeat(500)).into(), is_dir: false, size: 1, mtime: i };
+    let all: Vec<_> = (0..5000).map(file).collect();
+    let parts = split_candidates(9, 6000, false, all.clone());
+    assert!(parts.len() > 1);
+    let mut got = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        let frame = p.encode();
+        assert!(frame.len() <= MAX_FRAME);
+        let Ok(Response { id: 9, body: Answer::Candidates { total: 6000, more, updating: false, files } }) =
+            Response::decode(&frame[4..])
+        else {
+            panic!()
+        };
+        assert_eq!(more, i + 1 < parts.len());
+        got.extend(files);
+    }
+    assert_eq!(got, all);
+    assert_eq!(split_candidates(1, 0, false, Vec::new()).len(), 1, "danh sách trống vẫn phải trả lời");
+}

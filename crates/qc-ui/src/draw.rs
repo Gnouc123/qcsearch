@@ -3,15 +3,15 @@
 
 use std::ptr::null_mut;
 
-use qc_core::protocol::FileHit;
 use qc_core::text::wtf8_to_utf16;
 use qc_service::security::wide;
-use windows_sys::Win32::Foundation::{COLORREF, HWND, RECT};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, GetClientRect, HICON};
 
+use crate::content::needle::Snippet;
 use crate::format::{date, size, split_path};
-use crate::view::ROWS;
+use crate::view::{Line, ROWS};
 
 /// Kích thước ở 96 DPI.
 pub const WIDTH: i32 = 680;
@@ -25,9 +25,9 @@ const MARGIN: i32 = 16;
 const TEXT_LEFT: i32 = 60;
 const DETAILS: i32 = 96;
 
-/// Chiều cao cửa sổ khi có `hits` kết quả, ở 96 DPI.
-pub fn height(hits: usize) -> i32 {
-    INPUT + hits.min(ROWS) as i32 * ROW + FOOTER
+/// Chiều cao cửa sổ khi có `rows` dòng, ở 96 DPI.
+pub fn height(rows: usize) -> i32 {
+    INPUT + rows.min(ROWS) as i32 * ROW + FOOTER
 }
 
 pub fn scale(n: i32, dpi: u32) -> i32 {
@@ -142,7 +142,7 @@ impl Look {
 }
 
 pub struct Row<'a> {
-    pub hit: &'a FileHit,
+    pub line: Line<'a>,
     pub icon: Option<HICON>,
     pub selected: bool,
 }
@@ -220,6 +220,34 @@ impl Canvas<'_> {
         unsafe { FrameRect(self.dc, &client, look.line.0) };
     }
 
+    fn width(&self, text: &[u16], font: &Font) -> i32 {
+        let mut size = SIZE::default();
+        // SAFETY: độ dài chữ khớp với mảng; `size` là nơi nhận; DC và font còn sống.
+        unsafe {
+            SelectObject(self.dc, font.0);
+            GetTextExtentPoint32W(self.dc, text.as_ptr(), text.len() as i32, &mut size);
+        }
+        size.cx
+    }
+
+    /// Đoạn chữ mờ, riêng phần khớp thì rõ.
+    fn snippet(&self, s: &Snippet, mut area: RECT) {
+        let (font, colors) = (&self.look.small, &self.look.colors);
+        let parts = [
+            (&s.text[..s.hit.start], colors.dim),
+            (&s.text[s.hit.clone()], colors.text),
+            (&s.text[s.hit.end..], colors.dim),
+        ];
+        for (part, color) in parts {
+            if area.left >= area.right {
+                return;
+            }
+            let part = utf16(part);
+            self.text(&part, area, font, color, DT_LEFT | DT_END_ELLIPSIS);
+            area.left += self.width(&part, font);
+        }
+    }
+
     fn row(&self, area: RECT, row: &Row, utc_offset: i32) {
         let (look, colors) = (self.look, &self.look.colors);
         let px = |n| look.px(n);
@@ -237,13 +265,34 @@ impl Canvas<'_> {
         let lower = RECT { top: area.top + px(25), bottom: area.top + px(43), ..area };
         let words = |r: RECT| RECT { left: area.left + px(TEXT_LEFT), right: split - px(8), ..r };
         let details = |r: RECT| RECT { left: split, right, ..r };
-        let (name, folder) = split_path(&row.hit.path);
-        self.text(&wtf8_to_utf16(name), words(upper), &look.name, colors.text, DT_LEFT | DT_END_ELLIPSIS);
-        self.text(&wtf8_to_utf16(folder), words(lower), &look.small, colors.dim, DT_LEFT | DT_PATH_ELLIPSIS);
-        let what = if row.hit.is_dir { "Thư mục".into() } else { size(row.hit.size) };
+        let (hit, snippet) = match row.line {
+            Line::File(hit, snippet) => (hit, snippet),
+            Line::Offer(label) => {
+                let glass = RECT { left: area.left + px(MARGIN), right: area.left + px(MARGIN + ICON), ..area };
+                self.text(&[0xE721], glass, &look.symbol, colors.dim, DT_CENTER);
+                let words = RECT { left: area.left + px(TEXT_LEFT), right, ..area };
+                self.text(&utf16(label), words, &look.name, colors.text, DT_LEFT | DT_END_ELLIPSIS);
+                return;
+            }
+        };
+        let (name, folder) = split_path(&hit.path);
+        let (name, folder) = (wtf8_to_utf16(name), wtf8_to_utf16(folder));
+        self.text(&name, words(upper), &look.name, colors.text, DT_LEFT | DT_END_ELLIPSIS);
+        if let Some(snippet) = snippet {
+            // Thư mục đứng sau tên, nhường dòng dưới cho đoạn chữ khớp.
+            let after = words(upper).left + self.width(&name, &look.name) + px(10);
+            let beside = RECT { left: after, ..words(upper) };
+            if beside.right - beside.left > px(60) {
+                self.text(&folder, beside, &look.small, colors.dim, DT_LEFT | DT_PATH_ELLIPSIS);
+            }
+            self.snippet(snippet, words(lower));
+        } else {
+            self.text(&folder, words(lower), &look.small, colors.dim, DT_LEFT | DT_PATH_ELLIPSIS);
+        }
+        let what = if hit.is_dir { "Thư mục".into() } else { size(hit.size) };
         self.text(&utf16(&what), details(upper), &look.small, colors.dim, DT_RIGHT);
-        if row.hit.mtime > 0 {
-            self.text(&utf16(&date(row.hit.mtime, utc_offset)), details(lower), &look.small, colors.dim, DT_RIGHT);
+        if hit.mtime > 0 {
+            self.text(&utf16(&date(hit.mtime, utc_offset)), details(lower), &look.small, colors.dim, DT_RIGHT);
         }
     }
 }

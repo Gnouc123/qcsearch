@@ -8,6 +8,7 @@ use qc_core::protocol::Response;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
+use crate::content::scan::Progress;
 use crate::icon::IconKey;
 use crate::icon_loader::Icon;
 use crate::view::Action;
@@ -20,6 +21,8 @@ pub enum Event {
     Connected,
     Lost,
     Answer(Response),
+    /// Tin từ lượt tìm nội dung mang số này.
+    Progress(u32, Progress),
     Icon(IconKey, Option<Icon>),
     /// Đã làm xong, hoặc không làm được.
     Done(Action, io::Result<()>),

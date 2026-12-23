@@ -34,6 +34,13 @@ pub enum Ask {
         utc_offset: i32,
         text: String,
     },
+    /// Lấy các file cần đọc để tìm nội dung (`nd:`). Hủy lượt tìm trước, như `Search`.
+    Content {
+        utc_offset: i32,
+        text: String,
+        /// Nơi tìm khi `text` không có `path:`.
+        folders: Vec<String>,
+    },
     Status,
 }
 
@@ -50,6 +57,15 @@ pub enum Answer {
         /// Có ổ chưa quét xong nên kết quả có thể thiếu hoặc cũ.
         updating: bool,
         hits: Vec<FileHit>,
+    },
+    /// Danh sách dài được chia thành nhiều gói cùng số; gói cuối có `more` là `false`.
+    Candidates {
+        /// Tổng số file, kể cả phần bị bỏ bớt vì quá nhiều.
+        total: u64,
+        more: bool,
+        /// Như ở `Files`.
+        updating: bool,
+        files: Vec<FileHit>,
     },
     BadQuery(String),
     Status(Vec<DriveStatus>),
@@ -111,6 +127,21 @@ impl Writer {
         self.0.extend(b);
     }
 
+    /// Danh sách file, bỏ bớt phần cuối nếu không vừa gói.
+    fn files(&mut self, files: &[FileHit]) {
+        for f in files {
+            if self.0.len() + f.path.len() + FILE_OVERHEAD > MAX_FRAME {
+                break;
+            }
+            self.0.push(u8::from(f.is_dir));
+            self.0.extend(f.size.to_le_bytes());
+            self.0.extend(f.mtime.to_le_bytes());
+            self.bytes(&f.path);
+        }
+        // Byte kết thúc, để gói bị cắt giữa hai mục cũng bị phát hiện.
+        self.0.push(END);
+    }
+
     fn finish(mut self) -> Vec<u8> {
         let len = (self.0.len() - 4) as u32;
         self.0[..4].copy_from_slice(&len.to_le_bytes());
@@ -160,6 +191,20 @@ impl<'a> Reader<'a> {
         String::from_utf8(self.bytes()?.to_vec()).map_err(|_| BadMessage)
     }
 
+    fn files(&mut self) -> Result<Vec<FileHit>, BadMessage> {
+        let mut files = Vec::new();
+        loop {
+            let is_dir = match self.u8()? {
+                END => return Ok(files),
+                0 => false,
+                1 => true,
+                _ => return Err(BadMessage),
+            };
+            let (size, mtime) = (self.u64()?, self.u32()?);
+            files.push(FileHit { path: self.bytes()?.to_vec(), is_dir, size, mtime });
+        }
+    }
+
     /// Kiểm tra phiên bản; trả về loại và số thứ tự.
     fn head(&mut self) -> Result<(u8, u32), BadMessage> {
         if self.u8()? != VERSION {
@@ -178,6 +223,32 @@ const STATUS: u8 = 2;
 const FILES: u8 = 1;
 const BAD_QUERY: u8 = 2;
 const DRIVES: u8 = 3;
+const CONTENT: u8 = 3;
+const CANDIDATES: u8 = 4;
+/// Số byte của một file trong gói, chưa kể đường dẫn.
+const FILE_OVERHEAD: usize = 17;
+
+/// Chia danh sách thành các câu trả lời vừa một gói.
+pub fn split_candidates(id: u32, total: u64, updating: bool, files: Vec<FileHit>) -> Vec<Response> {
+    // Chừa chỗ cho phần đầu gói.
+    let room = MAX_FRAME - 64;
+    let mut parts = vec![Vec::new()];
+    let mut used = 0;
+    for f in files {
+        let size = f.path.len() + FILE_OVERHEAD;
+        if used + size > room {
+            parts.push(Vec::new());
+            used = 0;
+        }
+        used += size;
+        if let Some(last) = parts.last_mut() {
+            last.push(f);
+        }
+    }
+    let last = parts.len() - 1;
+    let answer = |(i, files)| Response { id, body: Answer::Candidates { total, more: i < last, updating, files } };
+    parts.into_iter().enumerate().map(answer).collect()
+}
 
 impl Request {
     /// Cả gói, gồm 4 byte độ dài.
@@ -188,6 +259,15 @@ impl Request {
                 w.0.extend(limit.to_le_bytes());
                 w.0.extend(utc_offset.to_le_bytes());
                 w.bytes(text.as_bytes());
+                w.finish()
+            }
+            Ask::Content { utc_offset, text, folders } => {
+                let mut w = Writer::new(CONTENT, self.id);
+                w.0.extend(utc_offset.to_le_bytes());
+                w.bytes(text.as_bytes());
+                let folders = &folders[..folders.len().min(usize::from(u8::MAX))];
+                w.0.push(folders.len() as u8);
+                folders.iter().for_each(|f| w.bytes(f.as_bytes()));
                 w.finish()
             }
             Ask::Status => Writer::new(STATUS, self.id).finish(),
@@ -204,6 +284,11 @@ impl Request {
                 utc_offset: i32::from_le_bytes(r.array()?),
                 text: r.text()?,
             },
+            CONTENT => {
+                let (utc_offset, text) = (i32::from_le_bytes(r.array()?), r.text()?);
+                let folders = (0..r.u8()?).map(|_| r.text()).collect::<Result<_, _>>()?;
+                Ask::Content { utc_offset, text, folders }
+            }
             STATUS => Ask::Status,
             _ => return Err(BadMessage),
         };
@@ -219,17 +304,14 @@ impl Response {
                 let mut w = Writer::new(FILES, self.id);
                 w.0.extend(total.to_le_bytes());
                 w.0.push(u8::from(*updating));
-                for h in hits {
-                    if w.0.len() + h.path.len() + 17 > MAX_FRAME {
-                        break;
-                    }
-                    w.0.push(u8::from(h.is_dir));
-                    w.0.extend(h.size.to_le_bytes());
-                    w.0.extend(h.mtime.to_le_bytes());
-                    w.bytes(&h.path);
-                }
-                // Byte kết thúc, để gói bị cắt giữa hai mục cũng bị phát hiện.
-                w.0.push(END);
+                w.files(hits);
+                w.finish()
+            }
+            Answer::Candidates { total, more, updating, files } => {
+                let mut w = Writer::new(CANDIDATES, self.id);
+                w.0.extend(total.to_le_bytes());
+                w.0.extend([u8::from(*more), u8::from(*updating)]);
+                w.files(files);
                 w.finish()
             }
             Answer::BadQuery(why) => {
@@ -257,18 +339,10 @@ impl Response {
         let body = match kind {
             FILES => {
                 let (total, updating) = (r.u64()?, r.flag()?);
-                let mut hits = Vec::new();
-                loop {
-                    let is_dir = match r.u8()? {
-                        END => break,
-                        0 => false,
-                        1 => true,
-                        _ => return Err(BadMessage),
-                    };
-                    let (size, mtime) = (r.u64()?, r.u32()?);
-                    hits.push(FileHit { path: r.bytes()?.to_vec(), is_dir, size, mtime });
-                }
-                Answer::Files { total, updating, hits }
+                Answer::Files { total, updating, hits: r.files()? }
+            }
+            CANDIDATES => {
+                Answer::Candidates { total: r.u64()?, more: r.flag()?, updating: r.flag()?, files: r.files()? }
             }
             BAD_QUERY => Answer::BadQuery(r.text()?),
             DRIVES => {

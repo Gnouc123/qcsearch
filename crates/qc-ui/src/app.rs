@@ -6,6 +6,7 @@ use std::io;
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, mpsc};
 
+use qc_core::engine::CancelToken;
 use qc_core::protocol::{Ask, Request};
 use qc_service::security::wide;
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -16,7 +17,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
-use windows_sys::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT};
+use windows_sys::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETSEL};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{
@@ -25,6 +26,7 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::content::scan::scan;
 use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, Frame, INPUT, Look, Row, WIDTH, row_at, scale};
 use crate::hotkey::Hotkey;
 use crate::icon::IconKey;
@@ -32,7 +34,7 @@ use crate::icon_loader::{self, Icon};
 use crate::link::Link;
 use crate::lru::Lru;
 use crate::mail::{Event, Mailbox, WM_MAIL};
-use crate::view::{Action, ROWS, View};
+use crate::view::{Action, Line, ROWS, View};
 use crate::{settings, setup};
 
 /// Tên tin nhắn để tiến trình khác yêu cầu QCsearch hiện cửa sổ hoặc thoát.
@@ -43,6 +45,9 @@ const WM_TRAY: u32 = WM_APP + 2;
 const TIMER: usize = 1;
 /// Nhịp hỏi lại khi dịch vụ chưa chạy hoặc đang đọc ổ. Chỉ chạy khi cửa sổ đang hiện.
 const RETRY_MS: u32 = 1000;
+const CONTENT_TIMER: usize = 2;
+/// Tìm trong nội dung chỉ bắt đầu khi đã ngừng gõ chừng này, để không đọc ổ đĩa theo từng phím.
+const CONTENT_MS: u32 = 300;
 const ICONS: usize = 128;
 
 const MENU_OPEN: usize = 1;
@@ -62,6 +67,8 @@ pub struct Options {
     pub tray: bool,
     /// Hiện cửa sổ ngay khi chạy.
     pub show: bool,
+    /// Nơi tìm trong nội dung khi người dùng không gõ `path:`.
+    pub folders: Vec<String>,
     pub act: Act,
 }
 
@@ -97,6 +104,8 @@ struct App {
     icons: RefCell<Icons>,
     mail: Arc<Mailbox>,
     link: Link,
+    /// Bắt đầu lượt mới là hủy lượt đọc file đang chạy.
+    scans: CancelToken,
     act: Act,
     hotkey: Cell<Hotkey>,
     /// Ô nhập đã đổi nhưng chưa gửi truy vấn.
@@ -134,11 +143,12 @@ pub fn run(options: Options) -> io::Result<()> {
                 edit_proc as *const () as isize,
             ))
         },
-        view: RefCell::new(View::new(utc_offset())),
+        view: RefCell::new(View::new(utc_offset(), options.folders)),
         look: RefCell::new(Look::new(96, settings::is_dark())),
         icons: RefCell::new(Icons { known: Lru::new(ICONS), wanted: Vec::new(), ask }),
         link: Link::new(options.pipe, Arc::clone(&mail)),
         mail,
+        scans: CancelToken::default(),
         act: options.act,
         hotkey: Cell::new(options.hotkey),
         dirty: Cell::new(false),
@@ -308,7 +318,7 @@ impl App {
         let tallest = scale(draw::height(ROWS), dpi);
         let x = work.left + (work.right - work.left - width) / 2;
         let y = (work.top + (work.bottom - work.top) / 4).min(work.bottom - tallest).max(work.top);
-        let height = scale(draw::height(self.view.borrow().hits().len()), dpi);
+        let height = scale(draw::height(self.view.borrow().len()), dpi);
         // SAFETY: các handle còn sống cùng `self`.
         unsafe {
             SetWindowPos(self.window, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
@@ -319,9 +329,12 @@ impl App {
     }
 
     fn hide(&self) {
+        self.scans.begin();
+        self.view.borrow_mut().stop();
         // SAFETY: cửa sổ còn sống cùng `self`.
         unsafe {
             KillTimer(self.window, TIMER);
+            KillTimer(self.window, CONTENT_TIMER);
             ShowWindow(self.window, SW_HIDE);
         }
     }
@@ -358,15 +371,15 @@ impl App {
             return;
         }
         let dpi = self.look.borrow().dpi;
-        let (hits, retry) = {
+        let (rows, retry) = {
             let v = self.view.borrow();
-            (v.hits().len(), !v.is_connected() || v.needs_refresh())
+            (v.len(), !v.is_connected() || v.needs_refresh())
         };
         let mut r = RECT::default();
         // SAFETY: cửa sổ còn sống cùng `self`; `r` là nơi nhận.
         unsafe {
             GetWindowRect(self.window, &mut r);
-            let height = scale(draw::height(hits), dpi);
+            let height = scale(draw::height(rows), dpi);
             if height != r.bottom - r.top {
                 let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
                 SetWindowPos(self.window, null_mut(), 0, 0, r.right - r.left, height, keep);
@@ -383,9 +396,9 @@ impl App {
     fn paint(&self) {
         let view = self.view.borrow();
         let mut icons = self.icons.borrow_mut();
-        let rows = view.hits().iter().enumerate().skip(view.top()).take(ROWS).map(|(i, hit)| Row {
-            hit,
-            icon: icons.get(IconKey::of(hit)),
+        let rows = view.lines().enumerate().skip(view.top()).take(ROWS).map(|(i, line)| Row {
+            icon: if let Line::File(hit, _) = line { icons.get(IconKey::of(hit)) } else { None },
+            line,
             selected: i == view.selected(),
         });
         let frame = Frame { rows: rows.collect(), footer: view.footer(), utc_offset: view.utc_offset() };
@@ -416,8 +429,20 @@ impl App {
             let n = GetWindowTextW(self.edit, buf.as_mut_ptr(), buf.len() as i32);
             String::from_utf16_lossy(&buf[..n as usize])
         };
+        if text != self.view.borrow().text() {
+            self.scans.begin();
+        }
         let request = self.view.borrow_mut().typed(&text);
         self.send(request);
+        let pause = self.view.borrow().is_typing_content();
+        // SAFETY: cửa sổ còn sống cùng `self`. Đặt lại đồng hồ sau mỗi phím.
+        unsafe {
+            if pause {
+                SetTimer(self.window, CONTENT_TIMER, CONTENT_MS, None);
+            } else {
+                KillTimer(self.window, CONTENT_TIMER);
+            }
+        }
         self.update();
     }
 
@@ -434,10 +459,15 @@ impl App {
                     let request = self.view.borrow_mut().connected();
                     self.send(request);
                 }
-                Event::Lost => self.view.borrow_mut().disconnected(),
+                Event::Lost => {
+                    self.scans.begin();
+                    self.view.borrow_mut().disconnected();
+                }
+                Event::Progress(id, p) => self.view.borrow_mut().progress(id, p),
                 Event::Answer(r) => {
                     let action = self.view.borrow_mut().answer(r);
                     self.act(action);
+                    self.read_files();
                 }
                 Event::Icon(key, icon) => {
                     let mut icons = self.icons.borrow_mut();
@@ -463,6 +493,23 @@ impl App {
         self.update();
     }
 
+    /// Bắt đầu đọc file ở luồng nền, nếu danh sách đã đủ.
+    fn read_files(&self) {
+        let Some(job) = self.view.borrow_mut().take_job() else { return };
+        let (ticket, mail) = (self.scans.begin(), Arc::clone(&self.mail));
+        std::thread::spawn(move || {
+            scan(&job.files, &job.needle, &ticket, &|p| mail.post(Event::Progress(job.id, p)));
+        });
+    }
+
+    fn start_content(&self) {
+        // SAFETY: cửa sổ còn sống cùng `self`.
+        unsafe { KillTimer(self.window, CONTENT_TIMER) };
+        let request = self.view.borrow_mut().start_content();
+        self.send(request);
+        self.update();
+    }
+
     fn tick(&self) {
         if !self.view.borrow().is_connected() {
             self.link.connect();
@@ -475,6 +522,16 @@ impl App {
 
     fn act(&self, action: Action) {
         if action == Action::None {
+            return;
+        }
+        if let Action::Type(text) = &action {
+            let end = text.encode_utf16().count();
+            // SAFETY: chuỗi kết thúc bằng 0; ô nhập còn sống cùng `self`.
+            unsafe {
+                SetWindowTextW(self.edit, wide(text).as_ptr());
+                SendMessageW(self.edit, EM_SETSEL, end, end as isize);
+            }
+            self.read_text();
             return;
         }
         // SAFETY: không nhận con trỏ. Phải gọi khi cửa sổ này còn ở trên cùng, để ứng dụng sắp mở được lên trước.
@@ -679,6 +736,7 @@ impl App {
         match message {
             WM_HOTKEY => self.toggle(),
             WM_MAIL => self.read_mail(),
+            WM_TIMER if w == CONTENT_TIMER => self.start_content(),
             WM_TIMER => self.tick(),
             WM_PAINT => self.paint(),
             WM_ERASEBKGND => return Some(1),

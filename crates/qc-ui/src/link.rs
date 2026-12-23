@@ -59,7 +59,7 @@ impl Link {
 
     pub fn send(&self, request: Request) {
         self.put(|s| match request.body {
-            Ask::Search { .. } => s.search = Some(request),
+            Ask::Search { .. } | Ask::Content { .. } => s.search = Some(request),
             Ask::Status => s.status = Some(request),
         });
     }

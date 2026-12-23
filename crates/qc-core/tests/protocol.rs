@@ -6,6 +6,14 @@ fn requests() -> Vec<Request> {
     vec![
         Request { id: 7, body: Ask::Search { limit: 50, utc_offset: -3600, text: "hóa đơn ext:pdf".into() } },
         Request { id: u32::MAX, body: Ask::Status },
+        Request {
+            id: 8,
+            body: Ask::Content {
+                utc_offset: 25200,
+                text: "nd:abc".into(),
+                folders: vec!["D:\\Tài liệu".into(), "C:\\".into()],
+            },
+        },
     ]
 }
 
@@ -17,7 +25,8 @@ fn responses() -> Vec<Response> {
         DriveStatus { letter: 'D', state: DriveState::Failed, entries: 0, problem: "không mở được".into() },
     ];
     vec![
-        Response { id: 7, body: Answer::Files { total: 9_000_000, updating: true, hits: vec![file, odd] } },
+        Response { id: 7, body: Answer::Files { total: 9_000_000, updating: true, hits: vec![file.clone(), odd] } },
+        Response { id: 10, body: Answer::Candidates { total: 70_000, more: true, updating: true, files: vec![file] } },
         Response { id: 8, body: Answer::BadQuery("sai cú pháp".into()) },
         Response { id: 9, body: Answer::Status(drives) },
     ]
