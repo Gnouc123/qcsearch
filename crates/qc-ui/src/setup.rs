@@ -21,6 +21,11 @@ use crate::settings;
 pub const CLASS: &str = "QCsearch.Window";
 const PROGRAM: &str = "qcsearch.exe";
 
+/// File từ điển, nằm cạnh chương trình.
+pub fn dictionary() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.with_file_name(qc_service::setup::DICTIONARY))
+}
+
 /// Hỏi có hay không.
 pub fn ask(question: &str) -> bool {
     dialog(question, MB_YESNO | MB_ICONQUESTION) == IDYES

@@ -42,6 +42,8 @@ const FOLDER: &str = "QCsearch";
 const PROGRAM: &str = "qcsearch-svc.exe";
 /// Giao diện. Được chép cùng dịch vụ nếu nằm cạnh file cài.
 const WINDOW: &str = "qcsearch.exe";
+/// File từ điển của giao diện. Bộ cài không có file này thì chỉ mất phần tra từ.
+pub const DICTIONARY: &str = "tu-dien.qcd";
 /// Đuôi của file cũ đang chạy, đã được dời đi để chờ xóa.
 const PARKED: &str = "cu";
 
@@ -309,7 +311,8 @@ pub fn install(user: &Sid) -> io::Result<()> {
     sweep(&folder)?;
     let (from, to) = (std::env::current_exe()?, folder.join(PROGRAM));
     if fs::canonicalize(&from)? != fs::canonicalize(&to).unwrap_or_default() {
-        for (from, to) in [(from.with_file_name(WINDOW), folder.join(WINDOW)), (from, to.clone())] {
+        let others = [WINDOW, DICTIONARY].map(|name| (from.with_file_name(name), folder.join(name)));
+        for (from, to) in others.into_iter().chain([(from, to.clone())]) {
             if from.exists() {
                 remove_program(&to)?;
                 fs::copy(&from, &to)?;
@@ -344,8 +347,9 @@ pub fn uninstall() -> io::Result<Vec<String>> {
     }
     let folder = program_folder()?;
     if folder.exists() {
-        remove_program(&folder.join(WINDOW))?;
-        remove_program(&folder.join(PROGRAM))?;
+        for name in [WINDOW, DICTIONARY, PROGRAM] {
+            remove_program(&folder.join(name))?;
+        }
         sweep(&folder)?;
         if fs::remove_dir(&folder).is_err() {
             remove_at_restart(&folder)?;

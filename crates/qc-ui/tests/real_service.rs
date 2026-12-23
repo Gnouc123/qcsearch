@@ -14,7 +14,7 @@ use qc_service::pipe::PIPE_NAME;
 use qc_ui::app::{Options, run};
 use qc_ui::history::{History, Item};
 use qc_ui::hotkey::Hotkey;
-use qc_ui::{settings, start_menu};
+use qc_ui::{settings, setup, start_menu, web};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
 const ROUNDS: usize = 40;
@@ -45,6 +45,8 @@ fn measure() {
         show: false,
         folders: settings::usual_folders(),
         apps: Vec::new,
+        dictionary: None,
+        suggest: |_, _| Vec::new(),
         history: None,
         remember: true,
         act: Arc::new(|_| Ok(())),
@@ -110,6 +112,8 @@ fn with_real_apps() {
         show: false,
         folders: settings::usual_folders(),
         apps: start_menu::list,
+        dictionary: setup::dictionary(),
+        suggest: web::suggest,
         history: Some(folder.join("history.txt")),
         remember: true,
         act: Arc::new(|_| Ok(())),
@@ -131,6 +135,30 @@ fn with_real_apps() {
         w.wait_height(|h| h > empty);
         save_picture(&w, name);
     }
+    let again = || {
+        press(&[VK_ESCAPE]);
+        w.wait_height(|h| h == empty);
+    };
+    for (text, name) in [("15% * 200", "may-tinh"), ("100 F sang C", "don-vi")] {
+        again();
+        write(text);
+        w.wait_height(|h| h > empty);
+        save_picture(&w, name);
+    }
+    // File từ điển thật nằm cạnh file chạy thử này.
+    for (text, name) in [("td warehouse", "tu-dien-anh-viet"), ("td hoa don", "tu-dien-viet-anh")] {
+        again();
+        let started = Instant::now();
+        write(text);
+        w.wait_height(|h| h > empty);
+        println!("Gõ `{text}` đến khi có nghĩa: {} ms", started.elapsed().as_millis());
+        save_picture(&w, name);
+    }
+    // Gợi ý thật cần mạng nên chỉ chụp lại, không bắt buộc phải có.
+    again();
+    write("g thời tiết");
+    std::thread::sleep(Duration::from_secs(3));
+    save_picture(&w, "web-that");
     w.quit();
     app.join().unwrap().unwrap();
     std::fs::remove_dir_all(folder).unwrap();

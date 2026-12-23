@@ -1,5 +1,16 @@
 # Nhật ký thay đổi
 
+## 0.6.0 (23/12/2026)
+
+Máy tính, đổi đơn vị, từ điển và tìm trên web.
+
+- Gõ phép tính là có kết quả, ví dụ `15% * 200`, `200 + 10%`, `căn(16)`, `sin(30)` (tính theo độ). Dòng nhỏ bên dưới cho biết QCsearch đã hiểu thế nào. Enter để chép kết quả.
+- Đổi đơn vị: `5 ft sang m`, `100 F sang C`, `2 tạ sang kg`, `1 GiB sang MB`. Có độ dài, khối lượng, thể tích, diện tích, nhiệt độ, tốc độ, thời gian, dữ liệu.
+- Từ điển không cần mạng: `td warehouse` hoặc `td hoa don`. Khoảng 106.000 mục Anh-Việt và 42.000 mục Việt-Anh. Enter để chép nghĩa.
+- Tìm trên web: gõ `g thời tiết`, hoặc chọn dòng cuối danh sách. Mở bằng trình duyệt mặc định.
+- Gợi ý từ Google chỉ được hỏi khi gõ `g `. Mọi chữ khác không rời khỏi máy.
+- Dữ liệu từ điển của Free Vietnamese Dictionary Project (Hồ Ngọc Đức và cộng sự) và Open Vietnamese Dictionary Project, giấy phép GPL; xem GIAY-PHEP.txt.
+
 ## 0.5.0 (23/12/2026)
 
 Mở ứng dụng và lịch sử.

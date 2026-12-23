@@ -12,6 +12,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use keys::*;
+use qc_core::dictionary::build;
 use qc_ntfs::win::Event;
 use qc_service::pipe::listen;
 use qc_service::security::{Permissions, Sid};
@@ -20,8 +21,11 @@ use qc_ui::apps::App;
 use qc_ui::history::load;
 use qc_ui::hotkey::Hotkey;
 use qc_ui::view::Action;
+use qc_ui::web::Engine;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
+/// Chiều cao một dòng ở 96 DPI, cỡ của màn hình dùng để thử.
+const ROW: i32 = 48;
 const KHAC_BIET: &str = r"shell:AppsFolder\Khac.Biet";
 
 #[test]
@@ -30,6 +34,10 @@ fn the_window_works_from_the_keyboard() {
     let id = std::process::id();
     let (pipe, class) = (format!(r"\\.\pipe\QCsearch-ui-{id}"), format!("QCsearch-thu-{id}"));
     let saved = std::env::temp_dir().join(format!("QCsearch-ls-{id}")).join("history.txt");
+    let dictionary = std::env::temp_dir().join(format!("QCsearch-td-{id}.qcd"));
+    let words =
+        build("@warehouse\t/'weəhaus/\n* danh từ\n- kho hàng\n- cửa hàng\n@warehouseman\n- người giữ kho\n", "");
+    std::fs::write(&dictionary, words).unwrap();
     let (stop, catalog) = (Arc::new(Event::new().unwrap()), common::catalog());
     let mine = Permissions::parse(&format!("D:P(A;;GA;;;{})", Sid::current().unwrap().as_str())).unwrap();
     let (tell, acted) = mpsc::channel();
@@ -41,6 +49,8 @@ fn the_window_works_from_the_keyboard() {
         show: false,
         folders: Vec::new(),
         apps: || vec![App::new("Khác Biệt".into(), KHAC_BIET.into())],
+        dictionary: Some(dictionary.clone()),
+        suggest: |_, text| vec![format!("{text} hà nội"), format!("{text} đà nẵng")],
         history: Some(saved.clone()),
         remember: true,
         act: Arc::new(move |a| {
@@ -135,6 +145,32 @@ fn the_window_works_from_the_keyboard() {
         assert_eq!(next(), Action::RunAsAdmin(KHAC_BIET.into()));
         w.wait_visible(false);
 
+        // Phép tính, từ điển: Enter chép kết quả rồi ẩn cửa sổ.
+        for (text, rows, copied, name) in [
+            ("15% * 200", 1, "30", "may-tinh"),
+            ("5 ft sang m", 1, "1x524", "don-vi"),
+            ("td warehouse", 3, "kho hàng", "tu-dien"),
+        ] {
+            open();
+            write(text);
+            w.wait_height(|h| h >= empty + rows * ROW);
+            save_picture(&w, name);
+            press(&[VK_RETURN]);
+            w.wait_visible(false);
+            let want = copied.replace('x', &qc_ui::settings::decimal_mark().to_string());
+            assert!(w.eventually(|| clipboard() == want), "{text}: {}", clipboard());
+        }
+
+        // Tìm trên web: gợi ý đến sau, nằm dưới dòng đang chọn.
+        open();
+        write("g thời tiết");
+        w.wait_height(|h| h >= empty + 3 * ROW);
+        save_picture(&w, "web");
+        press(&[VK_DOWN]);
+        press(&[VK_RETURN]);
+        assert_eq!(next(), Action::Browse(Engine::Google.search_url("thời tiết hà nội")));
+        w.wait_visible(false);
+
         // Mũi tên lên khi ô trống: xem lại lịch sử, xóa một mục, mở lại một mục.
         open();
         press(&[VK_UP]);
@@ -164,5 +200,7 @@ fn the_window_works_from_the_keyboard() {
         app.join().unwrap().unwrap();
         assert!(acted.try_recv().is_err(), "mở thừa");
         std::fs::remove_dir_all(saved.parent().unwrap()).unwrap();
+        // Từ điển còn được ánh xạ ở luồng nền thì Windows chưa cho xóa.
+        _ = std::fs::remove_file(&dictionary);
     });
 }

@@ -30,8 +30,9 @@ fn native(path: &[u8]) -> Vec<u16> {
 pub fn act(action: &Action) -> io::Result<()> {
     let _com = Com::start();
     match action {
-        // Ô nhập do cửa sổ tự đổi.
-        Action::None | Action::Type(_) => Ok(()),
+        // Ô nhập và bộ nhớ tạm do cửa sổ tự lo.
+        Action::None | Action::Type(_) | Action::Copy(_) => Ok(()),
+        Action::Browse(address) => shell_open(address.as_bytes(), null()),
         Action::Open(path) => match shell_open(path, null()) {
             // Chưa có ứng dụng cho loại file này: để Windows hỏi mở bằng gì.
             Err(e) if is_code(&e, ERROR_NO_ASSOCIATION) => shell_open(path, wide("openas").as_ptr()),

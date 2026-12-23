@@ -105,7 +105,7 @@ fn typing_more_cancels_a_waiting_enter() {
 fn enter_without_results_does_nothing() {
     let mut v = view();
     assert_eq!(v.enter(How::Open), Action::None);
-    let id = typed(&mut v, "a");
+    let id = typed(&mut v, "ext:xyz");
     v.answer(files(id, &[]));
     assert_eq!(v.enter(How::Open), Action::None);
     assert!(v.footer().contains("Không tìm thấy"), "{}", v.footer());
@@ -114,7 +114,7 @@ fn enter_without_results_does_nothing() {
 #[test]
 fn selection_stays_inside_the_list_and_scrolls_with_it() {
     let mut v = view();
-    let id = typed(&mut v, "a");
+    let id = typed(&mut v, "ext:a");
     v.answer(many(id, 20));
     v.step(-1);
     assert_eq!((v.selected(), v.top()), (0, 0));
@@ -129,7 +129,7 @@ fn selection_stays_inside_the_list_and_scrolls_with_it() {
 #[test]
 fn the_wheel_scrolls_and_the_mouse_selects_visible_rows() {
     let mut v = view();
-    let id = typed(&mut v, "a");
+    let id = typed(&mut v, "ext:a");
     v.answer(many(id, 20));
     v.scroll(3);
     assert_eq!((v.selected(), v.top()), (3, 3), "mục chọn phải luôn nhìn thấy");
@@ -140,7 +140,7 @@ fn the_wheel_scrolls_and_the_mouse_selects_visible_rows() {
     assert!(v.point(2));
     assert_eq!(v.selected(), 2);
     assert!(!v.point(ROWS), "ngoài vùng nhìn thấy");
-    let id = typed(&mut v, "ab");
+    let id = typed(&mut v, "ext:ab");
     v.answer(many(id, 2));
     assert_eq!((v.selected(), v.top()), (0, 0));
     assert!(!v.point(5));
@@ -155,15 +155,6 @@ fn bad_filters_are_explained_in_place_of_results() {
     v.answer(Response { id, body: Answer::BadQuery("Không hiểu size:abc".into()) });
     assert!(v.hits().is_empty());
     assert_eq!(v.footer(), "Không hiểu size:abc");
-}
-
-#[test]
-fn features_of_later_versions_say_so() {
-    for text in ["g thời tiết", "td warehouse"] {
-        let mut v = view();
-        assert_eq!(v.typed(text), None, "{text}");
-        assert!(v.footer().contains("chưa có"), "{text}: {}", v.footer());
-    }
 }
 
 #[test]
@@ -240,9 +231,9 @@ fn a_notice_stays_until_the_next_change() {
 #[test]
 fn a_click_opens_what_is_under_the_mouse_even_while_searching() {
     let mut v = view();
-    let id = typed(&mut v, "a");
+    let id = typed(&mut v, "ext:a");
     v.answer(files(id, &["a.txt", "b.txt"]));
-    typed(&mut v, "ab");
+    typed(&mut v, "ext:ab");
     assert_eq!(v.click(1, How::Open), open("b.txt"));
     assert_eq!(v.click(1, How::Folder), Action::Reveal(br"D:\b.txt".to_vec()));
     assert_eq!(v.click(2, How::Open), Action::None);
@@ -383,7 +374,7 @@ fn the_last_row_offers_to_look_inside_files() {
     let mut v = view();
     let id = typed(&mut v, "hoa don ext:pdf");
     v.answer(files(id, &["a.pdf"]));
-    assert!(matches!(v.lines().last(), Some(Line::Offer(t)) if t.contains("hoa don") && !t.contains("ext")));
+    assert!(matches!(v.lines().last(), Some(Line::Offer(t)) if t.main.contains("hoa don") && !t.main.contains("ext")));
     assert_eq!(v.len(), 2);
     v.step(5);
     assert_eq!(v.enter(How::Open), Action::Type("nd:\"hoa don\" ext:pdf".into()));
@@ -418,6 +409,7 @@ fn shown(v: &View) -> Vec<String> {
             Line::App(a) => a.name.clone(),
             Line::File(h, _) => String::from_utf8_lossy(&h.path).into_owned(),
             Line::Offer(_) => "...".into(),
+            Line::Card(c) => c.main.replace('\u{A0}', " "),
             Line::Past(Past::Query(q)) => format!("? {q}"),
             Line::Past(Past::Opened(i, _)) => {
                 i.app.clone().unwrap_or_else(|| String::from_utf8_lossy(&i.path).into_owned())
@@ -433,7 +425,7 @@ fn apps_are_listed_above_files_without_waiting_for_the_service() {
     assert_eq!(shown(&v), ["Zalo"]);
     assert_eq!(v.enter(How::Open), Action::Open(app_path("Zalo")), "không phải chờ dịch vụ");
     v.answer(files(id, &["zalo.txt"]));
-    assert_eq!(shown(&v), ["Zalo", r"D:\zalo.txt", "..."]);
+    assert_eq!(shown(&v), ["Zalo", r"D:\zalo.txt", "...", "..."]);
     assert_eq!(v.enter(How::Admin), Action::RunAsAdmin(app_path("Zalo")));
     v.step(1);
     assert_eq!(v.enter(How::Open), open("zalo.txt"));
@@ -472,7 +464,7 @@ fn apps_work_while_the_service_is_off() {
     let mut v = with_apps(&["Zalo"]);
     v.disconnected();
     v.typed("zalo");
-    assert_eq!(shown(&v), ["Zalo", "..."]);
+    assert_eq!(shown(&v), ["Zalo", "...", "..."]);
     assert!(v.footer().contains("chưa chạy"), "{}", v.footer());
     assert_eq!(v.enter(How::Open), Action::Open(app_path("Zalo")));
     v.step(1);
@@ -480,7 +472,7 @@ fn apps_work_while_the_service_is_off() {
     assert!(v.connected().is_some());
     assert_eq!(shown(&v), ["Zalo"]);
     v.disconnected();
-    assert_eq!(shown(&v), ["Zalo", "..."]);
+    assert_eq!(shown(&v), ["Zalo", "...", "..."]);
     v.typed("khong co");
     assert_eq!(v.enter(How::Open), Action::StartService);
 }
@@ -636,4 +628,238 @@ fn a_reopened_app_keeps_its_name() {
     v.stop();
     v.recall();
     assert_eq!(shown(&v), ["Zalo"]);
+}
+
+// ----- Máy tính và đổi đơn vị -----
+
+fn copy(text: &str) -> Action {
+    Action::Copy(text.into())
+}
+
+#[test]
+fn a_sum_is_answered_at_once_above_everything() {
+    let mut v = with_apps(&["200 Game"]);
+    let id = typed(&mut v, "15% * 200");
+    assert_eq!(shown(&v), ["= 30"]);
+    assert_eq!(v.enter(How::Open), copy("30"), "không phải chờ dịch vụ");
+    v.answer(files(id, &["15% 200.txt"]));
+    assert_eq!(shown(&v)[..2], ["= 30", r"D:\15% 200.txt"]);
+    assert_eq!(v.enter(How::Open), copy("30"));
+    v.step(1);
+    assert_eq!(v.enter(How::Open), open("15% 200.txt"));
+    typed(&mut v, "15");
+    assert!(!shown(&v).contains(&"= 30".into()));
+}
+
+#[test]
+fn units_are_converted_and_copied_with_the_decimal_mark_of_windows() {
+    let mut v = view();
+    v.typed("5 ft sang m");
+    assert_eq!(shown(&v), ["1,524 m"]);
+    assert_eq!(v.enter(How::Open), copy("1,524"));
+    v.set_decimal('.');
+    v.typed("5 ft to m");
+    assert_eq!((shown(&v)[0].as_str(), v.enter(How::Open)), ("1,524 m", copy("1.524")));
+}
+
+#[test]
+fn an_impossible_sum_is_explained_and_not_copied() {
+    let mut v = view();
+    v.typed("5/0");
+    assert!(shown(&v)[0].contains("chia"));
+    assert_eq!(v.enter(How::Open), Action::None);
+}
+
+#[test]
+fn sums_work_while_the_service_is_off() {
+    let mut v = view();
+    v.disconnected();
+    v.typed("2+3");
+    assert_eq!(shown(&v)[0], "= 5");
+    assert_eq!(v.enter(How::Open), copy("5"));
+    v.connected();
+    assert_eq!(shown(&v), ["= 5"]);
+}
+
+#[test]
+fn a_new_app_list_does_not_move_the_choice_from_a_sum() {
+    let mut v = view();
+    let id = typed(&mut v, "2+3");
+    v.answer(files(id, &["a.txt"]));
+    v.set_apps(vec![App::new("2 3".into(), app_path("23"))]);
+    assert_eq!(v.enter(How::Open), copy("5"));
+    v.step(2);
+    let before = v.enter(How::Open);
+    assert_eq!(before, open("a.txt"));
+    v.set_apps(Vec::new());
+    assert_eq!(v.enter(How::Open), before);
+}
+
+#[test]
+fn copying_is_not_kept_in_the_history() {
+    let mut v = view();
+    v.typed("2+3");
+    let action = v.enter(How::Open);
+    v.done(&action, true, NOW);
+    assert!(v.history().is_empty());
+}
+
+// ----- Tìm trên web -----
+
+fn browse(text: &str) -> Action {
+    Action::Browse(qc_ui::web::Engine::Google.search_url(text))
+}
+
+#[test]
+fn the_web_is_always_the_last_row_for_plain_words() {
+    let mut v = view();
+    let id = typed(&mut v, "hoa don");
+    assert!(v.is_empty(), "chờ kết quả file để danh sách không nhảy");
+    v.answer(files(id, &["a.pdf"]));
+    v.step(9);
+    assert!(matches!(v.lines().last(), Some(Line::Offer(c)) if c.main.contains("web") && c.main.contains("hoa don")));
+    assert_eq!(v.enter(How::Open), browse("hoa don"));
+    let id = v.refresh().unwrap().id;
+    v.answer(files(id, &["a.pdf", "b.pdf"]));
+    assert_eq!(v.enter(How::Open), browse("hoa don"), "làm mới vẫn giữ dòng đang chọn");
+    for text in ["hoa ext:pdf", "!hoa", "a | b"] {
+        let id = typed(&mut v, text);
+        v.answer(files(id, &["a.pdf"]));
+        assert_eq!(shown(&v)[0], r"D:\a.pdf");
+        assert!(!v.lines().any(|l| matches!(l, Line::Offer(c) if c.main.contains("web"))), "{text}");
+    }
+}
+
+/// Gõ nhanh rồi Enter mà không có file nào: không tự gửi chữ đã gõ ra ngoài.
+#[test]
+fn an_early_enter_never_opens_the_web() {
+    let mut v = view();
+    let id = typed(&mut v, "hoa don");
+    assert_eq!(v.enter(How::Open), Action::None);
+    assert_eq!(v.answer(files(id, &[])), Action::None);
+    assert!(!v.is_empty());
+}
+
+#[test]
+fn g_searches_the_web_even_without_the_service() {
+    let mut v = view();
+    v.disconnected();
+    assert_eq!(v.typed("g thời tiết"), None);
+    assert_eq!(shown(&v), ["..."]);
+    assert_eq!(v.enter(How::Open), browse("thời tiết"));
+    v.set_engine(qc_ui::web::Engine::Bing);
+    v.typed("g abc");
+    assert_eq!(v.enter(How::Open), Action::Browse("https://www.bing.com/search?q=abc".into()));
+    v.typed("g ");
+    assert!(v.is_empty());
+    assert_eq!(v.enter(How::Open), Action::None);
+    assert!(v.connected().is_none());
+}
+
+#[test]
+fn suggestions_come_below_without_moving_the_choice() {
+    let mut v = view();
+    v.typed("g thoi");
+    let (id, engine, text) = v.wants_suggestions().unwrap();
+    assert_eq!((engine, text.as_str()), (qc_ui::web::Engine::Google, "thoi"));
+    v.suggestions(id, vec!["thoi".into(), "thời tiết".into(), "thời trang".into()]);
+    assert_eq!(v.len(), 3, "bỏ gợi ý trùng với chữ đã gõ");
+    assert_eq!(v.enter(How::Open), browse("thoi"));
+    v.step(1);
+    assert_eq!(v.enter(How::Open), browse("thời tiết"));
+    v.typed("g thoi t");
+    v.suggestions(id, vec!["cũ".into()]);
+    assert_eq!(v.len(), 3, "gợi ý muộn bị bỏ qua, gợi ý đang hiện giữ đến khi có gợi ý mới");
+    let (id, ..) = v.wants_suggestions().unwrap();
+    v.suggestions(id, Vec::new());
+    assert_eq!(v.len(), 1);
+}
+
+#[test]
+fn only_explicit_web_searches_ask_for_suggestions() {
+    let mut v = view();
+    for text in ["hoa don", "td warehouse", "g ", "", r"g D:\Kho\bí mật", r"g \\may\chung"] {
+        v.typed(text);
+        assert_eq!(v.wants_suggestions(), None, "{text}");
+    }
+}
+
+// ----- Từ điển -----
+
+fn entries(text: &str) -> Option<Vec<qc_core::dictionary::Entry>> {
+    let english = "@go\t/gou/\n* động từ\n- đi\n=to go home+ về nhà\n- chạy\n!to go on\n- tiếp tục\n@went\n* xem go\n@good\n- tốt\n- ngoan\n";
+    let data = qc_core::dictionary::build(english, "@kho\n- store\n@khó\n- hard\n@hóa đơn\n- invoice\n");
+    Some(qc_core::dictionary::Dictionary::new(data).unwrap().find(text, 50))
+}
+
+fn looked_up(text: &str) -> View {
+    let mut v = view();
+    assert_eq!(v.typed(&format!("td {text}")), None);
+    let (id, word) = v.take_lookup().expect("phải tra từ điển");
+    assert_eq!(word, text);
+    assert!(v.take_lookup().is_none(), "chỉ tra một lần");
+    v.words(id, entries(text));
+    v
+}
+
+#[test]
+fn a_word_shows_its_meanings_then_similar_words() {
+    let mut v = looked_up("go");
+    assert_eq!(shown(&v), ["đi", "chạy", "tiếp tục", "good"]);
+    let notes: Vec<String> = v.lines().map(|l| if let Line::Card(c) = l { c.note.clone() } else { panic!() }).collect();
+    assert_eq!(notes[0], "go /gou/ · động từ · to go home: về nhà");
+    assert_eq!(notes[2], "to go on");
+    assert_eq!(notes[3], "tốt; ngoan");
+    assert_eq!(v.enter(How::Open), copy("đi"));
+    v.step(3);
+    assert_eq!(v.enter(How::Open), Action::Type("td good".into()));
+    assert!(v.footer().contains("Hồ Ngọc Đức"), "ghi nguồn dữ liệu: {}", v.footer());
+}
+
+#[test]
+fn an_irregular_form_leads_to_its_base_word() {
+    assert_eq!(looked_up("went").enter(How::Open), Action::Type("td go".into()));
+}
+
+#[test]
+fn vietnamese_is_looked_up_without_accents() {
+    assert_eq!(shown(&looked_up("hoa don")), ["invoice"]);
+    assert_eq!(shown(&looked_up("kho")), ["store", "khó"]);
+}
+
+#[test]
+fn unknown_words_and_a_missing_dictionary_are_explained() {
+    let mut v = looked_up("zzz");
+    assert!(v.is_empty() && v.footer().contains("Không có"), "{}", v.footer());
+    assert_eq!(v.enter(How::Open), Action::None);
+    v.typed("td a");
+    let (id, _) = v.take_lookup().unwrap();
+    v.words(id, None);
+    assert!(v.footer().contains("Thiếu file từ điển"), "{}", v.footer());
+    v.typed("td ");
+    assert!(v.take_lookup().is_none());
+}
+
+#[test]
+fn late_dictionary_answers_are_ignored_and_an_early_enter_waits() {
+    let mut v = view();
+    v.typed("td went");
+    let (old, _) = v.take_lookup().unwrap();
+    v.typed("td go");
+    let (id, _) = v.take_lookup().unwrap();
+    v.words(old, entries("went"));
+    assert!(v.is_empty());
+    assert_eq!(v.enter(How::Open), Action::None);
+    assert_eq!(v.words(id, entries("go")), copy("đi"));
+    v.typed("go");
+    assert!(v.is_empty(), "thôi tra thì nghĩa biến mất");
+}
+
+#[test]
+fn the_dictionary_works_while_the_service_is_off() {
+    let mut v = looked_up("go");
+    v.disconnected();
+    assert_eq!(v.len(), 4);
+    assert!(v.connected().is_none());
+    assert_eq!(v.enter(How::Open), copy("đi"));
 }
