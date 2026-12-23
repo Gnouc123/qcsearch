@@ -27,15 +27,21 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
 
   Bấm Win+Space để mở, gõ tên file, bấm Enter. Không cần gõ dấu: "hoa don" tìm ra "Hóa đơn".
 
+  Gõ một lần là tìm cả tên file, ứng dụng, chữ bên trong file, nghĩa của từ và web.
+  Muốn xem riêng một loại: bấm các nút dưới ô nhập (Ứng dụng, Tài liệu, Ảnh, Trong file, Từ điển...).
+  Muốn lọc theo ngày, dung lượng, kiểu file, thư mục: bấm nút hình phễu bên phải ô nhập.
+
   Win+Space            mở hoặc ẩn cửa sổ
+  Tab, Shift+Tab       đổi nút đang chọn
   Mũi tên lên, xuống   chọn dòng; khi ô trống, mũi tên lên để xem lịch sử
   Enter                mở file, hoặc chép kết quả phép tính
   Ctrl+Enter           mở thư mục chứa file
   Ctrl+Shift+C         chép đường dẫn
   Ctrl+Shift+Enter     mở bằng quyền admin
+  Ctrl+dấu phẩy        mở Cài đặt
   Esc                  xóa chữ; bấm lần nữa để ẩn
 
-  Lọc kết quả (gõ kèm tên file hoặc gõ riêng):
+  Không bắt buộc, dành cho ai thích gõ tắt thay cho bấm nút:
   loai:anh             cũng có video, nhac, tailieu, thumuc
   ext:pdf              theo đuôi file
   size:>100mb          theo dung lượng
@@ -52,9 +58,9 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
 
 3. ĐỔI CÀI ĐẶT, CẬP NHẬT, GỠ
 
-  Biểu tượng QCsearch (kính lúp) nằm cạnh đồng hồ. Không thấy thì bấm dấu ^ ở đó.
-  Bấm chuột phải vào biểu tượng:
+  Bấm Win+Space, rồi bấm nút bánh răng ở góc phải cửa sổ:
   - "Cài đặt...": đổi phím mở, chọn ổ được tìm, thư mục loại trừ, lịch sử. Nhớ bấm Lưu.
+    Muốn có biểu tượng QCsearch cạnh đồng hồ thì chọn trong này.
   - "Gỡ QCsearch...": gỡ khỏi máy. File của bạn vẫn còn nguyên.
 
   Cập nhật: tải bản mới và làm lại mục 1. Không cần gỡ bản cũ.
@@ -63,8 +69,7 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
 4. KHI CÓ TRỤC TRẶC
 
   Win+Space không mở QCsearch
-    - Mở QCsearch từ biểu tượng cạnh đồng hồ. Không có biểu tượng thì mở file
-      C:\Program Files\QCsearch\qcsearch.exe.
+    - Mở file C:\Program Files\QCsearch\qcsearch.exe.
     - Nếu cửa sổ đang dùng chạy bằng quyền admin, Win+Space không tới được QCsearch.
       Bấm ra màn hình nền rồi thử lại.
     - Phím bị phần mềm khác chiếm: đổi phím trong "Cài đặt...".

@@ -3,7 +3,7 @@
 use qc_core::calc::calculate;
 use qc_core::dictionary::{Entry, Fit};
 use qc_core::protocol::{Answer, Ask, DriveState, DriveStatus, FileHit, Request, Response};
-use qc_core::query::{Atom, Clock, Input, MIN_CONTENT, Query, Test, as_content_search, parse};
+use qc_core::query::{Atom, Clock, Input, MIN_CONTENT, Query, Test, as_content_search, narrowed, parse, with_filter};
 use qc_core::text::{accent_form, fold};
 use qc_core::units::convert;
 
@@ -17,7 +17,11 @@ use crate::web::Engine;
 /// Số dòng nhìn thấy cùng lúc.
 pub const ROWS: usize = 8;
 const LIMIT: u16 = 50;
-const HINT: &str = "↑: lịch sử   Lọc: loai:anh  ext:pdf  size:>100mb  ngay:homnay  path:D:\\Kho  nd:chữ trong file   Từ điển: td   Web: g";
+/// Khi tìm mọi thứ, chữ ngắn hơn mức này không được tìm trong nội dung file: khớp quá nhiều, đọc tốn công.
+const MIN_INSIDE: usize = 3;
+/// Số file có chữ bên trong được nêu ra khi tìm mọi thứ.
+const MAX_INSIDE: usize = 20;
+const HINT: &str = "Tab: đổi mục   ↑: lịch sử   Enter: mở   Ctrl+Enter: mở thư mục chứa   Ctrl+dấu phẩy: Cài đặt";
 const START_SERVICE: &str = "Khởi động dịch vụ tìm file (Windows sẽ hỏi quyền)";
 
 /// Việc cửa sổ phải làm sau một thao tác. Đường dẫn là WTF-8.
@@ -29,12 +33,73 @@ pub enum Action {
     Reveal(Vec<u8>),
     RunAsAdmin(Vec<u8>),
     StartService,
-    /// Thay chữ trong ô nhập.
-    Type(String),
+    /// Chuyển sang mục này và thay chữ trong ô nhập.
+    Look(Scope, String),
     /// Chép vào bộ nhớ tạm.
     Copy(String),
     /// Mở địa chỉ này bằng trình duyệt mặc định.
     Browse(String),
+}
+
+/// Mục đang chọn ở hàng nút dưới ô nhập, thay cho việc phải nhớ các từ khóa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    All,
+    Apps,
+    Documents,
+    Images,
+    Videos,
+    Music,
+    Folders,
+    Inside,
+    Dictionary,
+    Web,
+}
+
+impl Scope {
+    pub const ALL: [Self; 10] = [
+        Self::All,
+        Self::Apps,
+        Self::Documents,
+        Self::Images,
+        Self::Videos,
+        Self::Music,
+        Self::Folders,
+        Self::Inside,
+        Self::Dictionary,
+        Self::Web,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "Tất cả",
+            Self::Apps => "Ứng dụng",
+            Self::Documents => "Tài liệu",
+            Self::Images => "Ảnh",
+            Self::Videos => "Video",
+            Self::Music => "Nhạc",
+            Self::Folders => "Thư mục",
+            Self::Inside => "Trong file",
+            Self::Dictionary => "Từ điển",
+            Self::Web => "Web",
+        }
+    }
+
+    /// Câu tìm đầy đủ cho chữ đã gõ khi đang ở mục này.
+    fn query(self, typed: &str) -> String {
+        match self {
+            Self::All | Self::Apps => typed.to_owned(),
+            Self::Documents => narrowed(typed, "loai:tailieu"),
+            Self::Images => narrowed(typed, "loai:anh"),
+            Self::Videos => narrowed(typed, "loai:video"),
+            Self::Music => narrowed(typed, "loai:nhac"),
+            Self::Folders => narrowed(typed, "loai:thumuc"),
+            Self::Inside if typed.trim().is_empty() || content_of(typed).is_some() => typed.to_owned(),
+            Self::Inside => as_content_search(typed).unwrap_or_else(|| format!("nd:{typed}")),
+            Self::Dictionary => format!("td {typed}"),
+            Self::Web => format!("g {typed}"),
+        }
+    }
 }
 
 /// Ký hiệu đứng trước một dòng không phải file hay ứng dụng.
@@ -67,6 +132,8 @@ impl Card {
 enum Mode {
     /// File, ứng dụng, phép tính.
     Files,
+    /// Chỉ ứng dụng.
+    Apps,
     /// `g ...`
     Web(String),
     /// `td ...`
@@ -74,7 +141,10 @@ enum Mode {
 }
 
 impl Mode {
-    fn of(text: &str) -> Self {
+    fn of(scope: Scope, text: &str) -> Self {
+        if scope == Scope::Apps {
+            return Self::Apps;
+        }
         match parse(text, &Clock { now: 0, utc_offset: 0 }) {
             Ok(Input::Web(q)) => Self::Web(q),
             Ok(Input::Dictionary(word)) => Self::Dictionary(word),
@@ -110,6 +180,8 @@ pub struct Job {
     pub id: u32,
     pub needle: Needle,
     pub files: Vec<FileHit>,
+    /// Thấy đủ chừng này file thì dừng.
+    pub most: usize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -189,7 +261,7 @@ impl Content {
         } else if self.total > 0 && accent_form(&self.text) != fold(&self.text) {
             out += "   Thử gõ không dấu";
         } else if self.usual {
-            out += "   Nơi khác: thêm path:D:\\Kho";
+            out += "   Nơi khác: bấm nút lọc, chọn thư mục";
         }
         out
     }
@@ -203,18 +275,34 @@ impl Content {
     }
 }
 
+/// Tìm luôn trong nội dung khi đang tìm mọi thứ. Kết quả đứng ngay dưới các file khớp tên.
+struct Inside {
+    /// Số của lượt tìm, khác `View::latest` vì danh sách file vẫn được làm mới trong lúc này.
+    id: u32,
+    /// Câu gửi cho dịch vụ và chữ cần tìm.
+    query: String,
+    text: String,
+    stage: Stage,
+    files: Vec<FileHit>,
+    found: Vec<(FileHit, Snippet)>,
+}
+
 /// Dòng phải giữ nguyên lựa chọn sau khi làm mới danh sách.
 enum Keep {
     File(Vec<u8>),
-    /// Thứ tự trong các lời mời.
-    Offer(usize),
+    /// Thứ tự trong các dòng đứng dưới file.
+    Below(usize),
 }
 
 pub struct View {
     utc_offset: i32,
     /// Nơi tìm nội dung khi không gõ `path:`.
     folders: Vec<String>,
+    scope: Scope,
+    /// Chữ trong ô nhập.
     text: String,
+    /// Câu tìm đầy đủ, gồm cả bộ lọc của mục đang chọn.
+    query: String,
     mode: Mode,
     /// Dấu thập phân của Windows, dùng khi sao chép số.
     decimal: char,
@@ -229,6 +317,8 @@ pub struct View {
     cards: Vec<Card>,
     /// Từ chờ tra.
     lookup: Option<String>,
+    /// Nghĩa của chữ đang gõ khi tìm mọi thứ.
+    meaning: Option<Card>,
     /// Số của truy vấn mới nhất. Câu trả lời mang số khác bị bỏ qua.
     latest: u32,
     waiting: bool,
@@ -245,9 +335,14 @@ pub struct View {
     updating: bool,
     drives: Vec<DriveStatus>,
     selected: usize,
+    /// Người dùng đã tự chọn dòng từ lúc gõ. Chưa chọn thì dòng đầu tiên luôn được chọn.
+    chose: bool,
     top: usize,
     notice: Option<String>,
     content: Option<Content>,
+    /// Có tự tìm trong nội dung khi tìm mọi thứ không.
+    looks_inside: bool,
+    inside: Option<Inside>,
     /// Các lời mời ở cuối danh sách.
     offers: Vec<Card>,
     history: History,
@@ -267,7 +362,9 @@ impl View {
         Self {
             utc_offset,
             folders,
+            scope: Scope::All,
             text: String::new(),
+            query: String::new(),
             mode: Mode::Files,
             decimal: ',',
             engine: Engine::Google,
@@ -276,6 +373,7 @@ impl View {
             suggested: Vec::new(),
             cards: Vec::new(),
             lookup: None,
+            meaning: None,
             latest: 0,
             waiting: false,
             enter: None,
@@ -288,9 +386,12 @@ impl View {
             updating: false,
             drives: Vec::new(),
             selected: 0,
+            chose: false,
             top: 0,
             notice: None,
             content: None,
+            looks_inside: false,
+            inside: None,
             offers: Vec::new(),
             history: History::default(),
             history_changed: false,
@@ -310,15 +411,20 @@ impl View {
         let files = self.hits.iter().enumerate().map(|(i, h)| Line::File(h, snippets.get(i)));
         let apps = self.found_apps.iter().map(|i| Line::App(&self.apps[*i]));
         let cards = self.cards.iter().map(Line::Card);
+        let inside = self.inside.iter().flat_map(|c| &c.found).map(|(h, s)| Line::File(h, Some(s)));
         let offers = self.offers.iter().map(Line::Offer);
         // Đang xem lịch sử thì ô nhập trống, nên các phần khác đều trống.
-        self.past.iter().flatten().map(Line::Past).chain(cards).chain(apps).chain(files).chain(offers)
+        self.past.iter().flatten().map(Line::Past).chain(cards).chain(apps).chain(files).chain(inside).chain(offers)
     }
 
     /// Số dòng trong danh sách.
     pub fn len(&self) -> usize {
         let past = self.past.as_ref().map_or(0, Vec::len);
-        past + self.lead() + self.hits.len() + self.offers.len()
+        past + self.lead() + self.hits.len() + self.found_inside() + self.offers.len()
+    }
+
+    fn found_inside(&self) -> usize {
+        self.inside.as_ref().map_or(0, |c| c.found.len())
     }
 
     /// Số dòng đứng trên file. Chúng có ngay khi gõ, không chờ dịch vụ.
@@ -330,8 +436,50 @@ impl View {
         self.len() == 0
     }
 
+    /// Chữ trong ô nhập.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Mục cần tô sáng. Gõ thẳng `td `, `g `, `nd:` cũng làm sáng đúng mục.
+    pub fn scope(&self) -> Scope {
+        match &self.mode {
+            Mode::Web(_) => Scope::Web,
+            Mode::Dictionary(_) => Scope::Dictionary,
+            _ if self.content.is_some() => Scope::Inside,
+            _ => self.scope,
+        }
+    }
+
+    /// Mục đã chọn bằng nút, không kể mục suy ra từ chữ đã gõ.
+    pub fn chosen_scope(&self) -> Scope {
+        self.scope
+    }
+
+    /// Mục cách mục đang chọn `by` nút, đi vòng.
+    pub fn next_scope(&self, by: isize) -> Scope {
+        let at = Scope::ALL.iter().position(|s| *s == self.scope()).unwrap_or(0) as isize;
+        Scope::ALL[(at + by).rem_euclid(Scope::ALL.len() as isize) as usize]
+    }
+
+    /// Chuyển sang `scope` với chữ `text`. Trả về truy vấn cần gửi.
+    pub fn look(&mut self, scope: Scope, text: &str) -> Option<Request> {
+        self.scope = scope;
+        self.change(text)
+    }
+
+    /// Chữ sau khi chọn một bộ lọc từ menu, và mục để dùng nó. `None`: bỏ hết bộ lọc.
+    pub fn filtered(&self, filter: Option<&str>) -> (Scope, String) {
+        let scope = match self.scope() {
+            // Ở các mục này bộ lọc không có nghĩa.
+            Scope::Apps | Scope::Dictionary | Scope::Web => Scope::All,
+            _ => self.scope,
+        };
+        let text = match filter {
+            Some(f) => with_filter(&self.text, f),
+            None => ["ngay:", "size:", "ext:", "path:"].iter().fold(self.text.clone(), |t, f| with_filter(&t, f)),
+        };
+        (scope, text)
     }
 
     pub fn selected(&self) -> usize {
@@ -360,21 +508,29 @@ impl View {
 
     fn find_apps(&mut self) {
         let boost = |a: &App| self.history.boost(&a.path, self.now);
-        self.found_apps = apps::find(&self.apps, &self.text, boost);
+        self.found_apps = match self.scope {
+            Scope::All => apps::find(&self.apps, &self.query, apps::SHOWN, boost),
+            Scope::Apps if self.query.trim().is_empty() => apps::all(&self.apps),
+            Scope::Apps => apps::find(&self.apps, &self.query, usize::from(LIMIT), boost),
+            _ => Vec::new(),
+        };
     }
 
     /// Lời mời ở cuối danh sách, theo những gì đang biết.
     fn make_offers(&mut self) {
         self.offers.clear();
-        if self.mode != Mode::Files || self.text.trim().is_empty() || self.content.is_some() {
+        if self.mode != Mode::Files || self.query.trim().is_empty() || self.content.is_some() {
             return;
         }
         if !self.connected {
             self.offers.push(Card::offer(Symbol::Search, START_SERVICE.into(), Action::StartService));
         }
-        self.offers.extend(content_offer(&self.text).filter(|_| self.connected));
-        if is_plain(&self.text) {
-            self.offers.push(self.web_offer(self.text.trim()));
+        self.offers.extend(
+            content_offer(&self.query).filter(|_| self.connected && self.scope == Scope::All && self.inside.is_none()),
+        );
+        self.offers.extend(self.meaning.clone());
+        if is_plain(&self.query) {
+            self.offers.push(self.web_offer(self.query.trim()));
             self.offer_suggestions();
         }
     }
@@ -409,11 +565,11 @@ impl View {
     }
 
     fn ask(&mut self) -> Option<Request> {
-        if self.text.trim().is_empty() || !self.connected {
+        if self.query.trim().is_empty() || !self.connected {
             return None;
         }
         self.waiting = true;
-        let body = Ask::Search { limit: LIMIT, utc_offset: self.utc_offset, text: self.text.clone() };
+        let body = Ask::Search { limit: LIMIT, utc_offset: self.utc_offset, text: self.query.clone() };
         Some(Request { id: self.latest, body })
     }
 
@@ -425,10 +581,13 @@ impl View {
 
     /// Chữ trong ô nhập vừa đổi. Trả về truy vấn cần gửi.
     pub fn typed(&mut self, text: &str) -> Option<Request> {
-        if text == self.text {
-            return None;
-        }
-        text.clone_into(&mut self.text);
+        if text == self.text { None } else { self.change(text) }
+    }
+
+    fn change(&mut self, typed: &str) -> Option<Request> {
+        typed.clone_into(&mut self.text);
+        self.query = self.scope.query(typed);
+        let text = &self.query.clone();
         self.notice = None;
         self.enter = None;
         self.keep = None;
@@ -437,11 +596,24 @@ impl View {
         self.find_apps();
         (self.selected, self.top) = (0, 0);
         self.lookup = None;
+        self.meaning = None;
+        self.inside = None;
+        self.chose = false;
         self.typed = self.latest;
         self.suggested.clear();
-        let before = std::mem::replace(&mut self.mode, Mode::of(text));
+        let before = std::mem::replace(&mut self.mode, Mode::of(self.scope, text));
         match self.mode.clone() {
-            Mode::Files => self.cards = self.figures(),
+            Mode::Files => {
+                self.cards = self.figures();
+                if self.scope == Scope::All {
+                    self.look_everywhere();
+                }
+            }
+            Mode::Apps => {
+                self.cards.clear();
+                self.clear();
+                return None;
+            }
             Mode::Web(q) => {
                 self.cards.clear();
                 // Gợi ý đang hiện được giữ đến khi có gợi ý mới, để danh sách không giật theo từng phím.
@@ -482,6 +654,69 @@ impl View {
         self.ask()
     }
 
+    // ----- Tìm mọi thứ -----
+
+    /// Bật hoặc tắt việc tự tìm trong nội dung file khi đang tìm mọi thứ.
+    pub fn look_inside(&mut self, on: bool) {
+        self.looks_inside = on;
+    }
+
+    /// Ngoài tên file và ứng dụng: chuẩn bị tra từ điển và tìm trong nội dung.
+    fn look_everywhere(&mut self) {
+        let text = self.query.trim();
+        if text.chars().count() >= 2 && is_plain(text) && self.cards.is_empty() {
+            self.lookup = Some(text.to_owned());
+        }
+        if !self.looks_inside {
+            return;
+        }
+        let Some(query) = as_content_search(text) else { return };
+        let Some(Ok(Content { text, .. })) = content_of(&query) else { return };
+        if text.chars().count() >= MIN_INSIDE {
+            let (files, found) = (Vec::new(), Vec::new());
+            self.inside = Some(Inside { id: 0, query, text, stage: Stage::Typing, files, found });
+        }
+    }
+
+    /// Đang chờ người dùng ngừng gõ để tìm trong nội dung. Xem [`Self::start_inside`].
+    pub fn wants_inside(&self) -> bool {
+        self.inside.as_ref().is_some_and(|c| c.stage == Stage::Typing)
+    }
+
+    /// `None` nếu chưa bắt đầu được vì còn chờ kết quả tìm tên; hãy gọi lại sau.
+    pub fn start_inside(&mut self) -> Option<Request> {
+        if self.waiting || !self.connected || !self.wants_inside() {
+            return None;
+        }
+        self.renumber();
+        let c = self.inside.as_mut()?;
+        (c.id, c.stage) = (self.latest, Stage::Listing);
+        let body = Ask::Content { utc_offset: self.utc_offset, text: c.query.clone(), folders: self.folders.clone() };
+        Some(Request { id: c.id, body })
+    }
+
+    fn progress_inside(&mut self, p: Progress) {
+        let below = self.selected.checked_sub(self.lead() + self.hits.len() + self.found_inside());
+        let hits = &self.hits;
+        let Some(c) = &mut self.inside else { return };
+        let before = c.found.len();
+        // File đã có vì khớp tên thì không nêu lại.
+        c.found.extend(p.found.into_iter().filter(|(h, _)| hits.iter().all(|x| x.path != h.path)));
+        if p.done {
+            c.stage = Stage::Done;
+        }
+        let new = c.found.len() - before;
+        if self.chose && below.is_some() && !self.offers.is_empty() {
+            self.selected += new;
+            self.follow_selection();
+        }
+        if let Some(Keep::Below(i)) = &mut self.keep
+            && *i >= before
+        {
+            *i += new;
+        }
+    }
+
     // ----- Phép tính, từ điển, web -----
 
     pub fn set_decimal(&mut self, mark: char) {
@@ -493,7 +728,7 @@ impl View {
     }
 
     fn figures(&self) -> Vec<Card> {
-        let figure = convert(&self.text).or_else(|| calculate(&self.text));
+        let figure = convert(&self.query).or_else(|| calculate(&self.query));
         let card = |f: qc_core::number::Figure| {
             let copy = |n: String| Action::Copy(n.replace(',', &self.decimal.to_string()));
             Card { symbol: Symbol::Calculator, main: f.main, note: f.note, action: f.copy.map_or(Action::None, copy) }
@@ -503,12 +738,16 @@ impl View {
 
     /// Từ cần tra và số của lượt tra, trả về đúng một lần.
     pub fn take_lookup(&mut self) -> Option<(u32, String)> {
-        Some((self.latest, self.lookup.take()?))
+        Some((self.typed, self.lookup.take()?))
     }
 
     /// Các mục tìm được; `None` nếu không có file từ điển.
     pub fn words(&mut self, id: u32, found: Option<Vec<Entry>>) -> Action {
-        if id != self.latest || !matches!(self.mode, Mode::Dictionary(_)) {
+        if id != self.typed {
+            return Action::None;
+        }
+        if self.mode == Mode::Files {
+            self.set_meaning(&found.unwrap_or_default());
             return Action::None;
         }
         self.waiting = false;
@@ -523,6 +762,32 @@ impl View {
         self.enter.take().map_or(Action::None, |how| self.enter(how))
     }
 
+    /// Nghĩa của chữ đang gõ, thành một dòng dưới các file.
+    fn set_meaning(&mut self, found: &[Entry]) {
+        let entry = found.iter().find(|e| e.fit == Fit::Exact);
+        let Some(entry) = entry.or_else(|| found.iter().find(|e| e.fit == Fit::Accents)) else { return };
+        let senses = entry.senses.iter().filter(|s| s.phrase.is_empty() && !s.meaning.is_empty());
+        let meanings: Vec<&str> = senses.take(4).map(|s| s.meaning.as_str()).collect();
+        if meanings.is_empty() {
+            return;
+        }
+        let below = self.selected >= self.lead() + self.hits.len() + self.found_inside() && !self.offers.is_empty();
+        self.meaning = Some(Card {
+            symbol: Symbol::Dictionary,
+            main: format!("{}: {}", entry.word, meanings.join("; ")),
+            note: "Từ điển   Enter: xem đủ nghĩa".into(),
+            action: Action::Look(Scope::Dictionary, entry.word.clone()),
+        });
+        if self.total.is_some() || !self.connected {
+            let before = self.offers.len();
+            self.make_offers();
+            if self.chose && below {
+                self.selected += self.offers.len() - before;
+                self.follow_selection();
+            }
+        }
+    }
+
     /// Hỏi gợi ý cho mọi chữ đang gõ, không chỉ sau `g `.
     pub fn suggest_always(&mut self, on: bool) {
         self.suggests = on;
@@ -532,7 +797,7 @@ impl View {
     pub fn wants_suggestions(&self) -> Option<(u32, Engine, String)> {
         let text = match &self.mode {
             Mode::Web(q) => q,
-            Mode::Files if self.suggests && self.cards.is_empty() && is_plain(&self.text) => self.text.trim(),
+            Mode::Files if self.suggests && self.cards.is_empty() && is_plain(&self.query) => self.query.trim(),
             _ => return None,
         };
         let least = if self.mode == Mode::Files { 2 } else { 1 };
@@ -545,7 +810,7 @@ impl View {
         if id != self.typed {
             return;
         }
-        let typed = accent_form(if let Mode::Web(q) = &self.mode { q } else { self.text.trim() });
+        let typed = accent_form(if let Mode::Web(q) = &self.mode { q } else { self.query.trim() });
         self.suggested = list.into_iter().filter(|t| accent_form(t) != typed).take(ROWS - 1).collect();
         if matches!(self.mode, Mode::Web(_)) {
             self.offers.truncate(1);
@@ -576,18 +841,27 @@ impl View {
         let content = self.content.as_mut().filter(|c| self.connected && c.stage == Stage::Typing)?;
         content.stage = Stage::Listing;
         self.waiting = true;
-        let body = Ask::Content { utc_offset: self.utc_offset, text: self.text.clone(), folders: self.folders.clone() };
+        let body =
+            Ask::Content { utc_offset: self.utc_offset, text: self.query.clone(), folders: self.folders.clone() };
         Some(Request { id: self.latest, body })
     }
 
     /// Các file cần đọc, trả về đúng một lần khi danh sách đã đủ.
     pub fn take_job(&mut self) -> Option<Job> {
+        if let Some(c) = self.inside.as_mut().filter(|c| c.stage == Stage::Reading && !c.files.is_empty()) {
+            let files = std::mem::take(&mut c.files);
+            return Some(Job { id: c.id, needle: Needle::new(&c.text)?, files, most: MAX_INSIDE });
+        }
         let c = self.content.as_mut().filter(|c| c.stage == Stage::Reading && !c.files.is_empty())?;
-        Some(Job { id: self.latest, needle: Needle::new(&c.text)?, files: std::mem::take(&mut c.files) })
+        let files = std::mem::take(&mut c.files);
+        Some(Job { id: self.latest, needle: Needle::new(&c.text)?, files, most: MAX_FOUND })
     }
 
     /// Tin mới từ việc đọc file. Kết quả được thêm vào cuối nên dòng đang chọn không đổi.
     pub fn progress(&mut self, id: u32, p: Progress) {
+        if self.inside.as_ref().is_some_and(|c| c.id == id && c.stage == Stage::Reading) {
+            return self.progress_inside(p);
+        }
         let Some(c) = self.content.as_mut().filter(|c| id == self.latest && c.stage == Stage::Reading) else { return };
         (c.checked, c.skipped) = (p.checked, p.skipped);
         for (hit, snippet) in p.found {
@@ -602,6 +876,10 @@ impl View {
     /// Cửa sổ ẩn: thôi tìm trong nội dung (giữ những gì đã thấy) và thôi xem lịch sử.
     pub fn stop(&mut self) {
         self.leave_history();
+        if let Some(c) = &mut self.inside {
+            c.stage = Stage::Done;
+            c.files = Vec::new();
+        }
         if let Some(c) = self.content.as_mut().filter(|c| c.stage != Stage::Done) {
             c.stage = Stage::Stopped;
             c.files = Vec::new();
@@ -611,13 +889,17 @@ impl View {
 
     /// Hỏi lại chữ đang có, giữ mục đang chọn.
     pub fn refresh(&mut self) -> Option<Request> {
-        if self.mode != Mode::Files || content_of(&self.text).is_some() {
+        if self.mode != Mode::Files || content_of(&self.query).is_some() {
+            return None;
+        }
+        // Dịch vụ bỏ lượt lấy danh sách file đang làm nếu nhận câu hỏi mới. Lần sau sẽ hỏi.
+        if self.inside.as_ref().is_some_and(|c| c.stage == Stage::Listing) {
             return None;
         }
         // Đang chọn phần trên file thì câu trả lời không làm đổi phần đó.
         self.keep = self.selected.checked_sub(self.lead()).and_then(|i| match self.hits.get(i) {
             Some(h) => Some(Keep::File(h.path.clone())),
-            None => (!self.offers.is_empty()).then(|| Keep::Offer(i - self.hits.len())),
+            None => (self.found_inside() + self.offers.len() > 0).then(|| Keep::Below(i - self.hits.len())),
         });
         self.renumber();
         self.ask()
@@ -626,6 +908,18 @@ impl View {
     pub fn answer(&mut self, response: Response) -> Action {
         if let Answer::Status(drives) = response.body {
             self.drives = drives;
+            return Action::None;
+        }
+        if let Some(c) = self.inside.as_mut().filter(|c| c.id == response.id && c.stage == Stage::Listing) {
+            match response.body {
+                Answer::Candidates { more, files, .. } => {
+                    c.files.extend(files);
+                    if !more {
+                        c.stage = if c.files.is_empty() { Stage::Done } else { Stage::Reading };
+                    }
+                }
+                _ => c.stage = Stage::Done,
+            }
             return Action::None;
         }
         if response.id != self.latest || !self.waiting {
@@ -654,7 +948,7 @@ impl View {
                     Some(Keep::File(path)) => {
                         self.lead() + hits.iter().position(|h| h.path == path).unwrap_or_default()
                     }
-                    Some(Keep::Offer(i)) => self.lead() + hits.len() + i,
+                    Some(Keep::Below(i)) => self.lead() + hits.len() + i,
                     None => first,
                 };
                 (self.total, self.updating, self.hits) = (Some(total), updating, hits);
@@ -677,7 +971,7 @@ impl View {
         }
         self.offers.clear();
         self.selected = self.selected.min(self.len().saturating_sub(1));
-        if let Some(Ok(c)) = content_of(&self.text) {
+        if let Some(Ok(c)) = content_of(&self.query) {
             self.renumber();
             self.clear();
             self.content = Some(c);
@@ -693,6 +987,11 @@ impl View {
             return;
         }
         self.enter = None;
+        if self.inside.is_some() {
+            self.inside = None;
+            self.look_everywhere();
+            self.lookup = None;
+        }
         self.clear();
         self.make_offers();
     }
@@ -730,7 +1029,7 @@ impl View {
             Some(Line::App(a)) => Item { path: a.path.clone(), app: Some(a.name.clone()), is_dir: false },
             Some(Line::File(h, _)) => Item { path: h.path.clone(), app: None, is_dir: h.is_dir },
             Some(Line::Past(Past::Opened(item, _))) => item.clone(),
-            Some(Line::Past(Past::Query(text))) => return Action::Type(text.clone()),
+            Some(Line::Past(Past::Query(text))) => return Action::Look(Scope::All, text.clone()),
             Some(Line::Offer(c) | Line::Card(c)) => return c.action.clone(),
             None => return Action::None,
         };
@@ -740,7 +1039,7 @@ impl View {
             How::Folder => Action::Reveal(path),
             How::Admin => Action::RunAsAdmin(path),
         };
-        self.opening.push((action.clone(), self.text.clone(), item));
+        self.opening.push((action.clone(), self.query.clone(), item));
         action
     }
 
@@ -783,7 +1082,7 @@ impl View {
 
     /// Phím ↑ khi ô nhập trống: xem lại lịch sử. `false` nếu phím này chỉ để di chuyển.
     pub fn recall(&mut self) -> bool {
-        if !self.text.trim().is_empty() || self.past.is_some() {
+        if self.scope != Scope::All || !self.query.trim().is_empty() || self.past.is_some() {
             return false;
         }
         if self.history.is_empty() {
@@ -831,11 +1130,13 @@ impl View {
     }
 
     pub fn step(&mut self, by: isize) {
+        self.chose |= by != 0;
         self.selected = self.selected.saturating_add_signed(by).min(self.len().saturating_sub(1));
         self.follow_selection();
     }
 
     pub fn scroll(&mut self, by: isize) {
+        self.chose = true;
         self.top = self.top.saturating_add_signed(by).min(self.len().saturating_sub(ROWS));
         self.selected = self.selected.clamp(self.top, self.top + ROWS - 1).min(self.len().saturating_sub(1));
     }
@@ -844,6 +1145,7 @@ impl View {
     pub fn point(&mut self, row: usize) -> bool {
         let inside = row < ROWS && self.top + row < self.len();
         if inside {
+            self.chose = true;
             self.selected = self.top + row;
         }
         inside
@@ -869,7 +1171,15 @@ impl View {
             return format!("Lịch sử   Enter: mở hoặc tìm lại   Delete: xóa mục này   Esc: thoát{off}");
         }
         match &self.mode {
+            Mode::Files if self.scope == Scope::Inside && self.query.trim().is_empty() => {
+                return "Gõ chữ cần tìm bên trong file (Word, Excel, PowerPoint, PDF, txt...)".into();
+            }
             Mode::Files => {}
+            Mode::Apps if self.is_empty() => return "Không có ứng dụng nào".into(),
+            Mode::Apps => {
+                let n = count(self.found_apps.len() as u64);
+                return format!("{n} ứng dụng   Enter: mở   Ctrl+Shift+Enter: mở bằng quyền admin");
+            }
             Mode::Web(q) if q.is_empty() => return "Gõ điều cần tìm trên web".into(),
             Mode::Web(_) => return format!("Enter: mở bằng trình duyệt   Gợi ý lấy từ {}", self.engine.name()),
             Mode::Dictionary(word) if word.is_empty() => return "Gõ từ tiếng Anh hoặc tiếng Việt cần tra".into(),
@@ -896,13 +1206,25 @@ impl View {
             0 if copies => "Enter: chép kết quả".to_owned(),
             n if copies => format!("Enter: chép kết quả   {} file bên dưới", count(n)),
             0 if !self.found_apps.is_empty() => "Không có file nào   Enter: mở ứng dụng".to_owned(),
+            0 if self.found_inside() > 0 => "Không có tên file nào khớp".to_owned(),
             0 => "Không tìm thấy".to_owned(),
             n => format!("{} kết quả   Enter: mở   Ctrl+Enter: mở thư mục chứa", count(n)),
         };
+        out += &self.inside_note();
         if self.updating {
             out += &self.drive_note();
         }
         out
+    }
+
+    fn inside_note(&self) -> String {
+        let Some(c) = &self.inside else { return String::new() };
+        match (c.stage, c.found.len()) {
+            (Stage::Listing | Stage::Reading, 0) => "   Đang tìm bên trong file...".into(),
+            (_, 0) => String::new(),
+            (Stage::Done, n) if n >= MAX_INSIDE => format!("   Hơn {n} file có chữ này bên trong"),
+            (_, n) => format!("   {n} file có chữ này bên trong"),
+        }
     }
 
     fn drive_note(&self) -> String {
@@ -927,14 +1249,14 @@ fn content_of(text: &str) -> Option<Result<Content, String>> {
     let words = query.content.take()?;
     Some(match Needle::new(&words) {
         Some(_) => Ok(Content::new(words, &query)),
-        None => Err(format!("Gõ ít nhất {MIN_CONTENT} chữ sau nd:")),
+        None => Err(format!("Gõ ít nhất {MIN_CONTENT} chữ để tìm bên trong file")),
     })
 }
 
 fn content_offer(text: &str) -> Option<Card> {
-    let search = as_content_search(text)?;
-    let words = content_of(&search)?.ok()?.text;
-    Some(Card::offer(Symbol::Search, format!("Tìm “{words}” trong nội dung file"), Action::Type(search)))
+    let words = content_of(&as_content_search(text)?)?.ok()?.text;
+    let action = Action::Look(Scope::Inside, text.trim().to_owned());
+    Some(Card::offer(Symbol::Search, format!("Tìm “{words}” trong nội dung file"), action))
 }
 
 /// Chỉ có chữ, không có bộ lọc hay phép loại trừ, nên có nghĩa khi tìm trên web.
@@ -954,7 +1276,7 @@ fn cards_of(found: Vec<Entry>) -> Vec<Card> {
     for e in &found {
         if !open(e) {
             let meanings: Vec<&str> = e.senses.iter().take(3).map(|s| s.meaning.as_str()).collect();
-            let action = Action::Type(format!("td {}", e.word));
+            let action = Action::Look(Scope::Dictionary, e.word.clone());
             cards.push(Card { symbol: Symbol::Search, main: e.word.clone(), note: meanings.join("; "), action });
             continue;
         }
@@ -962,8 +1284,11 @@ fn cards_of(found: Vec<Entry>) -> Vec<Card> {
             let word = if i == 0 { format!("{} {}", e.word, e.sound) } else { String::new() };
             let parts = [word.trim(), &s.kind, &s.phrase, &s.example];
             let note = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
-            let action =
-                if s.see.is_empty() { Action::Copy(s.meaning.clone()) } else { Action::Type(format!("td {}", s.see)) };
+            let action = if s.see.is_empty() {
+                Action::Copy(s.meaning.clone())
+            } else {
+                Action::Look(Scope::Dictionary, s.see.clone())
+            };
             cards.push(Card { symbol: Symbol::Dictionary, main: s.meaning.clone(), note, action });
         }
     }

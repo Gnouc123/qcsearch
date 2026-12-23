@@ -13,6 +13,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      - name: Đặt hình nền, để ảnh chụp cho thấy nền mờ
+        shell: pwsh
+        run: |
+          Add-Type -Name Desktop -Namespace Win -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);'
+          [Win.Desktop]::SystemParametersInfo(20, 0, 'C:\Windows\Web\Wallpaper\Windows\img0.jpg', 3)
+          Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0 -Type DWord
       - run: cargo test
       - name: Mở thư mục và ứng dụng thật
         run: cargo test -p qc-ui --test open --test start_menu -- --ignored --nocapture --test-threads 1

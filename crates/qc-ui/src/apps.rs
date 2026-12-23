@@ -6,8 +6,8 @@ use unicode_normalization::UnicodeNormalization;
 
 /// Mỗi ứng dụng có đường dẫn dạng `shell:AppsFolder\mã`, hoặc là một shortcut trong Start Menu.
 pub const APPS_FOLDER: &str = r"shell:AppsFolder\";
-/// Số ứng dụng hiện cùng lúc. Phần còn lại của cửa sổ dành cho file.
-const SHOWN: usize = 4;
+/// Số ứng dụng hiện cùng lúc khi tìm mọi thứ. Phần còn lại của cửa sổ dành cho file.
+pub const SHOWN: usize = 4;
 const TIER: i32 = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,8 +77,8 @@ fn words(name: &str) -> Vec<String> {
     out
 }
 
-/// Vị trí các ứng dụng khớp nhất, tốt nhất trước. Chỉ tìm khi `text` là chữ thường, không có bộ lọc.
-pub fn find(apps: &[App], text: &str, boost: impl Fn(&App) -> u16) -> Vec<usize> {
+/// Vị trí các ứng dụng khớp nhất, tối đa `most`, tốt nhất trước. Chỉ tìm khi `text` là chữ thường, không có bộ lọc.
+pub fn find(apps: &[App], text: &str, most: usize, boost: impl Fn(&App) -> u16) -> Vec<usize> {
     let Some(terms) = plain_words(text) else { return Vec::new() };
     let folds: Vec<String> = terms.iter().map(|t| t.fold.chars().filter(|c| c.is_alphanumeric()).collect()).collect();
     if folds.is_empty() || folds.iter().any(String::is_empty) {
@@ -92,8 +92,15 @@ pub fn find(apps: &[App], text: &str, boost: impl Fn(&App) -> u16) -> Vec<usize>
         .filter(|(_, i)| accents.iter().all(|a| a.is_in(&apps[*i].name)))
         .collect();
     found.sort_by_key(|(score, _)| -score);
-    found.truncate(SHOWN);
+    found.truncate(most);
     found.into_iter().map(|(_, i)| i).collect()
+}
+
+/// Vị trí mọi ứng dụng, xếp theo tên.
+pub fn all(apps: &[App]) -> Vec<usize> {
+    let mut list: Vec<usize> = (0..apps.len()).collect();
+    list.sort_by(|a, b| apps[*a].joined.cmp(&apps[*b].joined));
+    list
 }
 
 fn plain_words(text: &str) -> Option<Vec<TextTerm>> {

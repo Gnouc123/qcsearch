@@ -52,9 +52,9 @@ struct Tally {
     told: Instant,
 }
 
-/// Chạy cho đến khi hết file, đủ kết quả, hoặc bị hủy. Bị hủy thì không báo gì thêm.
+/// Chạy cho đến khi hết file, đủ `most` kết quả, hoặc bị hủy. Bị hủy thì không báo gì thêm.
 /// `report` luôn được gọi lần lượt, không bao giờ cùng lúc.
-pub fn scan(files: &[FileHit], needle: &Needle, ticket: &Ticket, report: &(dyn Fn(Progress) + Sync)) {
+pub fn scan(files: &[FileHit], needle: &Needle, most: usize, ticket: &Ticket, report: &(dyn Fn(Progress) + Sync)) {
     let next = AtomicUsize::new(0);
     let tally = Mutex::new(Tally { checked: 0, skipped: Skipped::default(), found: 0, told: Instant::now() });
     let locked = || tally.lock().unwrap_or_else(|e| e.into_inner());
@@ -63,7 +63,7 @@ pub fn scan(files: &[FileHit], needle: &Needle, ticket: &Ticket, report: &(dyn F
         while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
             let outcome = look_in(file, needle, ticket);
             let mut t = locked();
-            if ticket.is_cancelled() || t.found >= MAX_FOUND {
+            if ticket.is_cancelled() || t.found >= most {
                 return;
             }
             t.checked += 1;

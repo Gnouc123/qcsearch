@@ -40,7 +40,6 @@ mod windows {
             class: setup::CLASS.into(),
             choices: settings::load(),
             save: Arc::new(settings::save),
-            tray: true,
             show: argument != Some("--startup"),
             folders: settings::usual_folders(),
             apps: start_menu::list,

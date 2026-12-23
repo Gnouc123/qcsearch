@@ -150,6 +150,12 @@ impl Window {
         unsafe { PostMessageW(self.item(id).expect("không có ô này"), BM_CLICK, 0, 0) };
     }
 
+    /// Bấm chuột trái ở điểm này của cửa sổ.
+    pub fn click_at(&self, x: isize, y: isize) {
+        // SAFETY: tin nhắn không mang con trỏ.
+        unsafe { PostMessageW(self.0, WM_LBUTTONUP, 0, y << 16 | x) };
+    }
+
     pub fn choose(&self, id: i32, index: usize) {
         // SAFETY: như trên.
         unsafe { SendMessageW(self.item(id).expect("không có ô này"), CB_SETCURSEL, index, 0) };

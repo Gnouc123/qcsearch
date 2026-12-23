@@ -25,6 +25,9 @@ use qc_ui::settings::Choices;
 use qc_ui::view::Action;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
+/// Chiều cao một dòng ở 96 DPI.
+const ROW: i32 = 48;
+
 /// Chỉ mục chỉ có `folder` và các file trong đó.
 fn catalog(folder: &Path, files: &[&str]) -> Catalog {
     let text = folder.to_str().unwrap();
@@ -68,7 +71,6 @@ fn words_inside_files_are_found_from_the_keyboard() {
         class: class.clone(),
         choices: Choices { hotkey: Hotkey::AltSpace, ..Choices::default() },
         save: Arc::new(|_| Ok(())),
-        tray: false,
         show: false,
         folders: vec![folder.to_str().unwrap().into()],
         apps: Vec::new,
@@ -91,22 +93,31 @@ fn words_inside_files_are_found_from_the_keyboard() {
             w.wait_visible(true);
             w.wait_focus();
         };
+        let expected = ["Biên bản.txt", "Hợp đồng.docx", "Ghi chú.txt"]
+            .map(|n| folder.join(n).to_str().unwrap().as_bytes().to_vec());
         open();
         let empty = w.height();
 
-        // Tìm theo tên không thấy gì: chỉ có lời mời tìm trong nội dung, rồi tìm trên web.
+        // Mục Tất cả: không có tên file nào khớp, nhưng ba file có chữ này bên trong tự hiện ra.
         write("số lô 42");
-        w.wait_height(|h| h > empty);
-        let offers = w.height();
-        save_picture(&w, "moi-tim-noi-dung");
+        w.wait_height(|h| h >= empty + 4 * ROW);
+        save_picture(&w, "tat-ca");
         press(&[VK_RETURN]);
-        assert!(w.eventually(|| w.text() == "nd:\"số lô 42\""), "{}", w.text());
-        w.wait_height(|h| h > offers);
+        let Action::Open(path) = next() else { panic!() };
+        assert!(expected.contains(&path));
+        w.wait_visible(false);
+
+        // Chọn mục Trong file bằng phím Tab; chữ trong ô nhập giữ nguyên.
+        open();
+        write("số lô 42");
+        for _ in 0..7 {
+            press(&[VK_TAB]);
+        }
+        w.wait_height(|h| h == empty + 3 * ROW);
+        assert_eq!(w.text(), "số lô 42");
         save_picture(&w, "noi-dung");
         press(&[VK_DOWN]);
         press(&[VK_CONTROL, VK_RETURN]);
-        let expected = ["Biên bản.txt", "Hợp đồng.docx", "Ghi chú.txt"]
-            .map(|n| folder.join(n).to_str().unwrap().as_bytes().to_vec());
         let Action::Reveal(path) = next() else { panic!() };
         assert!(expected.contains(&path));
         w.wait_visible(false);

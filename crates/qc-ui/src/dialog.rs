@@ -39,6 +39,9 @@ pub const EXCLUDED: i32 = 106;
 pub const ADD: i32 = 107;
 pub const REMOVE: i32 = 108;
 pub const STATUS: i32 = 109;
+pub const TRAY: i32 = 110;
+pub const INSIDE: i32 = 111;
+pub const BLUR: i32 = 112;
 /// Ô của ổ `C` là `DRIVE + 'C'`.
 pub const DRIVE: i32 = 200;
 
@@ -242,7 +245,12 @@ impl Dialog {
         name("Phím mở QCsearch", y);
         choose(HOTKEY, &Hotkey::ALL.map(Hotkey::name), position(&Hotkey::ALL, &c.hotkey), y);
         y += 36;
-        check("Tự chạy khi mở máy", STARTUP, c.startup, [MARGIN, y, inner, 20]);
+        check("Tự chạy khi mở máy", STARTUP, c.startup, [MARGIN, y, half, 20]);
+        check("Nền mờ", BLUR, c.blur, [half + MARGIN, y, 200, 20]);
+        y += 24;
+        check("Hiện biểu tượng cạnh đồng hồ", TRAY, c.tray, [MARGIN, y, inner, 20]);
+        y += 24;
+        check("Mục Tất cả: tìm luôn chữ bên trong file", INSIDE, c.inside, [MARGIN, y, inner, 20]);
         y += 34;
 
         label("Ổ được tìm", y);
@@ -319,6 +327,9 @@ impl Dialog {
             engine: Engine::ALL.get(chosen(ENGINE)).copied().unwrap_or(form.choices.engine),
             suggest: on(SUGGEST),
             history: on(HISTORY),
+            tray: on(TRAY),
+            inside: on(INSIDE),
+            blur: on(BLUR),
         };
         if !form.drives.is_empty() {
             let known = form.drives.clone();
@@ -423,7 +434,10 @@ impl Dialog {
     }
 
     fn add_folder(&self) {
-        let Some(folder) = pick_folder(self.window.get()) else { return };
+        let Some(folder) = pick_folder(self.window.get(), "Chọn thư mục không muốn thấy trong kết quả")
+        else {
+            return;
+        };
         let count = usize::try_from(self.send(EXCLUDED, LB_GETCOUNT, 0, 0)).unwrap_or(0);
         if (0..count).any(|i| list_text(self.item(EXCLUDED), i).eq_ignore_ascii_case(&folder)) {
             return;
@@ -441,9 +455,9 @@ fn position<T: PartialEq>(all: &[T], one: &T) -> usize {
 }
 
 /// Hộp chọn thư mục của Windows. `None` nếu bấm Hủy hoặc chọn nơi không phải thư mục trên ổ đĩa.
-fn pick_folder(owner: HWND) -> Option<String> {
+pub fn pick_folder(owner: HWND, title: &str) -> Option<String> {
     let _com = Com::start();
-    let title = wide("Chọn thư mục không muốn thấy trong kết quả");
+    let title = wide(title);
     let info = BROWSEINFOW {
         hwndOwner: owner,
         lpszTitle: title.as_ptr(),

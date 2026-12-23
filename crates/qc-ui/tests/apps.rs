@@ -1,6 +1,6 @@
 //! Tìm ứng dụng theo tên.
 
-use qc_ui::apps::{App, find, without_repeats};
+use qc_ui::apps::{App, SHOWN, find, without_repeats};
 
 fn apps(names: &[&str]) -> Vec<App> {
     names.iter().map(|n| App::new((*n).into(), format!("shell:AppsFolder\\{n}").into())).collect()
@@ -8,7 +8,7 @@ fn apps(names: &[&str]) -> Vec<App> {
 
 fn found(names: &[&str], text: &str) -> Vec<String> {
     let all = apps(names);
-    find(&all, text, |_| 0).into_iter().map(|i| all[i].name.clone()).collect()
+    find(&all, text, SHOWN, |_| 0).into_iter().map(|i| all[i].name.clone()).collect()
 }
 
 const SOME: &[&str] = &[
@@ -60,7 +60,7 @@ fn the_closest_name_comes_first() {
 #[test]
 fn often_opened_apps_come_first_among_equals() {
     let all = apps(&["Word", "WordPad", "WordArt"]);
-    assert_eq!(find(&all, "wor", |a| if a.name == "WordPad" { 900 } else { 0 }), [1, 0, 2]);
+    assert_eq!(find(&all, "wor", SHOWN, |a| if a.name == "WordPad" { 900 } else { 0 }), [1, 0, 2]);
 }
 
 #[test]
