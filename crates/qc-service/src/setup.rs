@@ -177,11 +177,12 @@ impl Service {
         self.set(SERVICE_CONFIG_FAILURE_ACTIONS, &failure)
     }
 
-    fn start(&self) -> io::Result<()> {
+    /// `false` nếu Windows nói dịch vụ đang chạy sẵn.
+    fn start(&self) -> io::Result<bool> {
         // SAFETY: handle còn sống; không truyền tham số.
         match check(unsafe { StartServiceW(self.0, 0, null()) }) {
-            Err(e) if is_code(&e, ERROR_SERVICE_ALREADY_RUNNING) => Ok(()),
-            other => other,
+            Err(e) if is_code(&e, ERROR_SERVICE_ALREADY_RUNNING) => Ok(false),
+            other => other.map(|()| true),
         }
     }
 
@@ -321,7 +322,8 @@ pub fn install(user: &Sid) -> io::Result<()> {
     }
     let service = Service::configure(&manager, &format!("\"{}\" --service {}", to.display(), user.as_str()))?;
     service.harden()?;
-    service.start()
+    service.start()?;
+    Ok(())
 }
 
 /// Cần quyền admin. Trả về những gì chưa xóa được ngay, để báo cho người dùng.
@@ -361,10 +363,15 @@ pub fn uninstall() -> io::Result<Vec<String>> {
 
 /// Cần quyền admin.
 pub fn start() -> io::Result<()> {
-    match Service::open(&Service::manager()?)? {
-        Some(s) => s.start(),
-        None => Err(io::Error::from_raw_os_error(ERROR_SERVICE_DOES_NOT_EXIST as i32)),
+    let Some(service) = Service::open(&Service::manager()?)? else {
+        return Err(io::Error::from_raw_os_error(ERROR_SERVICE_DOES_NOT_EXIST as i32));
+    };
+    // Tiến trình vừa chết thì Windows còn tưởng dịch vụ đang chạy trong chốc lát, nên hỏi lại vài lần.
+    let started = Instant::now();
+    while !service.start()? && started.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(100));
     }
+    Ok(())
 }
 
 /// Chạy `program` với quyền admin (Windows sẽ hỏi) và chờ xong. Trả về mã kết thúc.
