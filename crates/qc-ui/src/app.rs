@@ -1,0 +1,783 @@
+//! Cửa sổ tìm, phím tắt và biểu tượng cạnh đồng hồ.
+#![allow(unsafe_code)]
+
+use std::cell::{Cell, RefCell};
+use std::io;
+use std::ptr::{null, null_mut};
+use std::sync::{Arc, mpsc};
+
+use qc_core::protocol::{Ask, Request};
+use qc_service::security::wide;
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, HDC, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, SetBkColor,
+    SetTextColor,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+use windows_sys::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT};
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::Shell::{
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, Frame, INPUT, Look, Row, WIDTH, row_at, scale};
+use crate::hotkey::Hotkey;
+use crate::icon::IconKey;
+use crate::icon_loader::{self, Icon};
+use crate::link::Link;
+use crate::lru::Lru;
+use crate::mail::{Event, Mailbox, WM_MAIL};
+use crate::view::{Action, ROWS, View};
+use crate::{settings, setup};
+
+/// Tên tin nhắn để tiến trình khác yêu cầu QCsearch hiện cửa sổ hoặc thoát.
+pub const SHOW: &str = "QCsearch.Show";
+pub const QUIT: &str = "QCsearch.Quit";
+
+const WM_TRAY: u32 = WM_APP + 2;
+const TIMER: usize = 1;
+/// Nhịp hỏi lại khi dịch vụ chưa chạy hoặc đang đọc ổ. Chỉ chạy khi cửa sổ đang hiện.
+const RETRY_MS: u32 = 1000;
+const ICONS: usize = 128;
+
+const MENU_OPEN: usize = 1;
+const MENU_STARTUP: usize = 2;
+const MENU_UNINSTALL: usize = 3;
+const MENU_QUIT: usize = 4;
+const MENU_HOTKEY: usize = 10;
+
+/// Làm việc người dùng chọn. Chạy trên luồng riêng.
+pub type Act = Arc<dyn Fn(&Action) -> io::Result<()> + Send + Sync>;
+
+pub struct Options {
+    /// Tên pipe của dịch vụ.
+    pub pipe: String,
+    pub class: String,
+    pub hotkey: Hotkey,
+    pub tray: bool,
+    /// Hiện cửa sổ ngay khi chạy.
+    pub show: bool,
+    pub act: Act,
+}
+
+struct Icons {
+    /// `None`: Windows không có icon cho mục này.
+    known: Lru<IconKey, Option<Icon>>,
+    wanted: Vec<IconKey>,
+    ask: mpsc::Sender<IconKey>,
+}
+
+impl Icons {
+    /// Icon đã có, hoặc icon chung trong lúc chờ.
+    fn get(&mut self, key: IconKey) -> Option<HICON> {
+        if let Some(icon) = self.known.get(&key) {
+            if let Some(icon) = icon {
+                return Some(icon.raw());
+            }
+        } else if !self.wanted.contains(&key) {
+            _ = self.ask.send(key.clone());
+            self.wanted.push(key);
+        }
+        self.known.get(&IconKey::Type(String::new()))?.as_ref().map(Icon::raw)
+    }
+}
+
+/// Không giữ `RefCell` khi gọi hàm Windows có thể gửi tin nhắn ngược lại cửa sổ này.
+struct App {
+    window: HWND,
+    edit: HWND,
+    edit_proc: WNDPROC,
+    view: RefCell<View>,
+    look: RefCell<Look>,
+    icons: RefCell<Icons>,
+    mail: Arc<Mailbox>,
+    link: Link,
+    act: Act,
+    hotkey: Cell<Hotkey>,
+    /// Ô nhập đã đổi nhưng chưa gửi truy vấn.
+    dirty: Cell<bool>,
+    /// Phần lẻ của con lăn chuột.
+    wheel: Cell<i32>,
+    /// Vị trí chuột lần trước, để bỏ qua tin nhắn di chuột khi chuột không hề động.
+    mouse: Cell<(i32, i32)>,
+    tray: bool,
+    show_message: u32,
+    quit_message: u32,
+    taskbar_message: u32,
+}
+
+/// Chạy cho đến khi người dùng thoát.
+pub fn run(options: Options) -> io::Result<()> {
+    // SAFETY: tham số rỗng nghĩa là chính chương trình này.
+    let instance = unsafe { GetModuleHandleW(null()) };
+    let window = create_window(instance, &options.class)?;
+    let edit = create_edit(instance, window)?;
+    let mail = Arc::new(Mailbox::new(window));
+    let ask = icon_loader::start(Arc::clone(&mail));
+    let message = |name: &str| {
+        // SAFETY: tên kết thúc bằng 0.
+        unsafe { RegisterWindowMessageW(wide(name).as_ptr()) }
+    };
+    let app = Box::new(App {
+        window,
+        edit,
+        // SAFETY: `edit` vừa tạo; `edit_proc` có đúng kiểu của thủ tục cửa sổ.
+        edit_proc: unsafe {
+            std::mem::transmute::<isize, WNDPROC>(SetWindowLongPtrW(
+                edit,
+                GWLP_WNDPROC,
+                edit_proc as *const () as isize,
+            ))
+        },
+        view: RefCell::new(View::new(utc_offset())),
+        look: RefCell::new(Look::new(96, settings::is_dark())),
+        icons: RefCell::new(Icons { known: Lru::new(ICONS), wanted: Vec::new(), ask }),
+        link: Link::new(options.pipe, Arc::clone(&mail)),
+        mail,
+        act: options.act,
+        hotkey: Cell::new(options.hotkey),
+        dirty: Cell::new(false),
+        wheel: Cell::new(0),
+        mouse: Cell::new((0, 0)),
+        tray: options.tray,
+        show_message: message(SHOW),
+        quit_message: message(QUIT),
+        taskbar_message: message("TaskbarCreated"),
+    });
+    // SAFETY: `app` sống đến cuối hàm; con trỏ được xóa khi cửa sổ bị hủy, trước lúc đó.
+    unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, (&raw const *app) as isize) };
+    app.start(options.show);
+
+    let mut m = MSG::default();
+    let failed = loop {
+        app.search_when_idle();
+        // SAFETY: `m` là nơi nhận.
+        match unsafe { GetMessageW(&mut m, null_mut(), 0, 0) } {
+            0 => break None,
+            -1 => break Some(io::Error::last_os_error()),
+            // SAFETY: `m` vừa được Windows điền.
+            _ => unsafe {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            },
+        }
+    };
+    if let Some(e) = failed {
+        // SAFETY: cửa sổ do luồng này tạo và chưa bị hủy.
+        unsafe { DestroyWindow(window) };
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn create_window(instance: HINSTANCE, class: &str) -> io::Result<HWND> {
+    let class = wide(class);
+    // SAFETY: các chuỗi kết thúc bằng 0; `window_proc` có đúng kiểu; giá trị trả về được kiểm tra.
+    unsafe {
+        let info = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DROPSHADOW,
+            lpfnWndProc: Some(window_proc),
+            hInstance: instance,
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            lpszClassName: class.as_ptr(),
+            ..Default::default()
+        };
+        if RegisterClassExW(&info) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let window = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            class.as_ptr(),
+            wide("QCsearch").as_ptr(),
+            WS_POPUP | WS_CLIPCHILDREN,
+            0,
+            0,
+            WIDTH,
+            draw::height(0),
+            null_mut(),
+            null_mut(),
+            instance,
+            null(),
+        );
+        if window.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // Bo góc trên Windows 11; Windows 10 bỏ qua.
+        let corner = DWMWCP_ROUND;
+        DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&raw const corner).cast(), 4);
+        Ok(window)
+    }
+}
+
+fn create_edit(instance: HINSTANCE, window: HWND) -> io::Result<HWND> {
+    let style = WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32;
+    // SAFETY: các chuỗi kết thúc bằng 0; giá trị trả về được kiểm tra.
+    unsafe {
+        let edit =
+            CreateWindowExW(0, wide("EDIT").as_ptr(), null(), style, 0, 0, 0, 0, window, null_mut(), instance, null());
+        if edit.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        SendMessageW(edit, EM_SETLIMITTEXT, 1000, 0);
+        SendMessageW(edit, EM_SETCUEBANNER, 1, wide("Tìm file, thư mục").as_ptr() as isize);
+        Ok(edit)
+    }
+}
+
+/// Chênh lệch với UTC, tính bằng giây.
+fn utc_offset() -> i32 {
+    let mut zone = TIME_ZONE_INFORMATION::default();
+    // SAFETY: `zone` là nơi nhận.
+    let season = unsafe { GetTimeZoneInformation(&mut zone) };
+    // 2: đang giờ mùa hè.
+    let extra = if season == 2 { zone.DaylightBias } else { zone.StandardBias };
+    -(zone.Bias + extra) * 60
+}
+
+fn is_down(key: u16) -> bool {
+    // SAFETY: không nhận con trỏ.
+    unsafe { GetKeyState(i32::from(key)) < 0 }
+}
+
+fn cursor() -> POINT {
+    let mut p = POINT::default();
+    // SAFETY: `p` là nơi nhận.
+    unsafe { GetCursorPos(&mut p) };
+    p
+}
+
+impl App {
+    fn start(&self, show: bool) {
+        self.link.connect();
+        self.restyle(96);
+        if self.tray {
+            self.add_tray_icon();
+        }
+        let taken = self.hotkey.get().register(self.window).is_err();
+        if show || taken {
+            self.show(true);
+        }
+        if taken {
+            let name = self.hotkey.get().name();
+            let text = format!(
+                "{name} đang bị phần mềm khác dùng. Bấm chuột phải vào biểu tượng QCsearch cạnh đồng hồ để đổi phím."
+            );
+            self.warn(&text);
+            self.view.borrow_mut().notice(text);
+            self.update();
+        }
+    }
+
+    // ----- Hiện, ẩn, sắp xếp -----
+
+    fn is_visible(&self) -> bool {
+        // SAFETY: cửa sổ còn sống cùng `self`.
+        unsafe { IsWindowVisible(self.window) != 0 }
+    }
+
+    /// Hiện ở màn hình đang có con trỏ. `fresh`: xóa chữ của lần trước.
+    fn show(&self, fresh: bool) {
+        if fresh {
+            // SAFETY: chuỗi rỗng kết thúc bằng 0.
+            unsafe { SetWindowTextW(self.edit, wide("").as_ptr()) };
+            self.read_text();
+        }
+        self.view.borrow_mut().forget_drives();
+        if !self.view.borrow().is_connected() {
+            self.link.connect();
+        }
+        let at = cursor();
+        self.mouse.set((at.x, at.y));
+        let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let (mut dpi, mut same) = (96, 0);
+        // SAFETY: các biến là nơi nhận, `monitor` khai đúng cỡ.
+        unsafe {
+            let handle = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+            GetMonitorInfoW(handle, &mut monitor);
+            GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+        }
+        self.restyle(dpi);
+        let work = monitor.rcWork;
+        let width = scale(WIDTH, dpi).min(work.right - work.left);
+        let tallest = scale(draw::height(ROWS), dpi);
+        let x = work.left + (work.right - work.left - width) / 2;
+        let y = (work.top + (work.bottom - work.top) / 4).min(work.bottom - tallest).max(work.top);
+        let height = scale(draw::height(self.view.borrow().hits().len()), dpi);
+        // SAFETY: các handle còn sống cùng `self`.
+        unsafe {
+            SetWindowPos(self.window, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
+            SetForegroundWindow(self.window);
+            SetFocus(self.edit);
+        }
+        self.update();
+    }
+
+    fn hide(&self) {
+        // SAFETY: cửa sổ còn sống cùng `self`.
+        unsafe {
+            KillTimer(self.window, TIMER);
+            ShowWindow(self.window, SW_HIDE);
+        }
+    }
+
+    fn toggle(&self) {
+        if self.is_visible() { self.hide() } else { self.show(true) }
+    }
+
+    /// Tạo lại font và màu cho `dpi`, đặt lại ô nhập.
+    fn restyle(&self, dpi: u32) {
+        let look = Look::new(dpi, settings::is_dark());
+        let font = look.input_font();
+        let old = self.look.replace(look);
+        let mut client = RECT::default();
+        // SAFETY: font mới sống cùng `self.look`; font cũ chỉ bị hủy sau khi ô nhập đã đổi sang font mới.
+        unsafe {
+            SendMessageW(self.edit, WM_SETFONT, font as usize, 1);
+            GetClientRect(self.window, &mut client);
+        }
+        drop(old);
+        self.place_edit(client.right, dpi);
+    }
+
+    fn place_edit(&self, width: i32, dpi: u32) {
+        let (left, height) = (scale(EDIT_LEFT, dpi), scale(EDIT_HEIGHT, dpi));
+        let top = (scale(INPUT, dpi) - height) / 2;
+        // SAFETY: ô nhập còn sống cùng `self`.
+        unsafe { MoveWindow(self.edit, left, top, (width - left - scale(16, dpi)).max(0), height, 1) };
+    }
+
+    /// Vẽ lại sau khi trạng thái đổi.
+    fn update(&self) {
+        if !self.is_visible() {
+            return;
+        }
+        let dpi = self.look.borrow().dpi;
+        let (hits, retry) = {
+            let v = self.view.borrow();
+            (v.hits().len(), !v.is_connected() || v.needs_refresh())
+        };
+        let mut r = RECT::default();
+        // SAFETY: cửa sổ còn sống cùng `self`; `r` là nơi nhận.
+        unsafe {
+            GetWindowRect(self.window, &mut r);
+            let height = scale(draw::height(hits), dpi);
+            if height != r.bottom - r.top {
+                let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+                SetWindowPos(self.window, null_mut(), 0, 0, r.right - r.left, height, keep);
+            }
+            InvalidateRect(self.window, null(), 0);
+            if retry {
+                SetTimer(self.window, TIMER, RETRY_MS, None);
+            } else {
+                KillTimer(self.window, TIMER);
+            }
+        }
+    }
+
+    fn paint(&self) {
+        let view = self.view.borrow();
+        let mut icons = self.icons.borrow_mut();
+        let rows = view.hits().iter().enumerate().skip(view.top()).take(ROWS).map(|(i, hit)| Row {
+            hit,
+            icon: icons.get(IconKey::of(hit)),
+            selected: i == view.selected(),
+        });
+        let frame = Frame { rows: rows.collect(), footer: view.footer(), utc_offset: view.utc_offset() };
+        draw::paint(self.window, &self.look.borrow(), &frame);
+    }
+
+    // ----- Tìm -----
+
+    /// Gộp các phím đang chờ thành một truy vấn: bộ gõ Telex gửi nhiều Backspace liền nhau.
+    fn search_when_idle(&self) {
+        if !self.dirty.get() {
+            return;
+        }
+        let mut m = MSG::default();
+        // SAFETY: `m` là nơi nhận; tin nhắn không bị lấy ra khỏi hàng đợi.
+        let more = unsafe { PeekMessageW(&mut m, null_mut(), WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) };
+        if more == 0 {
+            self.read_text();
+        }
+    }
+
+    /// Gửi truy vấn cho chữ đang có trong ô nhập, nếu nó đã đổi.
+    fn read_text(&self) {
+        self.dirty.set(false);
+        // SAFETY: bộ đệm dài hơn chữ một phần tử cho số 0 cuối, đúng như đã báo.
+        let text = unsafe {
+            let mut buf = vec![0u16; GetWindowTextLengthW(self.edit) as usize + 1];
+            let n = GetWindowTextW(self.edit, buf.as_mut_ptr(), buf.len() as i32);
+            String::from_utf16_lossy(&buf[..n as usize])
+        };
+        let request = self.view.borrow_mut().typed(&text);
+        self.send(request);
+        self.update();
+    }
+
+    fn send(&self, request: Option<Request>) {
+        if let Some(r) = request {
+            self.link.send(r);
+        }
+    }
+
+    fn read_mail(&self) {
+        for event in self.mail.take() {
+            match event {
+                Event::Connected => {
+                    let request = self.view.borrow_mut().connected();
+                    self.send(request);
+                }
+                Event::Lost => self.view.borrow_mut().disconnected(),
+                Event::Answer(r) => {
+                    let action = self.view.borrow_mut().answer(r);
+                    self.act(action);
+                }
+                Event::Icon(key, icon) => {
+                    let mut icons = self.icons.borrow_mut();
+                    icons.wanted.retain(|k| *k != key);
+                    icons.known.put(key, icon);
+                }
+                Event::Done(Action::StartService, Ok(())) => {
+                    self.link.connect();
+                    self.show(false);
+                }
+                Event::Done(_, Ok(())) => {}
+                Event::Done(action, Err(e)) => {
+                    let what = if action == Action::StartService {
+                        "Không khởi động được dịch vụ"
+                    } else {
+                        "Không mở được"
+                    };
+                    self.view.borrow_mut().notice(format!("{what}: {e}"));
+                    self.show(false);
+                }
+            }
+        }
+        self.update();
+    }
+
+    fn tick(&self) {
+        if !self.view.borrow().is_connected() {
+            self.link.connect();
+        } else if self.view.borrow().needs_refresh() {
+            let request = self.view.borrow_mut().refresh();
+            self.send(request);
+            self.send(Some(Request { id: 0, body: Ask::Status }));
+        }
+    }
+
+    fn act(&self, action: Action) {
+        if action == Action::None {
+            return;
+        }
+        // SAFETY: không nhận con trỏ. Phải gọi khi cửa sổ này còn ở trên cùng, để ứng dụng sắp mở được lên trước.
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        let (act, mail) = (Arc::clone(&self.act), Arc::clone(&self.mail));
+        std::thread::spawn(move || {
+            let result = act(&action);
+            mail.post(Event::Done(action, result));
+        });
+        self.hide();
+    }
+
+    // ----- Phím và chuột -----
+
+    /// `true` nếu phím đã được xử lý, không đưa vào ô nhập nữa.
+    fn key(&self, key: u16) -> bool {
+        let known = [VK_RETURN, VK_ESCAPE, VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT];
+        if !known.contains(&key) {
+            return false;
+        }
+        // Chữ gõ ngay trước phím này phải được tính.
+        if self.dirty.get() {
+            self.read_text();
+        }
+        let step = |by| self.view.borrow_mut().step(by);
+        match key {
+            VK_UP => step(-1),
+            VK_DOWN => step(1),
+            VK_PRIOR => step(-(ROWS as isize)),
+            VK_NEXT => step(ROWS as isize),
+            VK_RETURN => {
+                let action = self.view.borrow_mut().enter(is_down(VK_CONTROL));
+                return {
+                    self.act(action);
+                    true
+                };
+            }
+            // SAFETY: ô nhập còn sống; chuỗi rỗng kết thúc bằng 0.
+            _ => unsafe {
+                if GetWindowTextLengthW(self.edit) == 0 {
+                    self.hide();
+                } else {
+                    SetWindowTextW(self.edit, wide("").as_ptr());
+                    self.read_text();
+                }
+            },
+        }
+        self.update();
+        true
+    }
+
+    fn mouse_move(&self, y: i32) {
+        let p = cursor();
+        if self.mouse.replace((p.x, p.y)) == (p.x, p.y) {
+            return;
+        }
+        let Some(row) = row_at(y, self.look.borrow().dpi) else { return };
+        let moved = {
+            let mut v = self.view.borrow_mut();
+            let before = v.selected();
+            v.point(row) && v.selected() != before
+        };
+        if moved {
+            self.update();
+        }
+    }
+
+    fn click(&self, y: i32) {
+        let dpi = self.look.borrow().dpi;
+        if let Some(row) = row_at(y, dpi) {
+            let action = self.view.borrow_mut().click(row, is_down(VK_CONTROL));
+            self.act(action);
+        }
+    }
+
+    fn wheel(&self, delta: i32) {
+        const NOTCH: i32 = 120;
+        // Mỗi nấc cuộn 3 dòng.
+        let total = self.wheel.get() + delta * 3;
+        self.wheel.set(total % NOTCH);
+        self.view.borrow_mut().scroll(-(total / NOTCH) as isize);
+        self.update();
+    }
+
+    // ----- Biểu tượng cạnh đồng hồ -----
+
+    fn tray_data(&self) -> NOTIFYICONDATAW {
+        NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.window,
+            uID: 1,
+            uCallbackMessage: WM_TRAY,
+            ..Default::default()
+        }
+    }
+
+    fn add_tray_icon(&self) {
+        let mut data = self.tray_data();
+        data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        copy(&format!("QCsearch ({})", self.hotkey.get().name()), &mut data.szTip);
+        // SAFETY: `data` khai đúng cỡ. Icon số 1 nằm trong chính file chương trình.
+        unsafe {
+            data.hIcon = LoadIconW(GetModuleHandleW(null()), std::ptr::without_provenance(1));
+            if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
+                Shell_NotifyIconW(NIM_MODIFY, &data);
+            }
+        }
+    }
+
+    fn warn(&self, text: &str) {
+        if self.tray {
+            let mut data = self.tray_data();
+            data.uFlags = NIF_INFO;
+            data.dwInfoFlags = NIIF_WARNING;
+            copy("QCsearch", &mut data.szInfoTitle);
+            copy(text, &mut data.szInfo);
+            // SAFETY: `data` khai đúng cỡ.
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+        }
+    }
+
+    fn menu(&self) {
+        let at = cursor();
+        // SAFETY: các menu được tạo và hủy trong khối này; menu con bị hủy cùng menu cha; chuỗi kết thúc bằng 0.
+        let chosen = unsafe {
+            let (menu, keys) = (CreatePopupMenu(), CreatePopupMenu());
+            let add = |menu, flags, id, text: &str| AppendMenuW(menu, MF_STRING | flags, id, wide(text).as_ptr());
+            let checked = |on| if on { MF_CHECKED } else { 0 };
+            for h in Hotkey::ALL {
+                add(keys, checked(h == self.hotkey.get()), MENU_HOTKEY + h as usize, h.name());
+            }
+            let about = concat!("QCsearch ", env!("CARGO_PKG_VERSION"), " - ", env!("CARGO_PKG_AUTHORS"));
+            add(menu, MF_GRAYED, 0, about);
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            add(menu, 0, MENU_OPEN, "Mở");
+            add(menu, MF_POPUP, keys as usize, "Phím tắt");
+            add(menu, checked(settings::starts_with_windows()), MENU_STARTUP, "Tự chạy khi mở máy");
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            add(menu, 0, MENU_UNINSTALL, "Gỡ QCsearch...");
+            add(menu, 0, MENU_QUIT, "Thoát");
+            // Không có bước này thì menu không tự đóng khi bấm ra ngoài.
+            SetForegroundWindow(self.window);
+            let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
+            let chosen = TrackPopupMenu(menu, flags, at.x, at.y, 0, self.window, null());
+            DestroyMenu(menu);
+            chosen as usize
+        };
+        match chosen {
+            MENU_OPEN => self.show(true),
+            MENU_STARTUP => {
+                let result = if settings::starts_with_windows() {
+                    settings::start_with_windows(None)
+                } else {
+                    std::env::current_exe().and_then(|p| settings::start_with_windows(Some(&p)))
+                };
+                self.report(result);
+            }
+            MENU_UNINSTALL => match setup::uninstall() {
+                Ok(true) => self.quit(),
+                Ok(false) => {}
+                Err(e) => self.report(Err(e)),
+            },
+            MENU_QUIT => self.quit(),
+            n => {
+                if let Some(h) = n.checked_sub(MENU_HOTKEY).and_then(|n| Hotkey::from_u32(n as u32)) {
+                    self.change_hotkey(h);
+                }
+            }
+        }
+    }
+
+    fn report(&self, result: io::Result<()>) {
+        if let Err(e) = result {
+            setup::show_error(&format!("Không làm được: {e}"));
+        }
+    }
+
+    fn change_hotkey(&self, new: Hotkey) {
+        let old = self.hotkey.get();
+        Hotkey::unregister(self.window);
+        if new.register(self.window).is_err() {
+            // Trả lại phím cũ nếu nó đang dùng được.
+            _ = old.register(self.window);
+            setup::show_error(&format!("{} đang bị phần mềm khác dùng. Hãy chọn phím khác.", new.name()));
+            return;
+        }
+        self.hotkey.set(new);
+        self.add_tray_icon();
+        self.report(settings::set_hotkey(new));
+    }
+
+    fn quit(&self) {
+        // SAFETY: cửa sổ còn sống cùng `self`; con trỏ tới `self` được xóa trong WM_DESTROY.
+        unsafe { DestroyWindow(self.window) };
+    }
+
+    // ----- Tin nhắn -----
+
+    /// `None`: để Windows xử lý theo mặc định.
+    fn handle(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        let y = (l >> 16) as i16 as i32;
+        match message {
+            WM_HOTKEY => self.toggle(),
+            WM_MAIL => self.read_mail(),
+            WM_TIMER => self.tick(),
+            WM_PAINT => self.paint(),
+            WM_ERASEBKGND => return Some(1),
+            WM_ACTIVATE if w & 0xFFFF == WA_INACTIVE as usize => self.hide(),
+            WM_SETFOCUS => {
+                // SAFETY: ô nhập còn sống cùng `self`.
+                unsafe { SetFocus(self.edit) };
+            }
+            WM_SIZE => {
+                let dpi = self.look.borrow().dpi;
+                self.place_edit(l as i16 as i32, dpi);
+            }
+            WM_COMMAND if l == self.edit as isize && (w >> 16) as u32 == EN_CHANGE => self.dirty.set(true),
+            WM_CTLCOLOREDIT => {
+                let look = self.look.borrow();
+                // SAFETY: DC do Windows đưa trong tin nhắn này; cọ sống cùng `self.look`.
+                unsafe {
+                    SetTextColor(w as HDC, look.colors.text);
+                    SetBkColor(w as HDC, look.colors.back);
+                }
+                return Some(look.back.0 as LRESULT);
+            }
+            WM_MOUSEMOVE => self.mouse_move(y),
+            WM_LBUTTONUP => self.click(y),
+            WM_MOUSEWHEEL => self.wheel(i32::from((w >> 16) as i16)),
+            WM_CLOSE => self.hide(),
+            // Nhả Alt sau Alt+Space không được mở menu hệ thống.
+            WM_SYSCOMMAND if w as u32 & 0xFFF0 == SC_KEYMENU => {}
+            WM_DPICHANGED | WM_SETTINGCHANGE => {
+                let dpi = if message == WM_DPICHANGED { (w & 0xFFFF) as u32 } else { self.look.borrow().dpi };
+                self.restyle(dpi);
+                self.update();
+            }
+            WM_TRAY => match l as u32 {
+                WM_LBUTTONUP => self.show(true),
+                WM_RBUTTONUP => self.menu(),
+                _ => {}
+            },
+            WM_DESTROY => {
+                Hotkey::unregister(self.window);
+                // SAFETY: sau bước này không tin nhắn nào còn dùng `self`.
+                unsafe {
+                    if self.tray {
+                        Shell_NotifyIconW(NIM_DELETE, &self.tray_data());
+                    }
+                    SetWindowLongPtrW(self.window, GWLP_USERDATA, 0);
+                    PostQuitMessage(0);
+                }
+            }
+            m if m == self.show_message => self.show(true),
+            m if m == self.quit_message => self.quit(),
+            // Explorer vừa khởi động lại nên biểu tượng đã mất.
+            m if m == self.taskbar_message && self.tray => self.add_tray_icon(),
+            _ => return None,
+        }
+        Some(0)
+    }
+}
+
+/// Chép chữ vào mảng cố định, cắt bớt nếu dài, luôn chừa số 0 cuối.
+fn copy(text: &str, to: &mut [u16]) {
+    let room = to.len() - 1;
+    for (slot, unit) in to[..room].iter_mut().zip(text.encode_utf16()) {
+        *slot = unit;
+    }
+}
+
+/// # Safety
+/// `window` phải là cửa sổ tạo bởi [`create_window`].
+unsafe fn app<'a>(window: HWND) -> Option<&'a App> {
+    // SAFETY: con trỏ hoặc rỗng, hoặc trỏ tới `App` còn sống trong `run`; chỉ luồng đó gọi tới đây.
+    unsafe { (GetWindowLongPtrW(window, GWLP_USERDATA) as *const App).as_ref() }
+}
+
+unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: thủ tục này chỉ gắn với cửa sổ do `create_window` tạo.
+    let handled = unsafe { app(window) }.and_then(|a| a.handle(message, w, l));
+    // SAFETY: chuyển tiếp nguyên các tham số Windows đưa.
+    handled.unwrap_or_else(|| unsafe { DefWindowProcW(window, message, w, l) })
+}
+
+unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: ô nhập luôn là con của cửa sổ do `create_window` tạo.
+    let Some(app) = (unsafe { app(GetParent(edit)) }) else {
+        // SAFETY: chuyển tiếp nguyên các tham số Windows đưa.
+        return unsafe { DefWindowProcW(edit, message, w, l) };
+    };
+    match message {
+        WM_KEYDOWN if app.key(w as u16) => return 0,
+        // Ký tự điều khiển sinh ra từ Enter, Esc, Ctrl+Backspace: ô nhập sẽ kêu bíp hoặc chèn ô vuông.
+        WM_CHAR if matches!(w, 0x0A | 0x0D | 0x1B | 0x7F) => return 0,
+        // Gõ khi chưa kịp nhả Alt.
+        WM_SYSCHAR => return 0,
+        WM_MOUSEWHEEL => {
+            app.wheel(i32::from((w >> 16) as i16));
+            return 0;
+        }
+        _ => {}
+    }
+    // SAFETY: `edit_proc` là thủ tục gốc của ô nhập; các tham số được chuyển nguyên.
+    unsafe { CallWindowProcW(app.edit_proc, edit, message, w, l) }
+}

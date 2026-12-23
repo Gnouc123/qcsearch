@@ -74,3 +74,29 @@ fn a_taken_name_is_refused() {
         assert!(listen(name, &mine(), &catalog(), &stop).is_err());
     });
 }
+
+/// Giao diện giữ một kết nối suốt ngày, phần lớn thời gian không hỏi gì.
+#[test]
+fn a_quiet_client_can_wait_longer_than_any_timeout() {
+    with_server("d", mine(), |name| {
+        let c = Client::connect(name).unwrap();
+        std::thread::scope(|s| {
+            let waiting = s.spawn(|| c.wait());
+            std::thread::sleep(Duration::from_millis(5500));
+            assert!(!waiting.is_finished(), "bỏ cuộc quá sớm");
+            c.send(&Request { id: 7, body: Ask::Status }).unwrap();
+            assert_eq!(waiting.join().unwrap().unwrap().id, 7);
+        });
+    });
+}
+
+#[test]
+fn a_waiting_client_learns_that_the_service_stopped() {
+    let mut waiting = None;
+    with_server("e", mine(), |name| {
+        let c = Client::connect(name).unwrap();
+        waiting = Some(std::thread::spawn(move || c.wait().is_err()));
+        std::thread::sleep(Duration::from_millis(200));
+    });
+    assert!(waiting.unwrap().join().unwrap());
+}

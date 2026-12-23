@@ -65,6 +65,34 @@ try {
             Restart-Service QCsearch
             do { Start-Sleep -Milliseconds 20; $status = & $exe --status 2>$null } while (-not $status -or $status -match 'Scanning')
             Write-Host "Dừng, lưu, khởi động lại và sẵn sàng sau $($clock.ElapsedMilliseconds) ms"
+            $window = Join-Path $Tests 'real_service.exe'
+            if (Test-Path $window) {
+                & $window --ignored --nocapture
+                Check 'cửa sổ tìm với dịch vụ thật'
+                # Chạy giao diện đã cài như lúc đăng nhập, rồi cài đè trong khi nó đang chạy.
+                $installed = "$env:ProgramFiles\QCsearch\qcsearch.exe"
+                foreach ($file in $installed, "$env:ProgramFiles\QCsearch\qcsearch-svc.exe") {
+                    $info = (Get-Item $file).VersionInfo
+                    if ($info.CompanyName -ne 'Trương Quốc Cường') { throw "KHÔNG ĐẠT: sai tên tác giả '$($info.CompanyName)' trong $file" }
+                }
+                Write-Host 'ĐẠT: tên tác giả trong hai file .exe'
+                $ui = Start-Process $installed '--startup' -PassThru
+                Start-Sleep -Seconds 5
+                if ($ui.HasExited) { throw 'KHÔNG ĐẠT: giao diện tự thoát' }
+                $ram = (Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$($ui.Id)").WorkingSetPrivate
+                Write-Host ("RAM giao diện khi ẩn (private working set): {0:N1} MB" -f ($ram / 1MB))
+                $cpu = $ui.TotalProcessorTime
+                Start-Sleep -Seconds 5
+                $ui.Refresh()
+                Write-Host ("CPU giao diện khi ẩn: {0:N0} ms trong 5 giây" -f ($ui.TotalProcessorTime - $cpu).TotalMilliseconds)
+                & $exe --install
+                Check 'cài đè khi giao diện đang chạy'
+                if (-not (Test-Path $installed)) { throw 'KHÔNG ĐẠT: cài đè làm mất giao diện' }
+                Stop-Process -Id $ui.Id
+                $ui.WaitForExit()
+                $size = (Get-Item $installed).Length + (Get-Item "$env:ProgramFiles\QCsearch\qcsearch-svc.exe").Length
+                Write-Host ("Tổng dung lượng hai file .exe: {0:N1} MB" -f ($size / 1MB))
+            }
             $id = (Get-CimInstance Win32_Service -Filter "Name='QCsearch'").ProcessId
             $ram = (Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$id").WorkingSetPrivate
             Write-Host ("RAM dịch vụ (private working set): {0:N1} MB" -f ($ram / 1MB))

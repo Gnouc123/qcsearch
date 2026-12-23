@@ -14,19 +14,50 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - name: Mở thư mục bằng Explorer
+        run: cargo test -p qc-ui --test open -- --ignored
       - run: cargo build --release
       - name: Thử trên ổ NTFS ảo và cài dịch vụ
         shell: pwsh
         run: |
           New-Item -ItemType Directory thu | Out-Null
-          $built = cargo test --release --no-run --message-format=json -p qc-ntfs -p qc-service | ConvertFrom-Json |
+          $built = cargo test --release --no-run --message-format=json -p qc-ntfs -p qc-service -p qc-ui | ConvertFrom-Json |
             Where-Object { $_.profile.test -and $_.executable }
           foreach ($b in $built) {
             if ($b.target.name -eq 'windows_volume') { Copy-Item $b.executable thu/windows_volume.exe }
             if ($b.target.name -eq 'pipe') { Copy-Item $b.executable thu/pipe.exe }
             if ($b.target.name -eq 'qc_service') { Copy-Item $b.executable thu/pipe-quyen.exe }
+            if ($b.target.name -eq 'real_service') { Copy-Item $b.executable thu/real_service.exe }
           }
-          Copy-Item target/release/qcsearch-svc.exe thu/
+          Copy-Item target/release/qcsearch-svc.exe, target/release/qcsearch.exe thu/
+          $env:QC_PICTURES = (New-Item -ItemType Directory anh).FullName
           ./scripts/thu-tren-windows.ps1 -Tests thu -Service
       - name: Đo tốc độ lõi với 1 triệu file giả lập
         run: target/release/qc-bench.exe
+      - name: Đổi ảnh chụp cửa sổ sang PNG
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem anh -Filter *.bmp -ErrorAction SilentlyContinue | ForEach-Object {
+            $image = [Drawing.Image]::FromFile($_.FullName)
+            $image.Save([IO.Path]::ChangeExtension($_.FullName, 'png'), [Drawing.Imaging.ImageFormat]::Png)
+            $image.Dispose()
+          }
+          # In kèm vào nhật ký để xem được ảnh mà không cần tải artifact.
+          Get-ChildItem anh -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "::group::$($_.Name)"
+            Write-Host "PNG:$($_.BaseName):$([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))"
+            Write-Host '::endgroup::'
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: anh-chup-cua-so
+          path: anh/*.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qcsearch-cai-dat
+          path: |
+            target/release/qcsearch.exe
+            target/release/qcsearch-svc.exe

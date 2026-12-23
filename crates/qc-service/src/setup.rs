@@ -29,8 +29,8 @@ use windows_sys::Win32::System::Services::{
 };
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_ProgramData, FOLDERID_ProgramFiles, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath,
-    ShellExecuteExW,
+    FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_Windows, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    SHGetKnownFolderPath, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows_sys::core::GUID;
@@ -40,6 +40,10 @@ use crate::service::SERVICE_NAME;
 
 const FOLDER: &str = "QCsearch";
 const PROGRAM: &str = "qcsearch-svc.exe";
+/// Giao diện. Được chép cùng dịch vụ nếu nằm cạnh file cài.
+const WINDOW: &str = "qcsearch.exe";
+/// Đuôi của file cũ đang chạy, đã được dời đi để chờ xóa.
+const PARKED: &str = "cu";
 
 fn check(ok: i32) -> io::Result<()> {
     if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
@@ -47,6 +51,10 @@ fn check(ok: i32) -> io::Result<()> {
 
 fn is_code(e: &io::Error, code: u32) -> bool {
     e.raw_os_error() == Some(code as i32)
+}
+
+pub fn windows_folder() -> io::Result<PathBuf> {
+    known_folder(&FOLDERID_Windows)
 }
 
 /// Hỏi Windows vị trí thật, không tin biến môi trường vì người dùng thường sửa được.
@@ -65,7 +73,7 @@ fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     path
 }
 
-fn program_folder() -> io::Result<PathBuf> {
+pub fn program_folder() -> io::Result<PathBuf> {
     Ok(known_folder(&FOLDERID_ProgramFiles)?.join(FOLDER))
 }
 
@@ -252,6 +260,43 @@ fn create_data_folder() -> io::Result<()> {
     }
 }
 
+/// File đang chạy không xóa được nhưng đổi tên được. Dời sang tên khác để tên cũ dùng lại được ngay,
+/// rồi nhờ Windows xóa khi khởi động lại. Không hẹn xóa theo tên cũ: cài lại xong mà chưa khởi động lại
+/// thì bản mới sẽ bị xóa.
+fn remove_program(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => {}
+    }
+    let mut parked = path.to_owned();
+    for n in 0.. {
+        parked.set_extension(format!("{}-{n}.{PARKED}", std::process::id()));
+        if !parked.exists() {
+            break;
+        }
+    }
+    fs::rename(path, &parked)?;
+    remove_at_restart(&parked)
+}
+
+fn remove_at_restart(path: &Path) -> io::Result<()> {
+    // SAFETY: đường dẫn kết thúc bằng 0; đích rỗng nghĩa là xóa.
+    check(unsafe { MoveFileExW(wide(&path.to_string_lossy()).as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) })
+}
+
+/// Xóa các file đã dời đi từ lần trước, nếu chúng không còn chạy.
+fn sweep(folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == PARKED) {
+            // Còn chạy thì thôi: đã hẹn Windows xóa.
+            _ = fs::remove_file(path);
+        }
+    }
+    Ok(())
+}
+
 /// Cần quyền admin. `user` là tài khoản duy nhất được hỏi dịch vụ.
 pub fn install(user: &Sid) -> io::Result<()> {
     let manager = Service::manager()?;
@@ -261,9 +306,15 @@ pub fn install(user: &Sid) -> io::Result<()> {
     create_data_folder()?;
     let folder = program_folder()?;
     fs::create_dir_all(&folder)?;
+    sweep(&folder)?;
     let (from, to) = (std::env::current_exe()?, folder.join(PROGRAM));
     if fs::canonicalize(&from)? != fs::canonicalize(&to).unwrap_or_default() {
-        fs::copy(&from, &to)?;
+        for (from, to) in [(from.with_file_name(WINDOW), folder.join(WINDOW)), (from, to.clone())] {
+            if from.exists() {
+                remove_program(&to)?;
+                fs::copy(&from, &to)?;
+            }
+        }
     }
     let service = Service::configure(&manager, &format!("\"{}\" --service {}", to.display(), user.as_str()))?;
     service.harden()?;
@@ -292,20 +343,29 @@ pub fn uninstall() -> io::Result<Vec<String>> {
         fs::remove_dir(&data)?;
     }
     let folder = program_folder()?;
-    for (path, is_dir) in [(folder.join(PROGRAM), false), (folder, true)] {
-        if path.exists() && (if is_dir { fs::remove_dir(&path) } else { fs::remove_file(&path) }).is_err() {
-            // Chương trình đang chạy chính là file này: để Windows xóa khi khởi động lại.
-            // SAFETY: đường dẫn kết thúc bằng 0; đích rỗng nghĩa là xóa.
-            check(unsafe { MoveFileExW(wide(&path.to_string_lossy()).as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) })?;
-            left.push(format!("{} sẽ được xóa khi khởi động lại máy.", path.display()));
+    if folder.exists() {
+        remove_program(&folder.join(WINDOW))?;
+        remove_program(&folder.join(PROGRAM))?;
+        sweep(&folder)?;
+        if fs::remove_dir(&folder).is_err() {
+            remove_at_restart(&folder)?;
+            left.push(format!("{} sẽ được xóa khi khởi động lại máy.", folder.display()));
         }
     }
     Ok(left)
 }
 
-/// Chạy lại chính chương trình này với quyền admin (Windows sẽ hỏi). Trả về mã kết thúc.
-pub fn run_elevated(parameters: &str) -> io::Result<u32> {
-    let (verb, file) = (wide("runas"), wide(&std::env::current_exe()?.to_string_lossy()));
+/// Cần quyền admin.
+pub fn start() -> io::Result<()> {
+    match Service::open(&Service::manager()?)? {
+        Some(s) => s.start(),
+        None => Err(io::Error::from_raw_os_error(ERROR_SERVICE_DOES_NOT_EXIST as i32)),
+    }
+}
+
+/// Chạy `program` với quyền admin (Windows sẽ hỏi) và chờ xong. Trả về mã kết thúc.
+pub fn run_elevated(program: &Path, parameters: &str) -> io::Result<u32> {
+    let (verb, file) = (wide("runas"), wide(&program.to_string_lossy()));
     let parameters = wide(parameters);
     // SAFETY: cấu trúc C toàn số và con trỏ, giá trị 0 là hợp lệ.
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };

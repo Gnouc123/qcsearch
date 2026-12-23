@@ -11,7 +11,8 @@ fn main() -> std::process::ExitCode {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("Lỗi: {e}");
-            std::process::ExitCode::FAILURE
+            // Mã lỗi của Windows, để giao diện báo lại được lý do.
+            std::process::exit(e.raw_os_error().filter(|c| *c != 0).unwrap_or(1))
         }
     }
 }
@@ -29,6 +30,7 @@ mod windows {
     const HELP: &str = "Dịch vụ nền của QCsearch.
   --install           cài và chạy dịch vụ (Windows sẽ hỏi quyền admin)
   --uninstall         gỡ sạch dịch vụ
+  --start             chạy lại dịch vụ đã cài
   --status            xem trạng thái từng ổ
   --query <chữ cần tìm>  tìm thử";
 
@@ -47,6 +49,8 @@ mod windows {
                 left.iter().for_each(|l| println!("{l}"));
                 Ok(())
             }
+            ["--start"] if !is_elevated()? => elevate("--start"),
+            ["--start"] => setup::start(),
             ["--status"] => ask(Ask::Status),
             ["--query", text] => ask(Ask::Search { limit: 20, utc_offset: 7 * 3600, text: (*text).to_owned() }),
             _ => {
@@ -63,7 +67,7 @@ mod windows {
     }
 
     fn elevate(parameters: &str) -> io::Result<()> {
-        match setup::run_elevated(parameters)? {
+        match setup::run_elevated(&std::env::current_exe()?, parameters)? {
             0 => {
                 println!("Xong.");
                 Ok(())

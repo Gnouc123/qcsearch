@@ -8,6 +8,7 @@
 | `unicode-normalization` | 0.1.26 | (MIT hoặc Apache-2.0) và Unicode-3.0 | Đổi giữa dấu dựng sẵn (NFC) và tổ hợp (NFD); tự viết bảng dễ sai |
 | `crc32fast` | 1.5.6 | MIT hoặc Apache-2.0 | Checksum của snapshot |
 | `windows-sys` | 0.101.0 | MIT hoặc Apache-2.0 | Khai báo hàm Windows, do Microsoft phát hành |
+| `embed-resource` | 3.0.12 | MIT | Chỉ dùng lúc biên dịch: gắn icon, manifest (nét trên mọi DPI) và thông tin tác giả, phiên bản vào file .exe |
 
 `tinyvec` đi kèm `unicode-normalization`. Bộ sinh số ngẫu nhiên và bộ đo được tự viết, không cần thêm crate.
 
@@ -51,4 +52,15 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - Cập nhật được gộp 250 ms một lần.
 - Pipe có 4 chỗ kết nối; mỗi kết nối chỉ trả lời truy vấn mới nhất.
 - Chỉ giữ hai đặc quyền `SeChangeNotifyPrivilege` và `SeManageVolumePrivilege`. Đã xác nhận là đủ trên Windows thật.
-- Việc cài và gỡ hiện nằm trong `qcsearch-svc.exe`; khi có `qcsearch.exe` thì giao diện sẽ gọi sang.
+- Phần cài và gỡ cần quyền admin nằm trong `qcsearch-svc.exe`; `qcsearch.exe` hỏi người dùng rồi gọi sang.
+- File đang chạy được đổi tên rồi mới hẹn Windows xóa. Nếu hẹn xóa theo tên cũ thì gỡ, cài lại ngay, rồi khởi động lại máy sẽ mất bản mới cài.
+
+## Giao diện
+
+- **Phạm vi v0.3.0** theo kế hoạch đã duyệt: chỉ tìm và mở file. Vì vậy chưa có cửa sổ Cài đặt; ba lựa chọn hiện có (phím tắt, tự chạy, gỡ) nằm ở menu cạnh đồng hồ.
+- **Phím tắt** chọn trong ba phím: Alt+Space, Ctrl+Alt+Space, Alt+Q. Lưu ở `HKCU\Software\QCsearch`.
+- **Gộp phím:** chỉ gửi truy vấn khi hàng đợi không còn phím nào, không dùng độ trễ cố định.
+- **Enter khi kết quả chưa về** thì chờ kết quả của đúng chữ vừa gõ, để không mở nhầm file của lần tìm trước.
+- **Icon** hỏi theo đuôi file nên không đụng tới file; riêng exe, lnk, ico phải đọc chính file.
+- **Luồng nền** chỉ báo "có thư" cho cửa sổ; nội dung nằm trong hàng đợi riêng, vì chương trình khác cũng gửi được tin nhắn cho cửa sổ.
+- **Hỏi lại mỗi giây** chỉ khi cửa sổ đang hiện và dịch vụ chưa chạy hoặc còn đang đọc ổ.
