@@ -1,5 +1,6 @@
 //! Giao diện của QCsearch. Phần không gọi Windows nằm ở các mô-đun riêng để thử được ở mọi nơi.
 
+pub mod content;
 pub mod format;
 pub mod icon;
 pub mod lru;

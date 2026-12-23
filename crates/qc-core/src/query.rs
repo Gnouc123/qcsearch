@@ -106,6 +106,72 @@ impl Kind {
     }
 }
 
+/// Loại file đọc được chữ bên trong.
+pub const CONTENT_EXTENSIONS: &[&str] = &[
+    "docx", "docm", "xlsx", "xlsm", "pptx", "pptm", "pdf", "txt", "md", "csv", "tsv", "log", "json", "xml", "html",
+    "htm", "ini", "cfg", "conf", "yml", "yaml", "toml", "css", "js", "jsx", "ts", "tsx", "py", "rs", "c", "h", "cpp",
+    "hpp", "cs", "java", "kt", "go", "php", "rb", "swift", "sh", "bat", "cmd", "ps1", "sql", "vb", "vbs", "srt",
+];
+
+impl PathFilter {
+    /// `None` nếu đường dẫn trống.
+    pub fn new(path: &str) -> Option<Self> {
+        let parts: Vec<String> =
+            fold(path).split(['\\', '/']).filter(|p| !p.trim().is_empty()).map(str::to_owned).collect();
+        let first = parts.first()?;
+        Some(Self { absolute: first.len() == 2 && first.ends_with(':'), parts })
+    }
+}
+
+/// Truy vấn lấy các file cần đọc để tìm chữ bên trong. Vế nào không có `path:` thì chỉ tìm trong `folders`.
+pub fn content_candidates(query: &Query, folders: &[PathFilter]) -> Query {
+    let atom = |test| Atom { negated: false, test };
+    let everything = [Vec::new()];
+    let sides = if query.alternatives.is_empty() { &everything[..] } else { &query.alternatives };
+    let mut alternatives = Vec::new();
+    for side in sides {
+        let mut side = side.clone();
+        side.push(atom(Test::Ext(CONTENT_EXTENSIONS.iter().map(|e| (*e).to_owned()).collect())));
+        if folders.is_empty() || side.iter().any(|a| !a.negated && matches!(a.test, Test::Path(_))) {
+            alternatives.push(side);
+            continue;
+        }
+        for folder in folders {
+            let mut one = side.clone();
+            one.push(atom(Test::Path(folder.clone())));
+            alternatives.push(one);
+        }
+    }
+    Query { alternatives, content: None }
+}
+
+/// Đổi câu tìm theo tên thành câu tìm trong nội dung, giữ nguyên các bộ lọc.
+/// `None` nếu không có chữ để tìm hoặc câu quá phức tạp để đổi.
+pub fn as_content_search(input: &str) -> Option<String> {
+    match parse(input, &Clock { now: 0, utc_offset: 0 }) {
+        Ok(Input::Files(q)) if q.content.is_none() => {}
+        _ => return None,
+    }
+    let (mut words, mut filters) = (Vec::new(), String::new());
+    for token in tokenize(input) {
+        let Token::Word(w) = token else { return None };
+        if w.filter.is_some() {
+            filters.push(' ');
+            filters += &w.raw;
+        } else if w.negated || (!w.quoted && w.text.contains(['*', '?'])) {
+            return None;
+        } else {
+            words.push(w.text);
+        }
+    }
+    let text = words.join(" ");
+    let text = text.trim();
+    (fold(text).chars().count() >= MIN_CONTENT).then(|| format!("nd:\"{text}\"{filters}"))
+}
+
+/// Tìm nội dung cần ít nhất chừng này ký tự.
+pub const MIN_CONTENT: usize = 2;
+
 /// Lỗi cú pháp, viết để hiện thẳng cho người dùng.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxError(String);
@@ -129,7 +195,14 @@ pub fn parse(input: &str, clock: &Clock) -> Result<Input, SyntaxError> {
     }
     let mut query = Query { alternatives: Vec::new(), content: None };
     let mut current = Vec::new();
-    for token in tokenize(input) {
+    let mut tokens = tokenize(input).into_iter().peekable();
+    while let Some(mut token) = tokens.next() {
+        if let Token::Word(w) = &mut token
+            && !w.quoted
+            && matches!(w.filter.as_deref(), Some("nd" | "content"))
+        {
+            join_content(w, &mut tokens);
+        }
         match token {
             Token::Or => query.alternatives.push(std::mem::take(&mut current)),
             Token::Word(w) => match atom(&w, clock)? {
@@ -148,6 +221,21 @@ pub fn parse(input: &str, clock: &Clock) -> Result<Input, SyntaxError> {
     Ok(Input::Files(query))
 }
 
+/// Gộp các chữ không có ngoặc kép đứng ngay sau `nd:` thành một cụm; `nd: "cụm"` cũng được.
+fn join_content(w: &mut Word, tokens: &mut std::iter::Peekable<std::vec::IntoIter<Token>>) {
+    while let Some(Token::Word(next)) = tokens.next_if(
+        |t| matches!(t, Token::Word(n) if !n.negated && n.filter.is_none() && (!n.quoted || w.text.is_empty())),
+    ) {
+        if !w.text.is_empty() {
+            w.text.push(' ');
+        }
+        w.text += &next.text;
+        if next.quoted {
+            return;
+        }
+    }
+}
+
 enum Token {
     Or,
     Word(Word),
@@ -160,6 +248,8 @@ struct Word {
     filter: Option<String>,
     text: String,
     quoted: bool,
+    /// Đúng như đã gõ.
+    raw: String,
 }
 
 const FILTERS: &[&str] = &["loai", "type", "ext", "size", "ngay", "date", "path", "nd", "content"];
@@ -178,12 +268,16 @@ fn tokenize(input: &str) -> Vec<Token> {
             continue;
         }
         let mut word = Word { negated: chars.next_if_eq(&'!').is_some(), ..Word::default() };
+        if word.negated {
+            word.raw.push('!');
+        }
         let mut in_quotes = false;
         while let Some(&c) = chars.peek() {
             if !in_quotes && (c.is_whitespace() || c == '|') {
                 break;
             }
             chars.next();
+            word.raw.push(c);
             match c {
                 '"' => {
                     in_quotes = !in_quotes;
@@ -256,15 +350,7 @@ fn atom(w: &Word, clock: &Clock) -> Result<Parsed, SyntaxError> {
                 date(&value, clock).ok_or_else(|| bad("Ví dụ: ngay:homnay, ngay:7ngay, ngay:>=01/12/2026"))?;
             Test::Date { from, to }
         }
-        "path" => {
-            let parts: Vec<String> =
-                value.split(['\\', '/']).filter(|p| !p.trim().is_empty()).map(str::to_owned).collect();
-            let Some(first) = parts.first() else {
-                return Err(bad("Ví dụ: path:\"D:\\Kho\""));
-            };
-            let absolute = first.len() == 2 && first.ends_with(':');
-            Test::Path(PathFilter { absolute, parts })
-        }
+        "path" => Test::Path(PathFilter::new(text).ok_or_else(|| bad("Ví dụ: path:\"D:\\Kho\""))?),
         _ if w.negated => return Err(SyntaxError("nd: không dùng được với dấu !".into())),
         _ => return Ok(Parsed::Content(text.to_owned())),
     };

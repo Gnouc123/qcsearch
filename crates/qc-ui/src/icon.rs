@@ -18,9 +18,14 @@ impl IconKey {
         if hit.is_dir {
             return Self::Folder;
         }
-        let name = split_path(&hit.path).0;
-        let ext = name.iter().rposition(|b| *b == b'.').map_or(&b""[..], |i| &name[i + 1..]);
-        let ext = String::from_utf8_lossy(ext).to_lowercase();
+        let ext = extension(&hit.path);
         if ["exe", "lnk", "ico"].contains(&ext.as_str()) { Self::File(hit.path.clone()) } else { Self::Type(ext) }
     }
+}
+
+/// Đuôi file viết thường, trống nếu không có.
+pub fn extension(path: &[u8]) -> String {
+    let name = split_path(path).0;
+    let ext = name.iter().rposition(|b| *b == b'.').map_or(&b""[..], |i| &name[i + 1..]);
+    String::from_utf8_lossy(ext).to_lowercase()
 }

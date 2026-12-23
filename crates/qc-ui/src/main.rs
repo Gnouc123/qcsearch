@@ -41,6 +41,7 @@ mod windows {
             hotkey: settings::hotkey(),
             tray: true,
             show: argument != Some("--startup"),
+            folders: settings::usual_folders(),
             act: Arc::new(open::act),
         })
     }

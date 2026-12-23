@@ -8,9 +8,10 @@
 | `unicode-normalization` | 0.1.26 | (MIT hoặc Apache-2.0) và Unicode-3.0 | Đổi giữa dấu dựng sẵn (NFC) và tổ hợp (NFD); tự viết bảng dễ sai |
 | `crc32fast` | 1.5.6 | MIT hoặc Apache-2.0 | Checksum của snapshot |
 | `windows-sys` | 0.101.0 | MIT hoặc Apache-2.0 | Khai báo hàm Windows, do Microsoft phát hành |
+| `miniz_oxide` | 0.9.1 | MIT, Zlib hoặc Apache-2.0 | Giải nén file Office (docx, xlsx, pptx); phần đọc cấu trúc ZIP và XML tự viết |
 | `embed-resource` | 3.0.12 | MIT | Chỉ dùng lúc biên dịch: gắn icon, manifest (nét trên mọi DPI) và thông tin tác giả, phiên bản vào file .exe |
 
-`tinyvec` đi kèm `unicode-normalization`. Bộ sinh số ngẫu nhiên và bộ đo được tự viết, không cần thêm crate.
+`tinyvec` đi kèm `unicode-normalization`, `adler2` đi kèm `miniz_oxide`. Bộ sinh số ngẫu nhiên và bộ đo được tự viết, không cần thêm crate.
 
 ## Chỉ mục
 
@@ -64,3 +65,15 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Icon** hỏi theo đuôi file nên không đụng tới file; riêng exe, lnk, ico phải đọc chính file.
 - **Luồng nền** chỉ báo "có thư" cho cửa sổ; nội dung nằm trong hàng đợi riêng, vì chương trình khác cũng gửi được tin nhắn cho cửa sổ.
 - **Hỏi lại mỗi giây** chỉ khi cửa sổ đang hiện và dịch vụ chưa chạy hoặc còn đang đọc ổ.
+
+## Tìm trong nội dung
+
+- **Danh sách file lấy từ dịch vụ**, đã lọc sẵn theo tên, đuôi, ngày, đường dẫn; cửa sổ chỉ việc đọc từng file bằng quyền của người dùng. Tối đa 50.000 file mỗi lượt, bị cắt thì có báo. Đủ 200 file khớp thì dừng.
+- **Chưa hỏi chỉ mục Windows Search** (khác SPEC 10.2 bước 1): chỉ mục đó so theo từ và theo luật dấu riêng, nên dù có hỏi vẫn phải đọc lại mọi file để không sót. Nó chỉ giúp vài kết quả hiện sớm hơn.
+- **Đã gõ dấu thì dấu phải đúng** (khác tên file, nơi sai dấu chỉ bị xếp sau): trong nội dung, bỏ dấu cho quá nhiều kết quả thừa, ví dụ "số lô" với "so lo". Gõ không dấu thì khớp mọi dấu.
+- **`nd:hoa don` là cụm "hoa don"**: các chữ không có ngoặc kép ngay sau `nd:` được gộp lại. Chữ muốn tìm trong tên file thì đặt trước `nd:`.
+- Chờ 300 ms sau phím cuối mới bắt đầu, để không đọc ổ đĩa theo từng phím. Tìm tên file không bị chờ.
+- Hai luồng đọc chạy ở chế độ nền của Windows (nhường CPU và ổ đĩa).
+- File Office: chỉ giải nén tối đa 200 MB mỗi file. Bảng tính: tìm cả số trong ô, theo dạng Excel lưu (ngày tháng là số nên không tìm được theo ngày).
+- PDF: dùng bộ lọc mà máy đang đăng ký (có sẵn trong Windows), chỉ nạp khi gặp PDF đầu tiên. Đưa file dưới dạng luồng, vì hàm `LoadIFilter` của Windows không dùng được bộ lọc có sẵn (đã thử, báo lỗi E_NOINTERFACE). PDF không có chữ được tính là "không đọc được".
+- File chữ không rõ bảng mã: UTF-8 nếu hợp lệ, không thì Windows-1258. Chưa hỗ trợ phông cũ VNI, TCVN3 (.VnTime).

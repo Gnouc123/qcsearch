@@ -1,5 +1,16 @@
 # Nhật ký thay đổi
 
+## 0.4.0 (23/12/2026)
+
+Tìm chữ trong nội dung file.
+
+- Gõ `nd:số lô 42`, hoặc gõ chữ như bình thường rồi chọn dòng cuối "Tìm ... trong nội dung file".
+- Đọc được txt, csv, mã nguồn và các file chữ khác, docx, xlsx, pptx, và pdf có chữ. Không đọc được PDF ảnh quét, file có mật khẩu, và doc, xls, ppt đời cũ.
+- Không gõ `path:` thì tìm ở Desktop, Documents, Downloads. Thêm `path:D:\Kho` để tìm chỗ khác; dùng được cùng các bộ lọc khác.
+- Mỗi kết quả kèm đoạn chữ khớp; dòng dưới cùng cho biết tiến độ và số file bị bỏ qua.
+- Bỏ qua file trên 50 MB và file chỉ có trên OneDrive (không tự tải về).
+- Đóng cửa sổ hoặc gõ tiếp thì việc đọc dừng ngay.
+
 ## 0.3.0 (23/12/2026)
 
 Bản dùng thử đầu tiên có cửa sổ tìm file.

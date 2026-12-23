@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use qc_core::engine::{Request, SearchEngine, Ticket};
-use qc_core::protocol::{Answer, DriveState, DriveStatus, FileHit};
+use qc_core::protocol::{DriveState, DriveStatus, FileHit};
 use qc_core::query::Query;
 use qc_ntfs::live::VolumeIndex;
 
@@ -60,6 +60,13 @@ impl Drive {
     }
 }
 
+pub struct Found {
+    pub total: u64,
+    /// Có ổ chưa quét xong nên kết quả có thể thiếu hoặc cũ.
+    pub updating: bool,
+    pub hits: Vec<FileHit>,
+}
+
 pub struct Catalog {
     pub drives: Vec<Drive>,
 }
@@ -74,7 +81,7 @@ impl Catalog {
     }
 
     /// `None` nếu truy vấn bị hủy giữa chừng.
-    pub fn search(&self, query: &Query, limit: usize, ticket: &Ticket) -> Option<Answer> {
+    pub fn search(&self, query: &Query, limit: usize, ticket: &Ticket) -> Option<Found> {
         let mut found = Vec::new();
         let mut total = 0;
         for index in self.drives.iter().filter_map(Drive::index) {
@@ -89,6 +96,6 @@ impl Catalog {
         let hits =
             found.into_iter().map(|(_, i)| FileHit { path: i.path, is_dir: i.is_dir, size: i.size, mtime: i.mtime });
         let updating = self.drives.iter().any(|d| locked(&d.shown).state != DriveState::Ready);
-        Some(Answer::Files { total, updating, hits: hits.collect() })
+        Some(Found { total, updating, hits: hits.collect() })
     }
 }

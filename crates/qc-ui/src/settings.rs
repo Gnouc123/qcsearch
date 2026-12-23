@@ -7,10 +7,12 @@ use std::ptr::null_mut;
 
 use qc_service::security::wide;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW,
     RegGetValueW, RegSetKeyValueW,
 };
+use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, SHGetKnownFolderPath};
 
 use crate::hotkey::Hotkey;
 
@@ -114,4 +116,22 @@ pub fn forget() -> io::Result<()> {
     // SAFETY: tên kết thúc bằng 0.
     gone_is_fine(check(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(KEY).as_ptr()) }))?;
     Ok(())
+}
+
+/// Desktop, Documents, Downloads ở đúng chỗ hiện tại, kể cả khi đã dời sang ổ khác hoặc OneDrive.
+pub fn usual_folders() -> Vec<String> {
+    let path = |id| {
+        let mut text = null_mut();
+        // SAFETY: `text` nhận chuỗi kết thúc bằng 0 do Windows cấp; được trả lại đúng một lần, kể cả khi lỗi.
+        unsafe {
+            let code = SHGetKnownFolderPath(&id, 0, null_mut(), &mut text);
+            let found = (code >= 0 && !text.is_null()).then(|| {
+                let len = (0..).take_while(|i| *text.add(*i) != 0).count();
+                String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
+            });
+            CoTaskMemFree(text.cast());
+            found
+        }
+    };
+    [FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads].into_iter().filter_map(path).collect()
 }

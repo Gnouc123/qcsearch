@@ -1,6 +1,8 @@
 //! Đo cửa sổ với dịch vụ đã cài và dữ liệu thật (SPEC mục 3).
 #![cfg(windows)]
 
+#[path = "common/mod.rs"]
+mod common;
 #[path = "keys/mod.rs"]
 mod keys;
 
@@ -11,6 +13,7 @@ use keys::*;
 use qc_service::pipe::PIPE_NAME;
 use qc_ui::app::{Options, run};
 use qc_ui::hotkey::Hotkey;
+use qc_ui::settings;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
 const ROUNDS: usize = 40;
@@ -39,6 +42,7 @@ fn measure() {
         hotkey: Hotkey::AltSpace,
         tray: false,
         show: false,
+        folders: settings::usual_folders(),
         act: Arc::new(|_| Ok(())),
     };
     let app = std::thread::spawn(|| run(options));
@@ -75,6 +79,72 @@ fn measure() {
         press(&[VK_MENU, VK_SPACE]);
         w.wait_visible(false);
     }
+    content(&w);
     w.quit();
     app.join().unwrap().unwrap();
+}
+
+/// Tìm nội dung trên file thật trong Documents, rồi xem nó có làm chậm việc tìm tên file không.
+fn content(w: &Window) {
+    const EACH: usize = 200;
+    let folder = std::path::Path::new(&settings::usual_folders()[1]).join("QCsearch-thu");
+    std::fs::create_dir_all(&folder).unwrap();
+    let filler = "Công ty giao nhận hàng hóa theo biên bản. ".repeat(500);
+    for i in 0..EACH {
+        std::fs::write(folder.join(format!("ghi chu {i}.txt")), &filler).unwrap();
+        std::fs::write(folder.join(format!("hop dong {i}.docx")), common::docx(&filler)).unwrap();
+        std::fs::write(folder.join(format!("phieu {i}.pdf")), common::pdf("Phiếu xuất kho thông thường")).unwrap();
+    }
+    std::fs::write(folder.join("Biên bản.txt"), format!("{filler} số lô QC42 {filler}")).unwrap();
+    std::fs::write(folder.join("Hợp đồng.docx"), common::docx(&format!("{filler} số lô QC42 {filler}"))).unwrap();
+    std::fs::write(folder.join("Phiếu.pdf"), common::pdf("Phiếu xuất kho, số lô QC42")).unwrap();
+    // Chờ dịch vụ biết các file mới.
+    std::thread::sleep(Duration::from_secs(2));
+
+    let open = || {
+        press(&[VK_MENU, VK_SPACE]);
+        w.wait_visible(true);
+        w.wait_focus();
+    };
+    let close = || {
+        press(&[VK_MENU, VK_SPACE]);
+        w.wait_visible(false);
+    };
+    for kind in ["txt", "docx", "pdf"] {
+        open();
+        let empty = w.height();
+        let started = Instant::now();
+        write(&format!("nd:\"số lô QC42\" ext:{kind}"));
+        w.wait_height(|h| h > empty);
+        println!("Tìm nội dung {} file {kind}: thấy sau {} ms", EACH + 1, started.elapsed().as_millis());
+        close();
+    }
+    open();
+    let empty = w.height();
+    write("nd:\"số lô QC42\"");
+    w.wait_height(|h| h > empty);
+    std::thread::sleep(Duration::from_secs(4));
+    save_picture(w, "noi-dung-that");
+    close();
+
+    let mut answered = Vec::new();
+    for i in 0..ROUNDS / 2 {
+        open();
+        let empty = w.height();
+        // Chữ không có ở đâu, nên việc đọc vẫn đang chạy khi gõ tiếp.
+        write("nd:khongcochunaynhe path:C:\\");
+        std::thread::sleep(Duration::from_millis(800));
+        if i == 0 {
+            save_picture(w, "dang-doc");
+        }
+        press(&[VK_ESCAPE]);
+        w.wait_height(|h| h == empty);
+        let started = Instant::now();
+        write("h");
+        w.wait_height(|h| h > empty);
+        answered.push(started.elapsed());
+        close();
+    }
+    report("Gõ `h` ngay sau khi đang đọc nội dung cả ổ C", answered);
+    std::fs::remove_dir_all(&folder).unwrap();
 }

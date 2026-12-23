@@ -5,14 +5,16 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use qc_core::engine::{CancelToken, Ticket};
-use qc_core::protocol::{Answer, Ask, MAX_QUERY, Request, Response, frame_len};
-use qc_core::query::{Clock, Input, parse};
+use qc_core::protocol::{Answer, Ask, MAX_QUERY, Request, Response, frame_len, split_candidates};
+use qc_core::query::{Clock, Input, PathFilter, content_candidates, parse};
 
 use crate::catalog::{Catalog, locked};
 
 /// Đã bắt đầu gửi một gói thì phải gửi xong trong thời gian này; nhận câu trả lời cũng vậy.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(5);
 const MAX_RESULTS: usize = 200;
+/// Số file nhiều nhất cho một lượt tìm nội dung, mới sửa trước.
+const MAX_CANDIDATES: usize = 50_000;
 
 /// Kênh hai chiều, đọc và ghi được cùng lúc từ hai luồng.
 pub trait Channel: Sync {
@@ -21,9 +23,16 @@ pub trait Channel: Sync {
     fn write_all(&self, buf: &[u8], timeout: Duration) -> io::Result<()>;
 }
 
+enum What {
+    /// Kèm số kết quả cần.
+    Names(usize),
+    /// File cần đọc nội dung, kèm nơi tìm mặc định.
+    Content(Vec<String>),
+}
+
 struct Search {
     id: u32,
-    limit: usize,
+    what: What,
     utc_offset: i32,
     text: String,
     ticket: Ticket,
@@ -57,13 +66,18 @@ pub fn serve(channel: &impl Channel, catalog: &Catalog) {
     std::thread::scope(|scope| {
         scope.spawn(|| answer_all(channel, catalog, &inbox));
         while let Ok(Some(request)) = read_request(channel) {
-            inbox.put(|w| match request.body {
+            let id = request.id;
+            let search = |what, utc_offset, text| {
+                let ticket = cancel.begin();
+                inbox.put(|w| w.search = Some(Search { id, what, utc_offset, text, ticket }));
+            };
+            match request.body {
                 Ask::Search { limit, utc_offset, text } => {
-                    let limit = usize::from(limit).min(MAX_RESULTS);
-                    w.search = Some(Search { id: request.id, limit, utc_offset, text, ticket: cancel.begin() });
+                    search(What::Names(usize::from(limit).min(MAX_RESULTS)), utc_offset, text);
                 }
-                Ask::Status => w.status = Some(request.id),
-            });
+                Ask::Content { utc_offset, text, folders } => search(What::Content(folders), utc_offset, text),
+                Ask::Status => inbox.put(|w| w.status = Some(id)),
+            }
         }
         cancel.begin();
         inbox.put(|w| w.closed = true);
@@ -105,8 +119,8 @@ fn answer_all(channel: &impl Channel, catalog: &Catalog, inbox: &Inbox) {
         drop(w);
         let status = status.map(|id| Response { id, body: Answer::Status(catalog.status()) });
         let send = |r: Response| channel.write_all(&r.encode(), PATIENCE);
-        let sent = status.map_or(Ok(()), send).and_then(|()| match search.and_then(|s| run(catalog, s)) {
-            Some(r) => send(r),
+        let sent = status.map_or(Ok(()), send).and_then(|()| match search {
+            Some(s) => run(catalog, &s).into_iter().take_while(|_| !s.ticket.is_cancelled()).try_for_each(send),
             None => Ok(()),
         });
         if sent.is_err() {
@@ -116,18 +130,29 @@ fn answer_all(channel: &impl Channel, catalog: &Catalog, inbox: &Inbox) {
     }
 }
 
-/// `None` nếu đã có truy vấn mới hơn.
-fn run(catalog: &Catalog, s: Search) -> Option<Response> {
-    let body = if s.text.len() > MAX_QUERY {
-        Answer::BadQuery("truy vấn quá dài".into())
-    } else {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64);
-        match parse(&s.text, &Clock { now, utc_offset: s.utc_offset }) {
-            Ok(Input::Files(q)) => catalog.search(&q, s.limit, &s.ticket)?,
-            // Web và từ điển do giao diện xử lý.
-            Ok(_) => Answer::Files { total: 0, updating: false, hits: Vec::new() },
-            Err(e) => Answer::BadQuery(e.to_string()),
-        }
+/// Các gói trả lời. Trống nếu đã có truy vấn mới hơn.
+fn run(catalog: &Catalog, s: &Search) -> Vec<Response> {
+    let one = |body| vec![Response { id: s.id, body }];
+    if s.text.len() > MAX_QUERY {
+        return one(Answer::BadQuery("truy vấn quá dài".into()));
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64);
+    let query = match parse(&s.text, &Clock { now, utc_offset: s.utc_offset }) {
+        Ok(Input::Files(q)) => q,
+        // Web và từ điển do giao diện xử lý.
+        Ok(_) => return one(Answer::Files { total: 0, updating: false, hits: Vec::new() }),
+        Err(e) => return one(Answer::BadQuery(e.to_string())),
     };
-    Some(Response { id: s.id, body })
+    match &s.what {
+        What::Names(limit) => catalog.search(&query, *limit, &s.ticket).map_or(Vec::new(), |found| {
+            one(Answer::Files { total: found.total, updating: found.updating, hits: found.hits })
+        }),
+        What::Content(folders) => {
+            let folders: Vec<_> = folders.iter().filter_map(|f| PathFilter::new(f)).collect();
+            let query = content_candidates(&query, &folders);
+            catalog
+                .search(&query, MAX_CANDIDATES, &s.ticket)
+                .map_or(Vec::new(), |found| split_candidates(s.id, found.total, found.updating, found.hits))
+        }
+    }
 }

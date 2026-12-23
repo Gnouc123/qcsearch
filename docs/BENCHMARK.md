@@ -1,5 +1,24 @@
 # Số đo hiệu năng
 
+## Tìm trong nội dung (0.4.0)
+
+**Đo ở đâu:** máy ảo Windows của GitHub Actions (2 nhân ảo), bản release, dịch vụ thật, [lần chạy 51252603393](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51252603393). Chưa đo trên máy của người dùng. File thử do bài thử tạo ra, nhỏ và giống nhau nên file thật (nhất là PDF dài) sẽ chậm hơn.
+
+| Việc | Kết quả |
+|---|---|
+| 201 file txt (mỗi file khoảng 24 KB), từ lúc gõ đến khi thấy | 510 ms |
+| 201 file docx | 496 ms |
+| 201 file pdf một trang | 583 ms |
+| Gõ `h` tìm tên file ngay sau khi đang đọc nội dung cả ổ C | p50 28,7 ms, p95 45,4 ms (20 lần) |
+| Gõ `h` khi không đọc gì, cùng lần chạy | p50 31,4 ms, p95 35,9 ms (40 lần) |
+| Tổng dung lượng hai file .exe | 1,8 MB |
+
+Ba số đầu gồm 300 ms chờ ngừng gõ. Mỗi số chỉ đo một lần, và là lúc thấy file khớp đầu tiên, không phải lúc đọc xong mọi file.
+
+Máy của lần chạy này chậm hơn các lần trước: riêng phần lõi, vốn không đổi, câu `a` mất 34 ms (p50) so với 15 đến 16 ms ở ba lần chạy trước. Vì vậy không so trực tiếp số ở đây với bảng của 0.3.0.
+
+Trên Linux 4 nhân, một file chữ tiếng Việt 42 MB đọc hết trong khoảng 1 giây, file nhật ký không dấu 45 MB trong 0,2 giây.
+
 ## Cửa sổ tìm file (v0.3.0, 23/12/2026)
 
 **Đo ở đâu:** máy ảo Windows của GitHub Actions (2 nhân ảo), bản release, dịch vụ thật giữ mọi ổ của máy đó, [lần chạy 51232696148](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51232696148). Chưa đo trên máy của người dùng.

@@ -34,6 +34,7 @@ fn the_window_works_from_the_keyboard() {
         hotkey: Hotkey::AltSpace,
         tray: false,
         show: false,
+        folders: Vec::new(),
         act: Arc::new(move |a| {
             tell.send(a.clone()).unwrap();
             Ok(())
