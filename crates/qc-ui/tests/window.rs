@@ -259,6 +259,7 @@ fn the_window_works_from_the_keyboard() {
         assert!(folders.len() == 1 && folders[0].eq_ignore_ascii_case(r"C:\Windows"), "{folders:?}");
         d.click(DRIVE + i32::from(b'D'));
         d.click(dialog::HISTORY);
+        d.click(dialog::WIN);
         d.choose(dialog::HOTKEY, 3);
         d.choose(dialog::ENGINE, 2);
         d.click(dialog::SAVE);
@@ -266,6 +267,7 @@ fn the_window_works_from_the_keyboard() {
         save_picture(&d, "cai-dat");
         let c = kept.lock().unwrap().expect("chưa ghi lại lựa chọn");
         assert_eq!((c.hotkey, c.engine, c.history, c.suggest), (Hotkey::AltQ, Engine::DuckDuckGo, false, false));
+        assert_eq!((c.win, c.win_s), (false, true));
         let scope = catalog.scope();
         assert_eq!((scope.off, scope.excluded), (vec!['D'], folders.clone()));
         assert!(d.is_visible(), "bấm Lưu không được đóng cửa sổ");
