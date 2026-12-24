@@ -35,7 +35,7 @@ use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, EDIT_RIGHT, Frame, INPUT, Look, 
 use crate::glass::Area;
 use crate::history::{self, Past, Saver};
 use crate::hook;
-use crate::hotkey::Hotkey;
+use crate::hotkey::Keys;
 use crate::icon::IconKey;
 use crate::icon_loader::{self, Icon};
 use crate::link::Link;
@@ -383,7 +383,7 @@ impl App {
     fn start(&self, show: bool) {
         self.link.connect();
         self.restyle(96);
-        let taken = self.choices.get().hotkey.register(self.window).is_err();
+        let taken = self.choices.get().keys().register(self.window).is_err();
         // Phím mở không dùng được thì biểu tượng là đường vào duy nhất còn lại.
         self.set_tray(self.choices.get().tray || taken);
         if show || taken {
@@ -1113,12 +1113,13 @@ impl App {
     fn apply(&self, mut new: Choices) -> Result<(), String> {
         let old = self.choices.get();
         let mut problem = Ok(());
-        if new.hotkey != old.hotkey {
-            Hotkey::unregister(self.window);
-            if new.hotkey.register(self.window).is_err() {
-                _ = old.hotkey.register(self.window);
+        if new.keys() != old.keys() {
+            Keys::unregister(self.window);
+            if new.keys().register(self.window).is_err() {
+                Keys::unregister(self.window);
+                _ = old.keys().register(self.window);
                 problem = Err(format!("{} đang bị phần mềm khác dùng.", new.hotkey.name()));
-                new.hotkey = old.hotkey;
+                (new.hotkey, new.win, new.win_s) = (old.hotkey, old.win, old.win_s);
             }
         }
         self.choices.set(new);
@@ -1193,7 +1194,7 @@ impl App {
                 _ => {}
             },
             WM_DESTROY => {
-                Hotkey::unregister(self.window);
+                Keys::unregister(self.window);
                 self.dialog.close();
                 // SAFETY: sau bước này không tin nhắn nào còn dùng `self`.
                 unsafe {

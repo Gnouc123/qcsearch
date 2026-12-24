@@ -1,5 +1,10 @@
 # Nhật ký thay đổi
 
+## 1.1.0 (chưa phát hành)
+
+- Phím Windows (bấm riêng) và Win+S mở QCsearch thay cho menu Start và ô tìm kiếm của Windows. Tắt từng phím được trong Cài đặt. Menu Start mở bằng Ctrl+Esc hoặc bấm nút Start. Các tổ hợp khác như Win+E, Win+L, Win+Shift+S không đổi.
+- Khi cửa sổ đang dùng chạy quyền admin, các phím này vẫn mở menu Start và ô tìm kiếm của Windows.
+
 ## 1.0.0 (23/12/2026)
 
 Bản chính thức đầu tiên. Gộp mọi tính năng từ 0.1.0 đến 0.9.0, không đổi cách dùng so với 0.9.0.

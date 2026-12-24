@@ -1,4 +1,4 @@
-//! Win+Space từ một chương trình khác: QCsearch chạy ở tiến trình riêng, Notepad đang ở trên cùng.
+//! Win+Space, Win+S, phím Win từ một chương trình khác: QCsearch chạy ở tiến trình riêng, Notepad đang ở trên cùng.
 #![cfg(windows)]
 #![allow(unsafe_code)]
 
@@ -55,5 +55,29 @@ fn it_opens_over_another_program_without_the_start_menu() {
         press(&[VK_LWIN, VK_SPACE]);
         w.wait_visible(false);
         assert!(w.eventually(|| front() == other), "vòng {round}: không trả về Notepad");
+    }
+    for round in 0..10 {
+        for keys in [&[VK_LWIN][..], &[VK_RWIN], &[VK_LWIN, VK_S]] {
+            press(keys);
+            w.wait_visible(true);
+            w.wait_focus();
+            write("chu");
+            assert!(w.eventually(|| w.text() == "chu"), "vòng {round}, {keys:?}: {}", w.text());
+            // Menu Start hay ô tìm kiếm của Windows mở ra thì ô nhập mất phím.
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(w.has_focus(), "vòng {round}, {keys:?}: mất phím sau khi mở");
+            press(keys);
+            w.wait_visible(false);
+            assert!(w.eventually(|| front() == other), "vòng {round}, {keys:?}: không trả về Notepad");
+        }
+    }
+    // SAFETY: không nhận con trỏ.
+    let held = |k: u16| unsafe { GetAsyncKeyState(i32::from(k)) < 0 };
+    assert!(!held(VK_LWIN) && !held(VK_RWIN), "phím Win bị kẹt");
+    // Tổ hợp khác vẫn của Windows: Win kèm phím khác, hay kèm Shift, không mở QCsearch.
+    for keys in [&[VK_LWIN, VK_F24][..], &[VK_SHIFT, VK_LWIN], &[VK_LWIN, VK_SHIFT, VK_F24]] {
+        press(keys);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!w.is_visible(), "{keys:?} không được mở QCsearch");
     }
 }

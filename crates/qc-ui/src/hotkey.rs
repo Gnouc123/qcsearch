@@ -8,7 +8,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_SPACE,
 };
 
-use crate::hook;
+use crate::hook::{self, Watch};
 
 pub const HOTKEY_ID: i32 = 1;
 
@@ -39,12 +39,13 @@ impl Hotkey {
     }
 
     /// Báo lỗi nếu phím đã bị phần mềm khác chiếm.
-    pub(crate) fn register(self, window: HWND) -> io::Result<()> {
+    fn reserve(self, window: HWND) -> io::Result<()> {
         let (modifiers, key) = match self {
             Self::AltSpace => (MOD_ALT, VK_SPACE),
             Self::CtrlAltSpace => (MOD_CONTROL | MOD_ALT, VK_SPACE),
             Self::AltQ => (MOD_ALT, u16::from(b'Q')),
-            Self::WinSpace => return hook::start(window),
+            // Do `hook` nghe.
+            Self::WinSpace => return Ok(()),
         };
         // SAFETY: cửa sổ do chính luồng này tạo.
         match unsafe { RegisterHotKey(window, HOTKEY_ID, modifiers | MOD_NOREPEAT, u32::from(key)) } {
@@ -52,10 +53,29 @@ impl Hotkey {
             _ => Ok(()),
         }
     }
+}
+
+/// Mọi phím mở cửa sổ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keys {
+    pub hotkey: Hotkey,
+    /// Phím Win bấm riêng, thay menu Start.
+    pub win: bool,
+    /// Win+S, thay ô tìm kiếm của Windows.
+    pub win_s: bool,
+}
+
+impl Keys {
+    /// Một phím hỏng thì các phím khác vẫn được đăng ký, rồi mới báo lỗi.
+    pub(crate) fn register(self, window: HWND) -> io::Result<()> {
+        let watch = Watch { space: self.hotkey == Hotkey::WinSpace, s: self.win_s, win: self.win };
+        let hooked = if watch == Watch::default() { Ok(()) } else { hook::start(window, watch) };
+        self.hotkey.reserve(window).and(hooked)
+    }
 
     pub(crate) fn unregister(window: HWND) {
         hook::stop();
-        // SAFETY: như trên; chưa đăng ký thì lời gọi chỉ báo lỗi.
+        // SAFETY: cửa sổ do chính luồng này tạo; chưa đăng ký thì lời gọi chỉ báo lỗi.
         unsafe { UnregisterHotKey(window, HOTKEY_ID) };
     }
 }

@@ -32,6 +32,8 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
   Muốn lọc theo ngày, dung lượng, kiểu file, thư mục: bấm nút hình phễu bên phải ô nhập.
 
   Win+Space            mở hoặc ẩn cửa sổ
+  Phím Windows, Win+S  cũng mở hoặc ẩn cửa sổ (tắt được trong Cài đặt)
+  Ctrl+Esc             mở menu Start của Windows; bấm chuột vào nút Start cũng được
   Tab, Shift+Tab       đổi nút đang chọn
   Mũi tên lên, xuống   chọn dòng; khi ô trống, mũi tên lên để xem lịch sử
   Enter                mở file, hoặc chép kết quả phép tính
@@ -72,6 +74,7 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
     - Mở file C:\Program Files\QCsearch\qcsearch.exe.
     - Nếu cửa sổ đang dùng chạy bằng quyền admin, Win+Space không tới được QCsearch.
       Bấm ra màn hình nền rồi thử lại.
+      Phím Windows và Win+S cũng vậy: lúc đó chúng mở menu Start và ô tìm kiếm như cũ.
     - Phím bị phần mềm khác chiếm: đổi phím trong "Cài đặt...".
 
   Có dòng "Khởi động dịch vụ tìm file"
