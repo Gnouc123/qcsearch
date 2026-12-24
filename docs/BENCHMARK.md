@@ -1,5 +1,22 @@
 # Số đo hiệu năng
 
+## Rà lại lõi tìm kiếm (1.2.0)
+
+**Chưa đo trên Windows và trên máy của người dùng.** Máy ảo Linux 4 nhân, `qc-bench`, 1 triệu mục giả lập, p50 tính bằng ms, trước và sau khi sửa trên cùng một máy. Mỗi lần đo lệch nhau khoảng 10 đến 20%, nên chênh lệch nhỏ hơn thế không có ý nghĩa.
+
+| Câu | 1 luồng, trước | sau | 3 luồng, trước | sau |
+|---|---:|---:|---:|---:|
+| `a` | 8,7 | 6,3 | 3,8 | 2,5 |
+| `e` | 8,9 | 3,9 | 3,8 | 1,7 |
+| `1` | 5,4 | 2,6 | 2,6 | 1,2 |
+| `in` | 11,8 | 11,0 | 4,8 | 3,7 |
+| `loai:tailieu` | 23,8 | 3,1 | 8,8 | 1,8 |
+| `size:>1gb` | 7,6 | 3,6 | 2,9 | 1,5 |
+| `loai:anh ngay:30ngay` | 5,4 | 2,1 | 2,1 | 1,0 |
+| Gõ sai `invocie` | 113,9 | khoảng 78 | 41,3 | khoảng 27 |
+
+Không nhanh hơn rõ rệt: câu từ hai chữ trở lên (vốn đã nhanh), `path:`, và việc tìm chỗ 500 mục hay mở (17 còn 16 ms). Chậm đi: nạp bản lưu từ 54 lên 84 ms, chỉ lúc dịch vụ khởi động. RAM chỉ mục từ 49,6 lên 50,5 MB.
+
 ## Gợi ý khi gõ sai (1.2.0)
 
 Máy ảo Linux 4 nhân (3 luồng tìm), `qc-bench`, 1 triệu mục giả lập. **Chưa đo trên máy của người dùng.** Chỉ chạy khi câu tìm không có kết quả.

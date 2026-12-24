@@ -68,6 +68,9 @@ const SUGGEST_MS: u32 = 200;
 const INSIDE_TIMER: usize = 4;
 /// Tìm mọi thứ chỉ đọc nội dung file khi đã ngừng gõ lâu hơn: người dùng chưa chắc đã cần.
 const INSIDE_MS: u32 = 700;
+const PAINT_TIMER: usize = 5;
+/// Kết quả thường về sớm hơn thế này, nên chờ để chỉ phải vẽ một lần cho mỗi phím.
+const PAINT_MS: u32 = 30;
 const ICONS: usize = 128;
 
 const MENU_OPEN: usize = 1;
@@ -206,6 +209,8 @@ struct App {
     mouse: Cell<(i32, i32)>,
     /// Nút chuột đang chỉ vào.
     hot: Cell<Option<Spot>>,
+    /// Bề rộng cửa sổ khi đặt ô nhập lần gần nhất.
+    placed: Cell<i32>,
     /// Ô nhập đang vẽ vào bộ đệm có sẵn nền, nên không được tô nền riêng.
     printing: Cell<bool>,
     /// Biểu tượng cạnh đồng hồ đang có.
@@ -278,6 +283,7 @@ pub fn run(options: Options) -> io::Result<()> {
         wheel: Cell::new(0),
         mouse: Cell::new((0, 0)),
         hot: Cell::new(None),
+        placed: Cell::new(0),
         printing: Cell::new(false),
         tray: Cell::new(false),
         show_message: message(SHOW),
@@ -506,6 +512,7 @@ impl App {
             KillTimer(self.window, CONTENT_TIMER);
             KillTimer(self.window, SUGGEST_TIMER);
             KillTimer(self.window, INSIDE_TIMER);
+            KillTimer(self.window, PAINT_TIMER);
             ShowWindow(self.window, SW_HIDE);
         }
         self.hot.set(None);
@@ -537,6 +544,7 @@ impl App {
         let top = (scale(INPUT, dpi) - height) / 2;
         let area = Area { left, top, right: (width - scale(EDIT_RIGHT, dpi)).max(left), bottom: top + height };
         self.look.borrow_mut().place_input(area, width);
+        self.placed.set(width);
         // SAFETY: ô nhập còn sống cùng `self`.
         unsafe {
             MoveWindow(self.edit, left, top, area.right - left, height, 1);
@@ -565,6 +573,7 @@ impl App {
                 SetWindowPos(self.window, null_mut(), 0, 0, r.right - r.left, height, keep);
             }
             InvalidateRect(self.window, null(), 0);
+            KillTimer(self.window, PAINT_TIMER);
             if retry {
                 SetTimer(self.window, TIMER, RETRY_MS, None);
             } else {
@@ -659,6 +668,7 @@ impl App {
 
     /// Làm những việc phải làm sau khi chữ hoặc mục thay đổi.
     fn changed(&self, request: Option<Request>) {
+        let asked = request.is_some();
         self.send(request);
         if let Some(word) = self.view.borrow_mut().take_lookup() {
             _ = self.lookup.send(word);
@@ -684,7 +694,12 @@ impl App {
                 KillTimer(self.window, INSIDE_TIMER);
             }
         }
-        self.update();
+        if asked && self.is_visible() {
+            // SAFETY: cửa sổ còn sống cùng `self`.
+            unsafe { SetTimer(self.window, PAINT_TIMER, PAINT_MS, None) };
+        } else {
+            self.update();
+        }
     }
 
     fn send(&self, request: Option<Request>) {
@@ -1201,6 +1216,7 @@ impl App {
             WM_TIMER if w == CONTENT_TIMER => self.start_content(),
             WM_TIMER if w == SUGGEST_TIMER => self.ask_suggestions(),
             WM_TIMER if w == INSIDE_TIMER => self.start_inside(),
+            WM_TIMER if w == PAINT_TIMER => self.update(),
             WM_TIMER => self.tick(),
             WM_PAINT => self.paint(),
             WM_ERASEBKGND => return Some(1),
@@ -1209,6 +1225,8 @@ impl App {
                 // SAFETY: ô nhập còn sống cùng `self`.
                 unsafe { SetFocus(self.edit) };
             }
+            // Danh sách dài ra hay ngắn lại không đụng tới ô nhập.
+            WM_SIZE if self.placed.get() == i32::from(l as i16) => {}
             WM_SIZE => {
                 let dpi = self.look.borrow().dpi;
                 self.place_edit(l as i16 as i32, dpi);
