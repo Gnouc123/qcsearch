@@ -94,7 +94,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 
 ## Chữ trong ảnh và PDF quét
 
-- **Bộ nhận dạng có sẵn của Windows** (`Windows.Media.Ocr`, gói tiếng Anh), không phải Tesseract. Người dùng nói chỉ cần chữ không dấu, tương đối, ưu tiên nhẹ và nhanh (24/12/2026). Đã đo cả hai trên cùng ảnh ([lần chạy 51615006526](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51615006526)): Windows nhanh gấp 3 đến 8 lần, Tesseract đọc đúng dấu nhưng thêm khoảng 4 MB và một bước biên dịch dài. Windows không có gói tiếng Việt.
+- **Bộ nhận dạng có sẵn của Windows** (`Windows.Media.Ocr`, gói tiếng Anh), không phải Tesseract. Người dùng nói chỉ cần chữ không dấu, tương đối, ưu tiên nhẹ và nhanh (24/12/2026). Đã đo cả hai trên cùng ảnh ([lần chạy 51615006526](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51615006526)): Windows nhanh gấp khoảng 2 đến 5 lần, Tesseract đọc đúng dấu nhưng thêm khoảng 4 MB và một bước biên dịch dài. Windows không có gói tiếng Việt.
 - **Tìm trong ảnh không xét dấu và cho sai vài chữ cái** (5 chữ cái được sai 1, tối đa 4), vì gói tiếng Anh hay đọc "ư" thành "ur", "tr". Chữ số phải đúng, để tìm lô 42 không ra lô 43. Đổi lại, thỉnh thoảng có kết quả thừa.
 - **Chương trình riêng `qcsearch-ocr.exe`**, chạy khi cần rồi tắt: file hỏng chỉ làm sập nó, và bộ nhớ (có lúc gần 100 MB) được trả lại hết. Trang nào quá 180 giây thì bỏ. Nó không ghi file, không dùng mạng.
 - **Crate `windows`** chỉ dùng trong chương trình này, vì nhận dạng chữ và đọc trang PDF (`Windows.Data.Pdf`) là API WinRT bất đồng bộ, tự khai bảng hàm như `com.rs` thì dài và dễ sai. Giải mã ảnh bằng WIC của Windows, nên HEIC và WebP đọc được khi máy có bộ giải mã.
