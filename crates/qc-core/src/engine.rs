@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use crate::index::{EntryId, Index};
 use crate::matcher::{DirSet, Plan, dirs_in_path};
+use crate::names::{GROUP, keep};
 use crate::query::{Atom, PathFilter, Query, Test};
 use crate::similar::{Near, Search as SimilarSearch};
 
@@ -317,17 +318,21 @@ impl Job<'_> {
         }
     }
 
-    fn single(&self, plan: &Plan, range: Range<usize>, top: &mut Top, keep: bool) -> (usize, Vec<EntryId>) {
+    fn single(&self, plan: &Plan, range: Range<usize>, top: &mut Top, remember: bool) -> (usize, Vec<EntryId>) {
         let mut ids = Vec::new();
         let mut count = 0;
         let mut boosts = Boosts::new(self.request.boosts);
-        self.visit(plan, range, |id, name| {
-            count += 1;
-            if keep {
-                ids.push(id);
+        self.visit(plan, range, |group| {
+            count += group.len();
+            if remember {
+                ids.extend_from_slice(group);
             }
-            if let Some(score) = plan.score(self.index, id, name, boosts.of(id), top.floor()) {
-                top.push((score, self.index.mtime(id), Reverse(id)));
+            // Điểm cộng có thể đưa cả tên không bắt đầu bằng chữ đã gõ vào danh sách.
+            let group = if boosts.any_in(group) { group } else { plan.promising(self.index, top.floor(), group) };
+            for &id in &*group {
+                if let Some(score) = plan.score(self.index, id, boosts.of(id), top.floor()) {
+                    top.push((score, self.index.mtime(id), Reverse(id)));
+                }
             }
         });
         // Mục vừa đổi tên được xét sau cùng nên có thể sai thứ tự.
@@ -342,9 +347,11 @@ impl Job<'_> {
         let mut found = Vec::new();
         let mut boosts = Boosts::new(self.request.boosts);
         for plan in plans {
-            self.visit(plan, range.clone(), |id, name| {
-                let score = plan.score(self.index, id, name, boosts.of(id), None).unwrap_or(i32::MIN);
-                found.push((id, Reverse(score)));
+            self.visit(plan, range.clone(), |group| {
+                for &id in &*group {
+                    let score = plan.score(self.index, id, boosts.of(id), None).unwrap_or(i32::MIN);
+                    found.push((id, Reverse(score)));
+                }
             });
         }
         found.sort_unstable();
@@ -355,38 +362,30 @@ impl Job<'_> {
         found.len()
     }
 
-    /// Gọi `found` cho mọi mục trong `range` khớp `plan`.
-    fn visit(&self, plan: &Plan, range: Range<usize>, mut found: impl FnMut(EntryId, &[u8])) {
+    /// Đưa cho `found` mọi mục trong `range` khớp `plan`, từng nhóm nhỏ.
+    fn visit(&self, plan: &Plan, range: Range<usize>, mut found: impl FnMut(&mut [EntryId])) {
         let ix = self.index;
+        let mut group = [0; GROUP];
         if let Some(from) = self.from {
-            for &id in &from[range] {
-                let name = ix.fold(id);
-                if plan.holds(ix, id, name, false) {
-                    found(id, name);
-                }
+            for part in from[range].chunks(GROUP) {
+                let group = &mut group[..part.len()];
+                group.copy_from_slice(part);
+                found(plan.filter(ix, group, false));
             }
             return;
         }
+        let ids = range.start as u32..range.end as u32;
         if let Some(driver) = &plan.driver {
-            ix.names().find_all(driver, plan.letters, range.clone(), |id, name| {
-                if plan.holds(ix, id, name, true) {
-                    found(id, name);
-                }
-            });
+            ix.names().find_all(driver, plan.letters, range, |group| found(plan.filter(ix, group, true)));
         } else {
-            for id in range.start as u32..range.end as u32 {
-                if ix.in_main(id) {
-                    let name = ix.names().fold(id as usize);
-                    if plan.holds(ix, id, name, true) {
-                        found(id, name);
-                    }
-                }
+            for first in range.clone().step_by(GROUP) {
+                let group = &mut group[..GROUP.min(range.end - first)];
+                group.iter_mut().zip(first as u32..).for_each(|(slot, id)| *slot = id);
+                found(plan.filter(ix, keep(group, |id| ix.in_main(id)), true));
             }
         }
-        for (id, name) in ix.moved_in(range.start as u32..range.end as u32) {
-            if plan.holds(ix, id, name, false) {
-                found(id, name);
-            }
+        for (id, _) in ix.moved_in(ids) {
+            found(plan.filter(ix, &mut [id], false));
         }
     }
 }
@@ -401,6 +400,13 @@ struct Boosts<'a> {
 impl<'a> Boosts<'a> {
     fn new(list: &'a [(EntryId, u16)]) -> Self {
         Self { list, at: 0 }
+    }
+
+    /// Có mục nào từ mã đầu đến mã cuối của nhóm (xếp tăng dần) được cộng điểm không.
+    fn any_in(&mut self, group: &[EntryId]) -> bool {
+        let (Some(first), Some(last)) = (group.first(), group.last()) else { return false };
+        self.of(*first);
+        self.list.get(self.at).is_some_and(|(next, _)| next <= last)
     }
 
     fn of(&mut self, id: EntryId) -> u16 {

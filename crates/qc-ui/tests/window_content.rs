@@ -47,7 +47,7 @@ fn words_inside_files_are_found_from_the_keyboard() {
     let options = Options {
         pipe: pipe.clone(),
         class: class.clone(),
-        choices: Choices { hotkey: Hotkey::AltSpace, ..Choices::default() },
+        choices: Choices { hotkey: Hotkey::AltSpace, inside: true, ..Choices::default() },
         save: Arc::new(|_| Ok(())),
         show: false,
         folders: vec![folder.to_str().unwrap().into()],

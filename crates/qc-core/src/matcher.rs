@@ -3,8 +3,8 @@
 use memchr::memmem::Finder;
 
 use crate::index::{EntryId, Index};
-use crate::names::{equal_bytes, letters};
-use crate::query::{Accent, Atom, Kind, PathFilter, Test};
+use crate::names::{has_own_bit, keep, letters};
+use crate::query::{Accent, Atom, Kind, PathFilter, Test, last_extension, pack};
 use crate::rank::{ACCENT, Phrase, accents_match};
 
 /// Tập thư mục, mỗi thư mục một bit.
@@ -70,11 +70,14 @@ fn ends_chain(ix: &Index, id: EntryId, parts: &[&[u8]]) -> bool {
 
 enum Check<'q> {
     Text(Box<Finder<'q>>),
+    /// Chữ chỉ có một ký tự có bit riêng: xem bit thay vì đọc tên.
+    Letter(u8),
     Wildcard(&'q [u8]),
     /// Mẫu dạng `*chữ*`: chỉ cần có chữ đó trong tên.
     Contains(&'q [u8]),
     Ext(Extensions<'q>),
     Folder,
+    Kind(Kind),
     Size {
         min: u64,
         max: u64,
@@ -87,16 +90,27 @@ enum Check<'q> {
 }
 
 impl Check<'_> {
-    fn holds(&self, ix: &Index, id: EntryId, name: &[u8]) -> bool {
+    /// Giữ lại các mục mà điều kiện cho kết quả khác `negated`. Chỉ đọc tên khi cần.
+    fn filter<'i>(&self, ix: &Index, negated: bool, ids: &'i mut [EntryId]) -> &'i mut [EntryId] {
         match self {
-            Check::Text(f) => f.find(name).is_some(),
-            Check::Wildcard(p) => wildcard(p, name),
-            Check::Contains(s) => memchr::memmem::find(name, s).is_some(),
-            Check::Ext(list) => list.contains_extension_of(name) && !ix.is_dir(id),
-            Check::Folder => ix.is_dir(id),
-            Check::Size { min, max } => !ix.is_dir(id) && (*min..=*max).contains(&ix.size(id)),
-            Check::Date { from, to } => (*from..*to).contains(&i64::from(ix.mtime(id))),
-            Check::Path(dirs) => ix.parent(id).is_some_and(|p| p != id && dirs.contains(p)),
+            Check::Text(f) => keep(ids, |id| f.find(ix.fold(id)).is_some() != negated),
+            Check::Letter(b) => {
+                let bit = letters(&[*b]);
+                let has = |id| {
+                    if ix.in_main(id) { ix.names().letters(id as usize) & bit != 0 } else { ix.fold(id).contains(b) }
+                };
+                keep(ids, |id| has(id) != negated)
+            }
+            Check::Wildcard(p) => keep(ids, |id| wildcard(p, ix.fold(id)) != negated),
+            Check::Contains(s) => keep(ids, |id| memchr::memmem::find(ix.fold(id), s).is_some() != negated),
+            Check::Ext(list) => keep(ids, |id| (!ix.is_dir(id) && list.contains_extension_of(ix.fold(id))) != negated),
+            Check::Folder => keep(ids, |id| ix.is_dir(id) != negated),
+            Check::Kind(kind) => keep(ids, |id| ix.is_kind(id, *kind) != negated),
+            Check::Size { min, max } => {
+                keep(ids, |id| (!ix.is_dir(id) & (*min..=*max).contains(&ix.size(id))) != negated)
+            }
+            Check::Date { from, to } => keep(ids, |id| (*from..*to).contains(&i64::from(ix.mtime(id))) != negated),
+            Check::Path(dirs) => keep(ids, |id| ix.parent(id).is_some_and(|p| p != id && dirs.contains(p)) != negated),
         }
     }
 }
@@ -120,23 +134,7 @@ impl<'q> Extensions<'q> {
     }
 
     fn contains_extension_of(&self, name: &[u8]) -> bool {
-        let (dot, ext) = match name.last_chunk::<8>() {
-            // Phần lớn tên: tìm dấu chấm cuối cùng trong 8 byte cuối bằng một phép tính.
-            Some(tail) => {
-                let word = u64::from_be_bytes(*tail);
-                match equal_bytes(word, b'.') {
-                    0 => (name.len().checked_sub(9).filter(|i| name[*i] == b'.'), word),
-                    dots => {
-                        let len = dots.trailing_zeros() as usize / 8;
-                        (Some(name.len() - 1 - len), word & ((1 << (8 * len)) - 1))
-                    }
-                }
-            }
-            None => {
-                let dot = name.iter().rposition(|b| *b == b'.');
-                (dot, dot.map_or(0, |d| pack(&name[d + 1..])))
-            }
-        };
+        let (dot, ext) = last_extension(name);
         match dot {
             Some(0) => false,
             Some(_) => self.buckets >> bucket(ext) & 1 == 1 && self.short.contains(&ext),
@@ -148,11 +146,6 @@ impl<'q> Extensions<'q> {
 
 fn bucket(packed: u64) -> u32 {
     (packed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58) as u32
-}
-
-/// Gói tối đa 8 byte. Tên file không chứa byte 0 nên hai chuỗi khác nhau không trùng nhau.
-fn pack(ext: &[u8]) -> u64 {
-    ext.iter().fold(0, |n, b| n << 8 | u64::from(*b))
 }
 
 /// So mẫu `*`, `?` với cả tên. `?` ứng với một ký tự, không phải một byte.
@@ -220,7 +213,10 @@ impl<'q> Plan<'q> {
                         terms.push(needle);
                         accents.extend(&t.accent);
                     }
-                    Check::Text(Box::new(Finder::new(needle)))
+                    match needle {
+                        [b] if has_own_bit(*b) => Check::Letter(*b),
+                        _ => Check::Text(Box::new(Finder::new(needle))),
+                    }
                 }
                 Test::Wildcard(p) => {
                     if !atom.negated {
@@ -232,7 +228,7 @@ impl<'q> Plan<'q> {
                     }
                 }
                 Test::Kind(Kind::Folder) => Check::Folder,
-                Test::Kind(k) => Check::Ext(Extensions::new(k.extensions().iter().copied())),
+                Test::Kind(k) => Check::Kind(*k),
                 Test::Ext(list) => {
                     if let ([one], false) = (list.as_slice(), atom.negated) {
                         sure = one.as_bytes();
@@ -253,12 +249,14 @@ impl<'q> Plan<'q> {
         }
         // Chỉ điều kiện chữ được `driver` bảo đảm trọn vẹn.
         let driven = match best {
-            Some((i, _)) if matches!(checks[i].1, Check::Text(_) | Check::Contains(_)) => Some(checks.remove(i).1),
+            Some((i, _)) if matches!(checks[i].1, Check::Text(_) | Check::Letter(_) | Check::Contains(_)) => {
+                Some(checks.remove(i).1)
+            }
             _ => None,
         };
         // Phép thử rẻ chạy trước.
         checks.sort_by_key(|(_, c)| match c {
-            Check::Folder | Check::Size { .. } | Check::Date { .. } => 0,
+            Check::Folder | Check::Kind(_) | Check::Letter(_) | Check::Size { .. } | Check::Date { .. } => 0,
             Check::Path(_) => 1,
             Check::Ext(_) => 2,
             Check::Text(_) | Check::Contains(_) => 3,
@@ -270,19 +268,35 @@ impl<'q> Plan<'q> {
         Plan { driver: best.map(|(_, s)| Finder::new(s)), letters, rest: checks, driven, phrase, accents }
     }
 
-    /// Mục có thỏa mọi điều kiện không. `by_driver` khi mục vừa được tìm thấy nhờ `driver`.
-    pub fn holds(&self, ix: &Index, id: EntryId, name: &[u8], by_driver: bool) -> bool {
-        (by_driver || self.driven.as_ref().is_none_or(|c| c.holds(ix, id, name)))
-            && self.rest.iter().all(|(negated, c)| c.holds(ix, id, name) != *negated)
+    /// Giữ lại các mục thỏa mọi điều kiện. `by_driver` khi chúng vừa được tìm thấy nhờ `driver`.
+    pub fn filter<'i>(&self, ix: &Index, mut ids: &'i mut [EntryId], by_driver: bool) -> &'i mut [EntryId] {
+        if let Some(c) = self.driven.as_ref().filter(|_| !by_driver) {
+            ids = c.filter(ix, false, ids);
+        }
+        for (negated, c) in &self.rest {
+            ids = c.filter(ix, *negated, ids);
+        }
+        ids
+    }
+
+    /// Bỏ các mục mà chỉ xem byte đầu của tên đã biết chắc điểm thấp hơn `floor`, để khỏi phải đọc cả tên.
+    /// Chỉ đúng với các mục không có điểm cộng.
+    pub fn promising<'i>(&self, ix: &Index, floor: Option<i32>, ids: &'i mut [EntryId]) -> &'i mut [EntryId] {
+        let (Some(phrase), Some(floor)) = (&self.phrase, floor) else { return ids };
+        let accent = if self.accents.is_empty() { 0 } else { ACCENT };
+        if !phrase.needs_prefix(floor - accent) {
+            return ids;
+        }
+        keep(ids, |id| ix.names().first(id as usize).is_none_or(|b| phrase.may_start_with(b)))
     }
 
     /// Điểm của mục đã khớp, hoặc `None` nếu chắc chắn thấp hơn `floor`.
     /// So dấu tốn thời gian nên chỉ làm khi kết quả đó có thể lọt vào danh sách.
-    pub fn score(&self, ix: &Index, id: EntryId, name: &[u8], boost: u16, floor: Option<i32>) -> Option<i32> {
+    pub fn score(&self, ix: &Index, id: EntryId, boost: u16, floor: Option<i32>) -> Option<i32> {
         let Some(phrase) = &self.phrase else { return Some(0).filter(|s| floor.is_none_or(|f| *s >= f)) };
         let may_have_accents = !self.accents.is_empty() && ix.has_marks(id);
         let accent = if may_have_accents { ACCENT } else { 0 };
-        let base = phrase.score(name, boost, floor.map(|f| f - accent), || ix.is_noisy(id))?;
+        let base = phrase.score(ix.fold(id), boost, floor.map(|f| f - accent), || ix.is_noisy(id))?;
         if may_have_accents && accents_match(&ix.name(id), &self.accents) {
             return Some(base + ACCENT);
         }

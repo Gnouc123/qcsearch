@@ -25,6 +25,20 @@ pub(crate) const RAW: u8 = 2;
 const ERASED: u8 = 0xFF;
 const STRIDE: usize = 32;
 
+/// Số mục được xét cùng lúc. Các phép lọc chạy trên cả nhóm nên bộ xử lý không phải đoán từng mục.
+pub(crate) const GROUP: usize = 256;
+
+/// Dồn các mã thỏa `test` về đầu, giữ thứ tự.
+pub(crate) fn keep(ids: &mut [u32], test: impl Fn(u32) -> bool) -> &mut [u32] {
+    let mut n = 0;
+    for i in 0..ids.len() {
+        let id = ids[i];
+        ids[n] = id;
+        n += usize::from(test(id));
+    }
+    &mut ids[..n]
+}
+
 /// Thêm phần tử mà không để `Vec` tăng gấp đôi dung lượng.
 pub(crate) fn push_tight<T>(v: &mut Vec<T>, x: T) {
     reserve_tight(v, 1);
@@ -62,7 +76,7 @@ const LETTER: [u32; 256] = {
 };
 
 /// Byte có bit riêng trong [`LETTER`].
-fn has_own_bit(b: u8) -> bool {
+pub(crate) fn has_own_bit(b: u8) -> bool {
     matches!(b, b'a'..=b'z' | b'0'..=b'2')
 }
 
@@ -78,6 +92,8 @@ pub(crate) struct Names {
     starts: Vec<u32>,
     /// [`letters`] của từng tên, để tìm 1 ký tự mà không phải đọc tên. Dựng lại khi nạp, không lưu.
     letters: Vec<u32>,
+    /// Byte đầu của từng tên, [`ERASED`] nếu tên trống hoặc đã xóa. Dựng lại khi nạp, không lưu.
+    first: Vec<u8>,
     extra: Vec<u8>,
     extra_at: Vec<u32>,
 }
@@ -98,6 +114,16 @@ impl Names {
         self.letters[i]
     }
 
+    /// Byte đầu của tên `i`; `None` nếu tên trống hoặc không nằm trong vùng chính.
+    pub fn first(&self, i: usize) -> Option<u8> {
+        Some(self.first[i]).filter(|b| *b != ERASED)
+    }
+
+    /// Độ dài tên `i`.
+    pub fn name_len(&self, i: usize) -> usize {
+        self.end(i) - self.start(i)
+    }
+
     fn begin_entry(&mut self) {
         if self.len().is_multiple_of(STRIDE) {
             push_tight(&mut self.extra_at, self.extra.len() as u32);
@@ -112,6 +138,7 @@ impl Names {
         reserve_tight(&mut self.fold, name.len() * 3 + 1);
         fold_wtf8(name, &mut self.fold);
         push_tight(&mut self.letters, letters(&self.fold[start..]));
+        push_tight(&mut self.first, self.fold.get(start).copied().unwrap_or(ERASED));
         let kind = if self.fold[start..] == *name {
             PLAIN
         } else if name.is_ascii() {
@@ -143,13 +170,15 @@ impl Names {
         &self.fold[self.start(i)..self.end(i)]
     }
 
-    /// Gọi `found` cho mỗi tên trong `range` có chứa chuỗi của `needle`, theo thứ tự.
+    /// Đưa cho `found` mã của mọi tên trong `range` có chứa chuỗi của `needle`, theo thứ tự, từng nhóm nhỏ.
     /// `with` là các ký tự mà tên cần có thêm, dạng [`letters`].
-    pub fn find_all(&self, needle: &Finder, with: u32, range: Range<usize>, mut found: impl FnMut(u32, &[u8])) {
+    pub fn find_all(&self, needle: &Finder, with: u32, range: Range<usize>, mut found: impl FnMut(&mut [u32])) {
         if let [b] = *needle.needle() {
             return self.find_byte(b, with, range, found);
         }
         let limit = self.start(range.end);
+        let mut ids = [0; GROUP];
+        let mut n = 0;
         let mut i = range.start;
         let mut from = self.start(i);
         while let Some(at) = needle.find(&self.fold[from..limit]) {
@@ -158,15 +187,20 @@ impl Names {
             while self.start(i + 1) <= at {
                 i += 1;
             }
-            found(i as u32, self.fold(i));
+            ids[n] = i as u32;
+            n += 1;
+            if n == GROUP {
+                found(&mut ids);
+                n = 0;
+            }
             i += 1;
             from = self.start(i);
         }
+        found(&mut ids[..n]);
     }
 
     /// Một ký tự khớp rất nhiều tên, nên tìm trong `letters` thay vì quét vùng tên.
-    fn find_byte(&self, b: u8, with: u32, range: Range<usize>, mut found: impl FnMut(u32, &[u8])) {
-        const GROUP: usize = 256;
+    fn find_byte(&self, b: u8, with: u32, range: Range<usize>, mut found: impl FnMut(&mut [u32])) {
         let with = with | LETTER[usize::from(b)];
         let exact = has_own_bit(b);
         let mut ids = [0; GROUP];
@@ -177,12 +211,8 @@ impl Names {
                 ids[n] = id;
                 n += usize::from(has & with == with);
             }
-            for id in &ids[..n] {
-                let name = self.fold(*id as usize);
-                if exact || memchr::memchr(b, name).is_some() {
-                    found(*id, name);
-                }
-            }
+            let ids = &mut ids[..n];
+            found(if exact { ids } else { keep(ids, |id| memchr::memchr(b, self.fold(id as usize)).is_some()) });
         }
     }
 
@@ -229,6 +259,7 @@ impl Names {
         reserve_tight(&mut self.fold, name.len());
         self.fold.extend_from_slice(name);
         push_tight(&mut self.letters, other.letters[i]);
+        push_tight(&mut self.first, other.first[i]);
         reserve_tight(&mut self.extra, len);
         self.extra.extend_from_slice(&other.extra[at..at + len]);
         at + len
@@ -245,6 +276,7 @@ impl Names {
             fold: Vec::with_capacity(other.fold.len()),
             starts: Vec::with_capacity(other.starts.len()),
             letters: Vec::with_capacity(other.letters.len()),
+            first: Vec::with_capacity(other.first.len()),
             extra: Vec::with_capacity(other.extra.len()),
             extra_at: Vec::with_capacity(other.extra_at.len()),
         }
@@ -253,6 +285,7 @@ impl Names {
     /// Xóa chữ tại chỗ để không truy vấn nào khớp nữa. Trả về số byte bỏ phí.
     pub fn erase(&mut self, i: usize) -> usize {
         let (start, end) = (self.start(i), self.end(i));
+        self.first[i] = ERASED;
         let bytes = &mut self.fold[start..end];
         if bytes.first() == Some(&ERASED) {
             return 0;
@@ -277,6 +310,7 @@ impl Names {
             return Err(corrupt("vị trí tên sai"));
         }
         names.letters = (0..names.len()).map(|i| letters(names.fold(i))).collect();
+        names.first = (0..names.len()).map(|i| names.fold(i).first().copied().unwrap_or(ERASED)).collect();
         let mut at = 0;
         names.extra_at.reserve_exact(names.len().div_ceil(STRIDE));
         for i in 0..names.len() {
@@ -298,13 +332,14 @@ impl Names {
         self.fold.shrink_to_fit();
         self.starts.shrink_to_fit();
         self.letters.shrink_to_fit();
+        self.first.shrink_to_fit();
         self.extra.shrink_to_fit();
         self.extra_at.shrink_to_fit();
     }
 
     pub fn heap_bytes(&self) -> usize {
         let words = self.starts.capacity() + self.letters.capacity() + self.extra_at.capacity();
-        self.fold.capacity() + self.extra.capacity() + 4 * words
+        self.fold.capacity() + self.first.capacity() + self.extra.capacity() + 4 * words
     }
 }
 

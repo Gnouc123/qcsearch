@@ -17,6 +17,10 @@
 
 - **Tên file:** lưu bản bỏ dấu của mọi tên trong một vùng liền nhau để quét. Tên gốc không lưu lại nguyên bản nếu chỉ khác chữ hoa: chỉ lưu 1 bit mỗi ký tự. Tên có dấu mới lưu thêm nguyên bản. Khác gợi ý ở SPEC 6.3 (lưu thêm bản không dấu) nhưng cùng mục đích và tốn ít RAM hơn.
 - **Tìm một ký tự bằng bảng riêng** (`letters` trong `names.rs`): mỗi tên có một số 32 bit cho biết nó chứa những chữ cái nào, nên câu chỉ có một ký tự không phải đọc vùng tên. Tốn 4 byte mỗi file. Chọn cách này vì phím đầu tiên là lúc chậm nhất, và SPEC đặt phản hồi trước RAM. Bảng được dựng lại khi nạp nên định dạng snapshot không đổi. Đã thử quét từng tên bằng phép so 8 byte một lần: chậm hơn cách cũ nên bỏ.
+- **Lọc theo nhóm 256 mục** (`keep` trong `names.rs`): mỗi điều kiện chạy một mạch trên cả nhóm và không rẽ nhánh theo từng mục, thay vì thử mọi điều kiện cho từng mục. Tên chỉ được đọc khi điều kiện cần tới.
+- **Loại file** (ảnh, video, nhạc, tài liệu) nằm trong 4 bit còn trống của cờ, tính khi thêm hay đổi tên, nên `loai:` không phải đọc tên và không tốn thêm RAM.
+- **Byte đầu của tên** có bảng riêng (1 byte mỗi file): khi danh sách đã đủ tên bắt đầu bằng chữ vừa gõ thì các tên khác chỉ được đếm, không phải đọc.
+- **Đã thử và bỏ:** ba cách quét riêng cho câu 2 ký tự (đánh dấu bằng bit, so 8 byte, so cửa sổ 32 byte). Có câu nhanh hơn nhưng câu khác chậm đi so với `memmem`.
 - **Không có cột đuôi file** (khác gợi ý SPEC 6.2): đọc đuôi từ tên đủ nhanh và bớt 2 MB.
 - **Đổi tên:** tên cũ bị xóa tại chỗ, tên mới nằm tạm bên ngoài; sau 8.192 lần thì gộp lại.
 - **Mã file đã xóa được dùng lại**, để file tạm sinh ra liên tục không làm RAM phình. Mã thư mục không dùng lại vì mục con có thể còn trỏ tới.
@@ -71,6 +75,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Win+Space** bị Windows giữ để đổi bàn phím nên phải nghe bàn phím bằng hook (`WH_KEYBOARD_LL`) trên một luồng riêng. Hook không ghi lại phím nào. Giới hạn của Windows: khi cửa sổ đang dùng chạy quyền admin, hook không nhận được phím, nên Win+Space lúc đó vẫn đổi bàn phím.
 - **Phím Win bấm riêng và Win+S** (v1.1.0) dùng chung hook đó, mặc định bật, tắt được trong Cài đặt. Phím Win chỉ tính là bấm riêng nếu từ lúc bấm đến lúc nhả không có phím hay nút chuột nào khác; Win+E, Win+L, Win+Shift+S... vẫn của Windows. Để menu Start không mở, hook giấu lần nhả thật rồi tự gửi một phím vô nghĩa và lần nhả Win. Không sửa registry hay tắt menu Start: thoát QCsearch là mọi phím trở lại như cũ, và Ctrl+Esc luôn mở được Start.
 - **Gộp phím:** chỉ gửi truy vấn khi hàng đợi không còn phím nào, không dùng độ trễ cố định.
+- **Vẽ một lần mỗi phím:** sau khi gửi truy vấn thì chờ kết quả rồi mới vẽ, tối đa 30 ms. Trước đây vẽ ngay rồi vẽ lại khi có kết quả.
 - **Enter khi kết quả chưa về** thì chờ kết quả của đúng chữ vừa gõ, để không mở nhầm file của lần tìm trước.
 - **Icon** hỏi theo đuôi file nên không đụng tới file; riêng exe, lnk, ico phải đọc chính file.
 - **Luồng nền** chỉ báo "có thư" cho cửa sổ; nội dung nằm trong hàng đợi riêng, vì chương trình khác cũng gửi được tin nhắn cho cửa sổ.
@@ -84,7 +89,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - Ảnh chụp chỉ nằm trong RAM và bị bỏ khi cửa sổ ẩn. Lớp phủ đậm 78% để chữ đọc được trên mọi hình nền.
 - **Góc bo** cũng dùng ảnh chụp đó để vẽ mép cong mịn, vì Windows 10 chỉ cắt được cửa sổ thành hình có răng cưa.
 - **Các nút chọn mục** chỉ thêm bộ lọc có sẵn vào câu tìm, nên dịch vụ không phải đổi. Chữ trong ô nhập giữ nguyên.
-- **Mục Tất cả tìm luôn trong nội dung** nhưng chờ lâu hơn (0,7 giây), dừng ở 20 file, và đứng dưới các file khớp tên để danh sách không nhảy. Tắt được vì tốn ổ đĩa hơn.
+- **Mục Tất cả tìm luôn trong nội dung** (từ 1.2.0 mặc định tắt vì tốn ổ đĩa; người dùng đã chọn như vậy). Khi bật thì chờ lâu hơn (0,7 giây), dừng ở 20 file, và đứng dưới các file khớp tên để danh sách không nhảy.
 - **Biểu tượng cạnh đồng hồ** mặc định tắt theo yêu cầu của người dùng (khác SPEC mục 8).
 
 ## Tìm trong nội dung

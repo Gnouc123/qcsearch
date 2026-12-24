@@ -45,6 +45,17 @@ pub(crate) struct Phrase<'q> {
 }
 
 impl Phrase<'_> {
+    /// Để đạt `floor`, tên không có điểm cộng phải bắt đầu bằng chữ đã gõ.
+    pub fn needs_prefix(&self, floor: i32) -> bool {
+        TIER < floor
+    }
+
+    /// `false` thì tên bắt đầu bằng `first` chắc chắn không bắt đầu bằng từ nào đã gõ.
+    pub fn may_start_with(&self, first: u8) -> bool {
+        let same = |b: &u8| *b == first || (is_separator(*b) && is_separator(first));
+        self.terms.iter().any(|t| t.needle().first().is_some_and(same))
+    }
+
     /// Điểm chưa tính dấu, hoặc `None` nếu chắc chắn thấp hơn `floor`.
     /// `name` là tên đã bỏ dấu và chứa mọi từ.
     pub fn score(&self, name: &[u8], boost: u16, floor: Option<i32>, noisy: impl FnOnce() -> bool) -> Option<i32> {

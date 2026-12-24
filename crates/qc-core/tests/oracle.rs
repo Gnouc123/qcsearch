@@ -4,6 +4,7 @@
 use qc_core::engine::*;
 use qc_core::index::*;
 use qc_core::query::*;
+use qc_core::store::{Loader, Saver};
 use unicode_normalization::UnicodeNormalization;
 
 const CLOCK: Clock = Clock { now: 1_797_994_800, utc_offset: 7 * 3600 };
@@ -93,9 +94,10 @@ impl Naive<'_> {
             Test::Wildcard(p) => glob(&p.chars().collect::<Vec<_>>(), &name.chars().collect::<Vec<_>>()),
             Test::Ext(list) => ext_in(&list.iter().map(String::as_str).collect::<Vec<_>>()),
             Test::Kind(Kind::Folder) => e.is_dir,
-            Test::Kind(Kind::Image) => ext_in(&["jpg", "png"]),
+            Test::Kind(Kind::Image) => ext_in(&["jpg", "jpeg", "png"]),
+            Test::Kind(Kind::Video) => ext_in(&["m2ts"]),
+            Test::Kind(Kind::Audio) => ext_in(&["mp3"]),
             Test::Kind(Kind::Document) => ext_in(&["pdf", "docx", "txt"]),
-            Test::Kind(_) => false,
             Test::Size { min, max } => !e.is_dir && (*min..=*max).contains(&e.size),
             Test::Date { from, to } => (*from..*to).contains(&i64::from(e.mtime)),
             Test::Path(p) => {
@@ -430,5 +432,64 @@ fn boosts_reach_exactly_their_entries() {
             *score += boosts.iter().find(|b| b.0 == *id).map_or(0, |b| i32::from(b.1));
         }
         assert_eq!(scores(&mut e, &boosts), want, "{text}");
+    }
+}
+
+/// Tìm trong danh sách ngắn thì phần lớn mục bị loại sớm; mục có điểm cộng không được bị loại nhầm.
+#[test]
+fn a_short_list_is_the_top_of_the_full_list_with_boosts() {
+    let mut r = Rng(31);
+    let (ix, mut all) = build(&mut r, 5000);
+    let mut e = LocalEngine::with_threads(ix, 1);
+    mutate(&mut r, e.index_mut(), &mut all);
+    let ids: Vec<EntryId> = e.index().ids().collect();
+    for every in [3, 400, 2000] {
+        let boosts: Vec<(EntryId, u16)> = ids.iter().step_by(every).map(|id| (*id, (id * 37 % 1500) as u16)).collect();
+        for text in ["a", "o", "1", "ho", "hoa", "á", "-", "a n", "loai:anh a", "hoa | bao"] {
+            let Ok(Input::Files(q)) = parse(text, &CLOCK) else { panic!("{text}") };
+            let mut find = |limit| {
+                e.index_mut();
+                e.search(&Request { boosts: &boosts, ..Request::new(&q, limit) }).unwrap()
+            };
+            let (full, short) = (find(usize::MAX), find(20));
+            assert_eq!(short.total, full.total, "{text}");
+            assert_eq!(short.hits, full.hits[..20.min(full.hits.len())], "{text}, {every}");
+        }
+    }
+}
+
+/// Loại file được nhớ sẵn khi thêm, đổi tên và nạp lại.
+#[test]
+fn kinds_follow_the_name_after_renames_and_reloads() {
+    let names = ["a.pdf", "a.jpeg", "a.PDF", ".pdf", "pdf", "a.pdf.exe", "a.m2ts", "a.mp3", "a.", "dài.docx", "x.xyz"];
+    let mut ix = Index::new();
+    let root = ix.add_root("C:").unwrap();
+    let mut all = vec![Entry { id: root, name: "C:".into(), parent: 0, is_dir: true, size: 0, mtime: 0, alive: true }];
+    for name in names {
+        for is_dir in [false, true] {
+            all.push(Entry { name: name.into(), is_dir, ..all[0].clone() });
+            add(&mut ix, &mut all, usize::MAX);
+        }
+    }
+    let queries = ["loai:tailieu", "loai:anh", "loai:video", "loai:nhac", "loai:thumuc", "!loai:tailieu", "loai:anh a"];
+    let mut e = LocalEngine::with_threads(ix, 1);
+    for q in queries {
+        check(&mut e, &all, q, 50);
+    }
+    let count = all.len();
+    for i in 1..count {
+        all[i].name = names[(i * 5) % names.len()].into();
+        e.index_mut().rename(all[i].id, all[i].name.as_bytes()).unwrap();
+    }
+    for q in queries {
+        check(&mut e, &all, q, 50);
+    }
+    let mut out = Saver::new(Vec::new());
+    e.index_mut().save(&mut out).unwrap();
+    let data = out.finish().unwrap();
+    let mut from = Loader::new(data.as_slice(), data.len() as u64);
+    let mut e = LocalEngine::with_threads(Index::load(&mut from).unwrap(), 1);
+    for q in queries {
+        check(&mut e, &all, q, 50);
     }
 }

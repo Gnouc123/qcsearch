@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read, Write};
 
-use crate::names::{Names, push_tight};
+use crate::names::{Names, letters, push_tight};
+use crate::query::Kind;
 use crate::store::{Loader, Saver, corrupt};
 use crate::text::fold_wtf8;
 
@@ -24,6 +25,9 @@ const DELETED: u8 = 2;
 const MOVED: u8 = 4;
 /// Thư mục hệ thống, thư mục tạm, hoặc nằm trong một thư mục như vậy.
 const NOISY: u8 = 8;
+/// Bốn bit cao: loại file theo đuôi, xem [`Kind::code`]. Tính lại khi nạp.
+const KIND_SHIFT: u32 = 4;
+const KIND: u8 = 0xF0;
 
 /// Giá trị trạng thái của [`Index::propagate`] phải nhỏ hơn mức này.
 pub(crate) const MAX_STATE: u8 = 254;
@@ -63,6 +67,11 @@ pub struct NewEntry<'a> {
 struct MovedName {
     fold: Box<[u8]>,
     original: Box<[u8]>,
+}
+
+/// Loại file đặt vào đúng chỗ trong cờ; `flags` cho biết có phải thư mục không.
+fn kind_flag(flags: u8, fold: &[u8]) -> u8 {
+    if flags & DIR != 0 { 0 } else { Kind::code_of(fold) << KIND_SHIFT }
 }
 
 #[derive(Default)]
@@ -110,6 +119,7 @@ impl Index {
                 return Err(IndexError::Full);
             }
             self.names.push(e.name);
+            let flags = flags | kind_flag(flags, self.names.fold(id as usize));
             push_tight(&mut self.parents, parent);
             push_tight(&mut self.sizes, 0);
             push_tight(&mut self.mtimes, 0);
@@ -246,13 +256,9 @@ impl Index {
         /// Bản bỏ dấu của tên, rồi số thứ tự và thư mục chứa của từng đường dẫn có tên đó.
         type Wanted = HashMap<Vec<u8>, Vec<(usize, Vec<u8>)>>;
         let mut wanted = Wanted::new();
-        // Loại nhanh phần lớn tên trước khi phải tra bảng.
-        let sketch = |fold: &[u8]| {
-            // Đầu tên hay giống nhau, cuối tên là đuôi file, nên lấy thêm khúc giữa.
-            let part = |at: usize| fold.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-            let n = fold.len();
-            let mix = part(0) ^ part(n / 2).rotate_left(11) ^ part(n.saturating_sub(8)).rotate_left(21) ^ n as u32;
-            (mix.wrapping_mul(0x9E37_79B1) >> 16) as usize
+        // Loại nhanh phần lớn tên mà không phải đọc chữ của chúng.
+        let sketch = |letters: u32, len: usize| {
+            ((letters ^ (len as u32).rotate_right(8)).wrapping_mul(0x9E37_79B1) >> 16) as usize
         };
         let mut likely = vec![false; 1 << 16];
         for (i, path) in paths.iter().enumerate() {
@@ -262,18 +268,17 @@ impl Index {
                 fold
             });
             let (Some(name), Some(parent)) = (parts.next(), parts.next()) else { continue };
-            likely[sketch(&name)] = true;
+            likely[sketch(letters(&name), name.len())] = true;
             wanted.entry(name).or_default().push((i, parent));
         }
         if wanted.is_empty() {
             return out;
         }
-        for id in self.ids() {
-            let fold = self.fold(id);
-            if !likely[sketch(fold)] {
-                continue;
-            }
-            let Some(same_name) = wanted.get(fold) else { continue };
+        let names = &self.names;
+        let in_main = (0..names.len()).filter(|i| likely[sketch(names.letters(*i), names.name_len(*i))]);
+        let in_main = in_main.map(|i| i as EntryId).filter(|id| self.in_main(*id));
+        for id in in_main.chain(self.moved.keys().copied()) {
+            let Some(same_name) = wanted.get(self.fold(id)) else { continue };
             for (i, parent) in same_name {
                 // Nhiều file trùng tên ở các thư mục khác nhau: xem tên thư mục trước khi dựng cả đường dẫn.
                 let near = self.parent(id).is_some_and(|p| self.fold(p) == parent);
@@ -347,6 +352,9 @@ impl Index {
                 }
             }
         }
+        for (i, f) in flags.iter_mut().enumerate().filter(|(_, f)| **f & DELETED == 0) {
+            *f |= kind_flag(*f, names.fold(i));
+        }
         let free = (0..n as u32).rev().filter(|i| flags[*i as usize] & DELETED != 0 && !used[*i as usize]).collect();
         Ok(Self { names, parents, sizes, big_sizes, mtimes, flags, free, live, ..Self::default() })
     }
@@ -373,6 +381,11 @@ impl Index {
     /// Mục còn tồn tại và tên nằm trong vùng chính.
     pub(crate) fn in_main(&self, id: EntryId) -> bool {
         self.flags[id as usize] & (DELETED | MOVED) == 0
+    }
+
+    /// File (không phải thư mục) có đuôi thuộc loại `kind`.
+    pub(crate) fn is_kind(&self, id: EntryId, kind: Kind) -> bool {
+        self.flags[id as usize] & KIND == kind.code() << KIND_SHIFT
     }
 
     pub(crate) fn moved_in(&self, ids: std::ops::Range<EntryId>) -> impl Iterator<Item = (EntryId, &[u8])> {
@@ -482,8 +495,9 @@ impl Index {
     fn put_moved(&mut self, id: EntryId, name: &[u8]) {
         let mut fold = Vec::new();
         fold_wtf8(name, &mut fold);
+        let flags = &mut self.flags[id as usize];
+        *flags = *flags & !KIND | MOVED | kind_flag(*flags, &fold);
         self.moved.insert(id, MovedName { fold: fold.into(), original: name.into() });
-        self.flags[id as usize] |= MOVED;
     }
 
     /// Gộp tên nằm ngoài và bỏ chỗ phí khi đã tích nhiều. Mã của các mục không đổi.

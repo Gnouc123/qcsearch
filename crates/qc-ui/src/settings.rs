@@ -28,7 +28,9 @@ const HISTORY: &str = "History";
 const ENGINE: &str = "WebEngine";
 const SUGGEST: &str = "WebSuggest";
 const TRAY: &str = "TrayIcon";
-const INSIDE: &str = "SearchInside";
+/// Tên khác bản 1.1 (`SearchInside`): bản đó lưu "bật" mỗi khi bấm Lưu dù người dùng không chọn,
+/// nên nay bỏ qua giá trị cũ để mặc định mới có hiệu lực.
+const INSIDE: &str = "SearchInsideAll";
 const PICTURES: &str = "ReadPictures";
 const BLUR: &str = "Blur";
 const WIN: &str = "WinKey";
@@ -117,7 +119,7 @@ impl Default for Choices {
             suggest: false,
             history: true,
             tray: false,
-            inside: true,
+            inside: false,
             pictures: true,
             blur: true,
             win: true,

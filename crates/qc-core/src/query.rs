@@ -1,5 +1,8 @@
 //! Phân tích chữ người dùng gõ thành truy vấn (SPEC mục 9 và 6.4).
 
+use std::sync::OnceLock;
+
+use crate::names::equal_bytes;
 use crate::text::{accent_form, fold, tone_form};
 
 const DAY: i64 = 86_400;
@@ -84,6 +87,32 @@ pub struct PathFilter {
     pub parts: Vec<String>,
 }
 
+/// Gói tối đa 8 byte. Tên file không chứa byte 0 nên hai chuỗi khác nhau không trùng nhau.
+pub(crate) fn pack(ext: &[u8]) -> u64 {
+    ext.iter().fold(0, |n, b| n << 8 | u64::from(*b))
+}
+
+/// Vị trí dấu chấm cuối cùng và phần sau nó, dạng [`pack`]. Đuôi dài hơn 8 byte coi như không có dấu chấm.
+pub(crate) fn last_extension(name: &[u8]) -> (Option<usize>, u64) {
+    match name.last_chunk::<8>() {
+        // Phần lớn tên: tìm dấu chấm trong 8 byte cuối bằng một phép tính.
+        Some(tail) => {
+            let word = u64::from_be_bytes(*tail);
+            match equal_bytes(word, b'.') {
+                0 => (name.len().checked_sub(9).filter(|i| name[*i] == b'.'), word),
+                dots => {
+                    let len = dots.trailing_zeros() as usize / 8;
+                    (Some(name.len() - 1 - len), word & ((1 << (8 * len)) - 1))
+                }
+            }
+        }
+        None => {
+            let dot = name.iter().rposition(|b| *b == b'.');
+            (dot, dot.map_or(0, |d| pack(&name[d + 1..])))
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Image,
@@ -94,6 +123,38 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Số từ 1 đến 15; 0 dành cho file không thuộc loại nào.
+    pub(crate) fn code(self) -> u8 {
+        self as u8 + 1
+    }
+
+    /// [`Self::code`] của file mang tên này (đã bỏ dấu, chữ thường), 0 nếu không thuộc loại nào.
+    pub(crate) fn code_of(name: &[u8]) -> u8 {
+        const SLOTS: usize = 256;
+        let slot = |ext: u64| (ext.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize;
+        /// Bảng băm: đuôi file gói thành số, và loại của nó. Trùng chỗ thì nằm ở chỗ trống kế tiếp.
+        static KNOWN: OnceLock<[(u64, u8); 256]> = OnceLock::new();
+        let known = KNOWN.get_or_init(|| {
+            let mut table = [(0, 0); SLOTS];
+            for kind in [Kind::Image, Kind::Video, Kind::Audio, Kind::Document] {
+                for ext in kind.extensions().iter().map(|e| pack(e.as_bytes())) {
+                    let mut at = slot(ext);
+                    while table[at].1 != 0 {
+                        at = (at + 1) % SLOTS;
+                    }
+                    table[at] = (ext, kind.code());
+                }
+            }
+            table
+        });
+        let (Some(1..), ext) = last_extension(name) else { return 0 };
+        let mut at = slot(ext);
+        while known[at].1 != 0 && known[at].0 != ext {
+            at = (at + 1) % SLOTS;
+        }
+        known[at].1
+    }
+
     pub(crate) fn extensions(self) -> &'static [&'static str] {
         match self {
             Kind::Image => &[

@@ -165,13 +165,15 @@ impl<'a> Search<'a> {
             }
             let range = start as u32..(start + BLOCK).min(self.index.capacity()) as u32;
             for id in range.clone() {
-                if self.may_fit(names.letters(id as usize)) && self.index.in_main(id) {
-                    self.visit(id, names.fold(id as usize), &mut found);
+                let have = names.letters(id as usize);
+                if self.may_fit(have) && self.index.in_main(id) {
+                    self.visit(id, names.fold(id as usize), have, &mut found);
                 }
             }
             for (id, name) in self.index.moved_in(range) {
-                if self.may_fit(letters(name)) {
-                    self.visit(id, name, &mut found);
+                let have = letters(name);
+                if self.may_fit(have) {
+                    self.visit(id, name, have, &mut found);
                 }
             }
         }
@@ -182,12 +184,12 @@ impl<'a> Search<'a> {
         self.words.iter().all(|w| (w.letters & !have).count_ones() as usize <= w.most)
     }
 
-    fn visit(&self, id: EntryId, name: &[u8], found: &mut Found) {
+    fn visit(&self, id: EntryId, name: &[u8], have: u32, found: &mut Found) {
         let limit = self.cheapest.load(Ordering::Relaxed).saturating_add(WORSE);
         let mut cost = 0;
         let mut fixes: Vec<Option<Match>> = Vec::with_capacity(self.words.len());
         for w in &self.words {
-            if w.finder.find(name).is_some() {
+            if w.letters & !have == 0 && w.finder.find(name).is_some() {
                 fixes.push(None);
                 continue;
             }
@@ -198,7 +200,7 @@ impl<'a> Search<'a> {
             }
             fixes.push(Some(m));
         }
-        if cost == 0 || !self.filters.holds(self.index, id, name, false) {
+        if cost == 0 || self.filters.filter(self.index, &mut [id], false).is_empty() {
             return;
         }
         self.cheapest.fetch_min(cost, Ordering::Relaxed);
@@ -274,6 +276,9 @@ fn nearest(w: &Word, name: &[u8]) -> Option<Match> {
 fn cost(w: &Word, word: &[u8]) -> Option<u32> {
     // Chữ quá ngắn thì "gần giống" không nói lên điều gì.
     if word.len() < 2 || word.len() + w.most < w.text.len() {
+        return None;
+    }
+    if (w.letters & !letters(word)).count_ones() as usize > w.most {
         return None;
     }
     // Chữ đang gõ dở chỉ xét khi đã đủ dài để không khớp bừa.
