@@ -1,5 +1,17 @@
 # Số đo hiệu năng
 
+## Gợi ý khi gõ sai (1.2.0)
+
+Máy ảo Linux 4 nhân (3 luồng tìm), `qc-bench`, 1 triệu mục giả lập. **Chưa đo trên máy của người dùng.** Chỉ chạy khi câu tìm không có kết quả.
+
+| Gõ sai | Gợi ý | p50 (ms) | p95 (ms) |
+|---|---|---:|---:|
+| `hoa dno` | hoa don | 35,2 | 46,0 |
+| `invocie` | invoice | 44,0 | 50,4 |
+| `hoadon` | hoa don | 58,1 | 72,4 |
+| `windosw updaet` | windows update | 64,9 | 75,2 |
+| `khongcofilenaonhuthe` | (không có) | 3,1 | 4,0 |
+
 ## Tìm chữ đầu tiên (0.8.0)
 
 **Chưa có số đo trên máy của người dùng.** Hai nơi đo: máy ảo Linux 4 nhân (3 luồng tìm) và máy ảo Windows của GitHub Actions (2 nhân, 1 luồng tìm).

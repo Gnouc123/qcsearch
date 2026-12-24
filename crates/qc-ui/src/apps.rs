@@ -96,13 +96,6 @@ pub fn find(apps: &[App], text: &str, most: usize, boost: impl Fn(&App) -> u16) 
     found.into_iter().map(|(_, i)| i).collect()
 }
 
-/// Vị trí mọi ứng dụng, xếp theo tên.
-pub fn all(apps: &[App]) -> Vec<usize> {
-    let mut list: Vec<usize> = (0..apps.len()).collect();
-    list.sort_by(|a, b| apps[*a].joined.cmp(&apps[*b].joined));
-    list
-}
-
 fn plain_words(text: &str) -> Option<Vec<TextTerm>> {
     let Ok(Input::Files(query)) = parse(text, &Clock { now: 0, utc_offset: 0 }) else { return None };
     if query.content.is_some() || query.alternatives.len() != 1 {

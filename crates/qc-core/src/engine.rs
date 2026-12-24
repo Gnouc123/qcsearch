@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use crate::index::{EntryId, Index};
 use crate::matcher::{DirSet, Plan, dirs_in_path};
 use crate::query::{Atom, PathFilter, Query, Test};
+use crate::similar::{Near, Search as SimilarSearch};
 
 /// Số mục trong một phần việc. Giữa hai phần có kiểm tra lệnh hủy.
 const BLOCK: usize = 8192;
@@ -81,6 +82,9 @@ pub trait SearchEngine {
     fn search(&mut self, request: &Request) -> Option<Results>;
     /// `None` nếu mục không còn hoặc không dựng được đường dẫn.
     fn info(&self, id: EntryId) -> Option<FileInfo>;
+    /// Các chữ gần giống với chữ đã gõ, và chắc chắn có mục khớp nếu thay vào. Gọi khi `query` không có kết quả.
+    /// `None` nếu bị hủy giữa chừng.
+    fn similar(&mut self, query: &Query, ticket: Option<&Ticket>) -> Option<Vec<Near>>;
 }
 
 struct Remembered {
@@ -188,6 +192,22 @@ impl SearchEngine for LocalEngine {
             size: self.index.size(id),
             mtime: self.index.mtime(id),
         })
+    }
+
+    fn similar(&mut self, query: &Query, ticket: Option<&Ticket>) -> Option<Vec<Near>> {
+        let [side] = query.alternatives.as_slice() else { return Some(Vec::new()) };
+        self.index.refresh();
+        let is_word = |a: &&Atom| !a.negated && matches!(a.test, Test::Text(_));
+        let filters: Vec<Atom> = side.iter().filter(|a| !is_word(a)).cloned().collect();
+        let filters = Query { alternatives: vec![filters], content: None };
+        let paths = self.prepare_paths(&filters);
+        let plan = Plan::new(&filters.alternatives[0], &mut paths.iter().map(Arc::as_ref));
+        let words = side.iter().filter_map(|a| match &a.test {
+            Test::Text(t) if !a.negated => Some(t),
+            _ => None,
+        });
+        let Some(search) = SimilarSearch::new(&self.index, words, plan) else { return Some(Vec::new()) };
+        search.run(self.threads, ticket)
     }
 }
 

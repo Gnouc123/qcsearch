@@ -737,6 +737,8 @@ impl App {
                     }
                     let action = self.view.borrow_mut().answer(r);
                     self.act(action);
+                    let similar = self.view.borrow_mut().take_similar();
+                    self.send(similar);
                     self.read_files();
                 }
                 Event::Icon(key, icon) => {

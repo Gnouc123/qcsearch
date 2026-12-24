@@ -31,6 +31,8 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
   Muốn xem riêng một loại: bấm các nút dưới ô nhập (Ứng dụng, Tài liệu, Ảnh, Trong file, Từ điển...).
   Muốn lọc theo ngày, dung lượng, kiểu file, thư mục: bấm nút hình phễu bên phải ô nhập.
 
+  Gõ sai mà không thấy gì, dòng đầu tiên sẽ gợi ý chữ gần giống: bấm Enter để tìm chữ đó.
+
   Win+Space            mở hoặc ẩn cửa sổ
   Phím Windows, Win+S  cũng mở hoặc ẩn cửa sổ (tắt được trong Cài đặt)
   Ctrl+Esc             mở menu Start của Windows; bấm chuột vào nút Start cũng được

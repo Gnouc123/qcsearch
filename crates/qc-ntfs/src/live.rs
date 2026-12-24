@@ -12,10 +12,11 @@ use crate::disk::{Disk, Geometry, ReadAt};
 use crate::file::{FileSource, FileState, ROOT, is_internal, load};
 use crate::map::FileMap;
 use crate::record::FileRef;
-use crate::scan::{full, scan};
+use crate::scan::{full, scan_with};
 use crate::usn::{Dirty, parse};
 
-const MAGIC: u64 = u64::from_le_bytes(*b"QCSNAP\0\x01");
+/// Tăng số cuối khi bản lưu cũ có thể sai, để dịch vụ quét lại. Bản 1 có thể thiếu cả thư mục.
+const MAGIC: u64 = u64::from_le_bytes(*b"QCSNAP\0\x02");
 /// Thay đổi có thể nằm trong bộ nhớ đệm của Windows trước khi xuống đĩa. Sau khi quét,
 /// đọc lại mọi file đã đổi trong khoảng này trước lúc quét (100 nano giây).
 const UNFLUSHED: i64 = 5 * 60 * 10_000_000;
@@ -236,7 +237,7 @@ pub fn build<V: LiveVolume>(vol: &V, root: &str) -> io::Result<(VolumeIndex, Pos
     let journal = vol.journal()?;
     let recent = vol.now() - UNFLUSHED;
     let disk = Disk::with_geometry(vol, vol.geometry().clone())?;
-    let found = scan(&disk, root)?;
+    let found = scan_with(&disk, root, |record| load(&Source(vol), record))?;
     let mut dirty = Dirty::default();
     found.torn.iter().for_each(|r| dirty.add_record(*r));
 

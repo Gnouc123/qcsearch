@@ -93,6 +93,11 @@ impl Names {
         self.fold.len() + len * 3 < u32::MAX as usize && self.extra.len() + len + 2 < u32::MAX as usize
     }
 
+    /// [`letters`] của tên `i`.
+    pub fn letters(&self, i: usize) -> u32 {
+        self.letters[i]
+    }
+
     fn begin_entry(&mut self) {
         if self.len().is_multiple_of(STRIDE) {
             push_tight(&mut self.extra_at, self.extra.len() as u32);

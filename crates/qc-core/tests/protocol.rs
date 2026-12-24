@@ -15,6 +15,7 @@ fn requests() -> Vec<Request> {
         Request {
             id: 0, body: Ask::Usage(vec![("D:\\Hóa đơn.pdf".into(), 1500), (b"C:\\\xED\xA0\x80".to_vec(), 1)])
         },
+        Request { id: 9, body: Ask::Similar { utc_offset: 25200, text: "hoa dno".into() } },
         Request {
             id: 8,
             body: Ask::Content {
@@ -38,6 +39,10 @@ fn responses() -> Vec<Response> {
         Response { id: 10, body: Answer::Candidates { total: 70_000, more: true, updating: true, files: vec![file] } },
         Response { id: 8, body: Answer::BadQuery("sai cú pháp".into()) },
         Response { id: 9, body: Answer::Status(drives) },
+        Response {
+            id: 5,
+            body: Answer::Similar(vec![vec![("dno".into(), "đơn".into()), ("hao".into(), "hoa".into())], vec![]]),
+        },
         Response { id: 4, body: Answer::Scope { scope: scope(), problem: "đầy ổ".into() } },
     ]
 }

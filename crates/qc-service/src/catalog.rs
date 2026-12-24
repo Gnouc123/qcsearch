@@ -9,6 +9,7 @@ use qc_core::engine::{Request, SearchEngine, Ticket};
 use qc_core::index::EntryId;
 use qc_core::protocol::{Answer, DriveState, DriveStatus, FileHit, Response, Scope};
 use qc_core::query::{Atom, PathFilter, Query, Test};
+use qc_core::similar;
 use qc_ntfs::live::VolumeIndex;
 
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -187,12 +188,27 @@ impl Catalog {
         Usage(boosts.collect())
     }
 
+    fn excluded(&self) -> Vec<PathFilter> {
+        locked(&self.scope).excluded.iter().filter_map(|e| PathFilter::new(e)).filter(|f| f.absolute).collect()
+    }
+
+    /// Các cách sửa câu tìm không có kết quả, tốt nhất trước. `None` nếu bị hủy giữa chừng.
+    pub fn similar(&self, query: &Query, ticket: &Ticket) -> Option<Vec<Vec<(String, String)>>> {
+        let mut found = Vec::new();
+        let excluded = self.excluded();
+        for drive in &self.drives {
+            let Some(index) = drive.index() else { continue };
+            let narrowed = without(query, &excluded, drive.letter);
+            found.extend(locked(&index).engine.similar(narrowed.as_ref().unwrap_or(query), Some(ticket))?);
+        }
+        Some(similar::best(found).into_iter().map(|n| n.words).collect())
+    }
+
     /// `None` nếu truy vấn bị hủy giữa chừng.
     pub fn search(&self, query: &Query, limit: usize, usage: &Usage, ticket: &Ticket) -> Option<Found> {
         let mut found = Vec::new();
         let mut total = 0;
-        let excluded: Vec<PathFilter> =
-            locked(&self.scope).excluded.iter().filter_map(|e| PathFilter::new(e)).filter(|f| f.absolute).collect();
+        let excluded = self.excluded();
         for drive in &self.drives {
             let Some(index) = drive.index() else { continue };
             let narrowed = without(query, &excluded, drive.letter);

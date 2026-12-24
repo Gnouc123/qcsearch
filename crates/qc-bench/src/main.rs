@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use qc_core::engine::{LocalEngine, Request, SearchEngine};
 use qc_core::index::Index;
-use qc_core::query::{Clock, Input, Query, parse};
+use qc_core::query::{Clock, Input, Query, parse, with_words};
 use qc_core::store::{Loader, Saver};
 
 const CLOCK: Clock = Clock { now: 1_796_000_000, utc_offset: 7 * 3600 };
@@ -131,12 +131,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("| **Tất cả** | {} |", summary(&mut all));
 
+    similar(&mut engine)?;
     opened(&engine);
     updates(&mut engine)?;
     if let (Some(a), Some(b)) = (before, anonymous_ram()) {
         println!("\nRAM tiến trình sau khi đo xong: {:.1} MB", mb(b - a));
     }
     snapshot(engine)?;
+    Ok(())
+}
+
+/// Đo việc tìm chữ gần giống, làm khi câu tìm không có kết quả.
+fn similar(engine: &mut LocalEngine) -> Result<(), String> {
+    println!("\n| Gõ sai | Gợi ý đầu tiên | p50 (ms) | p95 (ms) | Chậm nhất (ms) |");
+    println!("|---|---|---:|---:|---:|");
+    for text in ["hoa dno", "invocie", "hoadon", "windosw updaet", "bao caoo ext:pdf", "khongcofilenaonhuthe"] {
+        let query = files(text)?;
+        let mut first = String::new();
+        let mut times: Vec<_> = (0..REPEATS / 5)
+            .map(|_| {
+                let start = Instant::now();
+                let found = engine.similar(&query, None).unwrap_or_default();
+                let time = start.elapsed();
+                first = found.first().and_then(|n| with_words(text, &n.words)).unwrap_or_default();
+                time
+            })
+            .collect();
+        println!("| `{text}` | {first} | {} |", summary(&mut times));
+    }
     Ok(())
 }
 

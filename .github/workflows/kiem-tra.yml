@@ -19,7 +19,11 @@ jobs:
           Add-Type -Name Desktop -Namespace Win -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);'
           [Win.Desktop]::SystemParametersInfo(20, 0, 'C:\Windows\Web\Wallpaper\Windows\img0.jpg', 3)
           Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0 -Type DWord
-      - run: cargo test
+      - name: cargo test, kèm ảnh chụp cửa sổ
+        shell: pwsh
+        run: |
+          $env:QC_PICTURES = (New-Item -ItemType Directory -Force anh).FullName
+          cargo test
       - name: Mở thư mục và ứng dụng thật
         run: cargo test -p qc-ui --test open --test start_menu -- --ignored --nocapture --test-threads 1
       - name: Win+Space khi đang dùng chương trình khác
@@ -50,7 +54,7 @@ jobs:
             if ($b.target.name -eq 'real_service') { Copy-Item $b.executable thu/real_service.exe }
           }
           Copy-Item target/release/qcsearch-svc.exe, target/release/qcsearch.exe, target/release/qcsearch-ocr.exe, target/release/tu-dien.qcd thu/
-          $env:QC_PICTURES = (New-Item -ItemType Directory anh).FullName
+          $env:QC_PICTURES = (New-Item -ItemType Directory -Force anh).FullName
           # Để ảnh chụp có hình nền phía sau thay vì cửa sổ dòng lệnh.
           (New-Object -ComObject Shell.Application).MinimizeAll()
           ./scripts/thu-tren-windows.ps1 -Tests thu -Service

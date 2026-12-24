@@ -60,6 +60,18 @@ fn results_from_every_drive_are_merged() {
 }
 
 #[test]
+fn a_mistyped_word_is_corrected_with_names_from_every_drive() {
+    with_session(|c| {
+        for (id, text, want) in [(1, "hoa dno", vec![vec![("dno", "don")]]), (2, "khongcogigiong", vec![])] {
+            let body = Ask::Similar { utc_offset: 25200, text: text.into() };
+            c.write_all(&Request { id, body }.encode(), Duration::ZERO).unwrap();
+            let want = want.iter().map(|w| w.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()).collect();
+            assert_eq!(receive(c), Response { id, body: Answer::Similar(want) });
+        }
+    });
+}
+
+#[test]
 fn status_lists_every_drive() {
     with_session(|c| {
         c.write_all(&Request { id: 3, body: Ask::Status }.encode(), Duration::ZERO).unwrap();

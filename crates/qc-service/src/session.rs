@@ -28,6 +28,8 @@ enum What {
     Names(usize),
     /// File cần đọc nội dung, kèm nơi tìm mặc định.
     Content(Vec<String>),
+    /// Chữ gần giống với chữ đã gõ.
+    Similar,
 }
 
 struct Search {
@@ -79,6 +81,7 @@ pub fn serve(channel: &impl Channel, catalog: &Catalog) {
                     search(What::Names(usize::from(limit).min(MAX_RESULTS)), utc_offset, text);
                 }
                 Ask::Content { utc_offset, text, folders } => search(What::Content(folders), utc_offset, text),
+                Ask::Similar { utc_offset, text } => search(What::Similar, utc_offset, text),
                 Ask::Usage(list) => inbox.put(|w| w.usage = Some(list)),
                 // Lời hỏi đến sau không được làm mất lời đổi chưa kịp làm; câu trả lời của lời đổi cũng đủ.
                 Ask::Scope(new) => inbox.put(|w| {
@@ -168,6 +171,7 @@ fn run(catalog: &Catalog, usage: &Usage, s: &Search) -> Vec<Response> {
         What::Names(limit) => catalog.search(&query, *limit, usage, &s.ticket).map_or(Vec::new(), |found| {
             one(Answer::Files { total: found.total, updating: found.updating, hits: found.hits })
         }),
+        What::Similar => catalog.similar(&query, &s.ticket).map_or(Vec::new(), |found| one(Answer::Similar(found))),
         What::Content(folders) => {
             let folders: Vec<_> = folders.iter().filter_map(|f| PathFilter::new(f)).collect();
             let query = content_candidates(&query, &folders);
