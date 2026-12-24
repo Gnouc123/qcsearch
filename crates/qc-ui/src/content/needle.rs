@@ -14,6 +14,9 @@ const TAIL: usize = 8 << 10;
 const CONTEXT: usize = 512;
 const BEFORE: usize = 30;
 const AFTER: usize = 110;
+/// Trong chữ đọc từ ảnh, cứ chừng này chữ cái được sai một, nhưng không quá `MOST_ERRORS`.
+const LETTERS_PER_ERROR: usize = 5;
+const MOST_ERRORS: usize = 4;
 
 pub struct Needle {
     fold: String,
@@ -28,6 +31,33 @@ impl Needle {
         let exact = accent_form(&text);
         let accent = (exact != plain).then(|| Accent { tone: tone_form(&text), exact });
         (plain.chars().count() >= MIN_CONTENT).then_some(Self { fold: plain, accent })
+    }
+
+    /// Tìm trong chữ nhận dạng từ ảnh: không xét dấu, và cho phép sai vài chữ cái vì ảnh hay bị đọc nhầm
+    /// ("người" thành "nguroi"). Chữ số thì phải đúng.
+    pub fn look_in_picture(&self, text: &str) -> Option<Snippet> {
+        let plain = Self { fold: self.fold.clone(), accent: None };
+        let mut seeker = Seeker::new(&plain);
+        _ = seeker.feed(text);
+        if seeker.found.is_none() {
+            seeker.search(true);
+        }
+        if seeker.found.is_some() {
+            return seeker.found;
+        }
+        let letters: Vec<char> = self.fold.chars().collect();
+        let errors = (letters.iter().filter(|c| c.is_alphabetic()).count() / LETTERS_PER_ERROR).min(MOST_ERRORS);
+        // Đã bị cắt bớt thì phần đầu không còn; trang chữ dài cỡ đó không có trong thực tế.
+        if errors == 0 || seeker.cut {
+            return None;
+        }
+        // Mỗi chữ đã bỏ dấu, kèm chỗ bắt đầu và kết thúc của chữ gốc.
+        let mut places = Vec::with_capacity(seeker.buf.len());
+        for (i, c) in seeker.buf.char_indices() {
+            places.extend(fold(c.encode_utf8(&mut [0; 4])).chars().map(|f| (f, i, i + c.len_utf8())));
+        }
+        let (from, to) = closest(&letters, &places.iter().map(|p| p.0).collect::<Vec<_>>(), errors)?;
+        Some(seeker.snippet(places[from].1, places[to - 1].2))
     }
 
     /// `text` đã khớp khi bỏ dấu; người dùng có gõ dấu thì dấu cũng phải đúng.
@@ -166,6 +196,37 @@ impl<'n> Seeker<'n> {
         }
         Snippet { text, hit }
     }
+}
+
+/// Đoạn đầu tiên trong `text` giống `needle` với ít lỗi nhất, không quá `most` lỗi (thêm, bớt hoặc sai một chữ).
+/// Mọi chữ số trong `needle` phải có đúng trong đoạn đó.
+fn closest(needle: &[char], text: &[char], most: usize) -> Option<(usize, usize)> {
+    const NEVER: usize = usize::MAX / 2;
+    // Bỏ hoặc đổi một chữ số là không được.
+    let cost = |c: char| if c.is_ascii_digit() { NEVER } else { 1 };
+    // Ở hàng i: số lỗi ít nhất để i chữ đầu của `needle` khớp với đoạn kết thúc tại đây, và chỗ bắt đầu đoạn đó.
+    let mut column: Vec<(usize, usize)> = vec![(0, 0)];
+    for (i, c) in needle.iter().enumerate() {
+        column.push(((column[i].0 + cost(*c)).min(NEVER), 0));
+    }
+    let mut best: Option<(usize, usize, usize)> = None;
+    for (at, t) in text.iter().enumerate() {
+        let mut corner = std::mem::replace(&mut column[0], (0, at + 1));
+        for (i, c) in needle.iter().enumerate() {
+            let change = if c == t { 0 } else { cost(*c).max(cost(*t)) };
+            let swapped = (corner.0 + change, corner.1);
+            let skipped = (column[i].0 + cost(*c), column[i].1);
+            let extra = (column[i + 1].0 + cost(*t), column[i + 1].1);
+            corner = column[i + 1];
+            let (errors, start) = swapped.min(skipped).min(extra);
+            column[i + 1] = (errors.min(NEVER), start);
+        }
+        let (errors, start) = column[needle.len()];
+        if errors <= most && start <= at && best.is_none_or(|b| errors < b.0) {
+            best = Some((errors, start, at + 1));
+        }
+    }
+    best.map(|(_, start, end)| (start, end))
 }
 
 /// Cuối của từ chứa `at`, vì dấu thanh có thể nằm ở nguyên âm phía sau.

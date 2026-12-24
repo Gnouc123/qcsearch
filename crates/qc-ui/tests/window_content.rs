@@ -2,21 +2,19 @@
 #![cfg(windows)]
 #![allow(unsafe_code)]
 
+#[path = "catalog/mod.rs"]
+mod catalog;
 #[path = "common/mod.rs"]
 mod common;
 #[path = "keys/mod.rs"]
 mod keys;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use keys::*;
-use qc_core::index::{Index, NewEntry};
-use qc_ntfs::live::VolumeIndex;
-use qc_ntfs::map::FileMap;
 use qc_ntfs::win::Event;
-use qc_service::catalog::Catalog;
 use qc_service::pipe::listen;
 use qc_service::security::{Permissions, Sid};
 use qc_ui::app::{Options, run};
@@ -27,26 +25,6 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// Chiều cao một dòng ở 96 DPI.
 const ROW: i32 = 48;
-
-/// Chỉ mục chỉ có `folder` và các file trong đó.
-fn catalog(folder: &Path, files: &[&str]) -> Catalog {
-    let text = folder.to_str().unwrap();
-    let mut parts = text.split('\\');
-    let drive = parts.next().unwrap();
-    let c = Catalog::new(drive.chars().next());
-    let mut ix = Index::new();
-    let mut at = ix.add_root(drive).unwrap();
-    for part in parts {
-        let entry = NewEntry { parent: Some(at), name: part.as_bytes(), is_dir: true, size: 0, mtime: 0 };
-        at = ix.add(entry).unwrap();
-    }
-    for (i, name) in files.iter().enumerate() {
-        let mtime = 1_790_000_000 - i as u32;
-        ix.add(NewEntry { parent: Some(at), name: name.as_bytes(), is_dir: false, size: 5, mtime }).unwrap();
-    }
-    c.drives[0].publish(Arc::new(Mutex::new(VolumeIndex::new(ix, FileMap::default()))));
-    c
-}
 
 #[test]
 fn words_inside_files_are_found_from_the_keyboard() {
@@ -63,7 +41,7 @@ fn words_inside_files_are_found_from_the_keyboard() {
 
     let (pipe, class) = (format!(r"\\.\pipe\QCsearch-nd-{id}"), format!("QCsearch-nd-{id}"));
     let stop = Arc::new(Event::new().unwrap());
-    let catalog = catalog(&folder, &["Biên bản.txt", "Hợp đồng.docx", "Ghi chú.txt", "khac.txt"]);
+    let catalog = catalog::catalog(&folder, &["Biên bản.txt", "Hợp đồng.docx", "Ghi chú.txt", "khac.txt"]);
     let mine = Permissions::parse(&format!("D:P(A;;GA;;;{})", Sid::current().unwrap().as_str())).unwrap();
     let (tell, acted) = mpsc::channel();
     let options = Options {
@@ -77,6 +55,7 @@ fn words_inside_files_are_found_from_the_keyboard() {
         dictionary: None,
         suggest: |_, _| Vec::new(),
         history: None,
+        pictures: None,
         act: Arc::new(move |a| {
             tell.send(a.clone()).unwrap();
             Ok(())

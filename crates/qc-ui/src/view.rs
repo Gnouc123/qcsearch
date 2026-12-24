@@ -182,6 +182,8 @@ pub struct Job {
     pub files: Vec<FileHit>,
     /// Thấy đủ chừng này file thì dừng.
     pub most: usize,
+    /// Người dùng chủ ý tìm trong file nên chờ được: nhận dạng luôn các ảnh chưa đọc.
+    pub patient: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -210,6 +212,8 @@ struct Content {
     snippets: Vec<Snippet>,
     checked: usize,
     skipped: Skipped,
+    /// Đang nhận dạng ảnh.
+    pictures: bool,
 }
 
 impl Content {
@@ -226,6 +230,7 @@ impl Content {
             snippets: Vec::new(),
             checked: 0,
             skipped: Skipped::default(),
+            pictures: false,
         }
     }
 
@@ -236,7 +241,9 @@ impl Content {
             Stage::Typing | Stage::Listing => return format!("Sắp tìm “{}” trong nội dung file...", self.text),
             Stage::Reading => {
                 let checked = count(self.checked as u64);
-                return format!("Đang đọc {checked}/{total} file, thấy {found}{}", self.skipped_note());
+                let what =
+                    if self.pictures { "Đang nhận dạng chữ trong ảnh, đã đọc" } else { "Đang đọc" };
+                return format!("{what} {checked}/{total} file, thấy {found}{}", self.skipped_note());
             }
             Stage::Stopped => return format!("Đã dừng, thấy {found}"),
             Stage::Done if self.total == 0 => {
@@ -250,7 +257,7 @@ impl Content {
             out += &format!(" (còn {} file chưa đọc vì quá nhiều)", count(self.all - self.total as u64));
         }
         if self.usual {
-            out += " ở Desktop, Documents, Downloads";
+            out += " ở Desktop, Documents, Downloads, Pictures";
         }
         out += &self.skipped_note();
         if self.updating {
@@ -342,6 +349,8 @@ pub struct View {
     content: Option<Content>,
     /// Có tự tìm trong nội dung khi tìm mọi thứ không.
     looks_inside: bool,
+    /// Tìm cả chữ trong ảnh và PDF quét.
+    reads_pictures: bool,
     inside: Option<Inside>,
     /// Các lời mời ở cuối danh sách.
     offers: Vec<Card>,
@@ -391,6 +400,7 @@ impl View {
             notice: None,
             content: None,
             looks_inside: false,
+            reads_pictures: true,
             inside: None,
             offers: Vec::new(),
             history: History::default(),
@@ -661,6 +671,17 @@ impl View {
         self.looks_inside = on;
     }
 
+    /// Bật hoặc tắt việc tìm chữ trong ảnh và PDF quét.
+    pub fn read_pictures(&mut self, on: bool) {
+        self.reads_pictures = on;
+    }
+
+    /// Câu hỏi dịch vụ các file cần đọc.
+    fn ask_content(&self, query: &str) -> Ask {
+        let text = if self.reads_pictures { query.to_owned() } else { narrowed(query, "!loai:anh") };
+        Ask::Content { utc_offset: self.utc_offset, text, folders: self.folders.clone() }
+    }
+
     /// Ngoài tên file và ứng dụng: chuẩn bị tra từ điển và tìm trong nội dung.
     fn look_everywhere(&mut self) {
         let text = self.query.trim();
@@ -691,8 +712,8 @@ impl View {
         self.renumber();
         let c = self.inside.as_mut()?;
         (c.id, c.stage) = (self.latest, Stage::Listing);
-        let body = Ask::Content { utc_offset: self.utc_offset, text: c.query.clone(), folders: self.folders.clone() };
-        Some(Request { id: c.id, body })
+        let query = c.query.clone();
+        Some(Request { id: self.latest, body: self.ask_content(&query) })
     }
 
     fn progress_inside(&mut self, p: Progress) {
@@ -841,20 +862,18 @@ impl View {
         let content = self.content.as_mut().filter(|c| self.connected && c.stage == Stage::Typing)?;
         content.stage = Stage::Listing;
         self.waiting = true;
-        let body =
-            Ask::Content { utc_offset: self.utc_offset, text: self.query.clone(), folders: self.folders.clone() };
-        Some(Request { id: self.latest, body })
+        Some(Request { id: self.latest, body: self.ask_content(&self.query) })
     }
 
     /// Các file cần đọc, trả về đúng một lần khi danh sách đã đủ.
     pub fn take_job(&mut self) -> Option<Job> {
         if let Some(c) = self.inside.as_mut().filter(|c| c.stage == Stage::Reading && !c.files.is_empty()) {
             let files = std::mem::take(&mut c.files);
-            return Some(Job { id: c.id, needle: Needle::new(&c.text)?, files, most: MAX_INSIDE });
+            return Some(Job { id: c.id, needle: Needle::new(&c.text)?, files, most: MAX_INSIDE, patient: false });
         }
         let c = self.content.as_mut().filter(|c| c.stage == Stage::Reading && !c.files.is_empty())?;
         let files = std::mem::take(&mut c.files);
-        Some(Job { id: self.latest, needle: Needle::new(&c.text)?, files, most: MAX_FOUND })
+        Some(Job { id: self.latest, needle: Needle::new(&c.text)?, files, most: MAX_FOUND, patient: true })
     }
 
     /// Tin mới từ việc đọc file. Kết quả được thêm vào cuối nên dòng đang chọn không đổi.
@@ -863,7 +882,7 @@ impl View {
             return self.progress_inside(p);
         }
         let Some(c) = self.content.as_mut().filter(|c| id == self.latest && c.stage == Stage::Reading) else { return };
-        (c.checked, c.skipped) = (p.checked, p.skipped);
+        (c.checked, c.skipped, c.pictures) = (p.checked, p.skipped, p.pictures);
         for (hit, snippet) in p.found {
             self.hits.push(hit);
             c.snippets.push(snippet);

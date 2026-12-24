@@ -1,5 +1,10 @@
 # Nhật ký thay đổi
 
+## 1.2.0 (chưa phát hành)
+
+- Tìm được chữ trong ảnh (png, jpg, bmp, tif, webp, heic) và PDF quét. Gõ có dấu hay không dấu đều ra; kết quả tương đối, có thể sót hoặc thừa. Ảnh được đọc trước lúc máy rảnh; tắt được trong Cài đặt. Mọi việc làm trên máy, không gửi ảnh đi đâu.
+- Tìm trong nội dung file có thêm thư mục Pictures.
+
 ## 1.1.0 (24/12/2026)
 
 - Phím Windows (bấm riêng) và Win+S mở QCsearch thay cho menu Start và ô tìm kiếm của Windows. Tắt từng phím được trong Cài đặt. Menu Start mở bằng Ctrl+Esc hoặc bấm nút Start. Các tổ hợp khác như Win+E, Win+L, Win+Shift+S không đổi.

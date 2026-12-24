@@ -84,3 +84,32 @@ pub fn pdf(text: &str) -> Vec<u8> {
     out += &format!("startxref\n{start}\n%%EOF\n");
     out.into_bytes()
 }
+
+/// PDF quét: mỗi trang là một ảnh JPEG cỡ `(rộng, cao)`, thêm dòng chữ mà ứng dụng quét hay chèn vào.
+pub fn scanned_pdf(jpeg: &[u8], (w, h): (u32, u32), pages: usize) -> Vec<u8> {
+    let stream = |head: &str, data: &[u8]| {
+        [format!("<< {head} /Length {} >>\nstream\n", data.len()).as_bytes(), data, b"\nendstream"].concat()
+    };
+    let kids: String = (0..pages).map(|i| format!("{} 0 R ", 6 + i)).collect();
+    let image = format!(
+        "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode"
+    );
+    let page = "/MediaBox [0 0 595 842] /Resources << /XObject << /I 3 0 R >> /Font << /F 5 0 R >> >> /Contents 4 0 R";
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>").into_bytes(),
+        stream(&image, jpeg),
+        stream("", b"q 595 0 0 842 0 0 cm /I Do Q BT /F 9 Tf 400 20 Td (Scanned with CamScanner) Tj ET"),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    ];
+    objects.extend((0..pages).map(|_| format!("<< /Type /Page /Parent 2 0 R {page} >>").into_bytes()));
+    let (mut out, mut table) = (b"%PDF-1.4\n".to_vec(), String::new());
+    for (i, o) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", out.len());
+        out.extend([format!("{} 0 obj\n", i + 1).as_bytes(), o, b"\nendobj\n"].concat());
+    }
+    let (start, n) = (out.len(), objects.len() + 1);
+    out.extend(format!("xref\n0 {n}\n0000000000 65535 f \n{table}trailer\n<< /Size {n} /Root 1 0 R >>\n").bytes());
+    out.extend(format!("startxref\n{start}\n%%EOF\n").bytes());
+    out
+}

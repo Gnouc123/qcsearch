@@ -120,6 +120,9 @@ pub const CONTENT_EXTENSIONS: &[&str] = &[
     "hpp", "cs", "java", "kt", "go", "php", "rb", "swift", "sh", "bat", "cmd", "ps1", "sql", "vb", "vbs", "srt",
 ];
 
+/// Ảnh có thể nhận dạng chữ bên trong. Giao diện tự bỏ ra khi người dùng tắt việc này.
+pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp", "heic"];
+
 impl PathFilter {
     /// `None` nếu đường dẫn trống.
     pub fn new(path: &str) -> Option<Self> {
@@ -138,7 +141,8 @@ pub fn content_candidates(query: &Query, folders: &[PathFilter]) -> Query {
     let mut alternatives = Vec::new();
     for side in sides {
         let mut side = side.clone();
-        side.push(atom(Test::Ext(CONTENT_EXTENSIONS.iter().map(|e| (*e).to_owned()).collect())));
+        let readable = CONTENT_EXTENSIONS.iter().chain(PICTURE_EXTENSIONS);
+        side.push(atom(Test::Ext(readable.map(|e| (*e).to_owned()).collect())));
         if folders.is_empty() || side.iter().any(|a| !a.negated && matches!(a.test, Test::Path(_))) {
             alternatives.push(side);
             continue;

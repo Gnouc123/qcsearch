@@ -51,6 +51,7 @@ fn measure() {
         dictionary: None,
         suggest: |_, _| Vec::new(),
         history: None,
+        pictures: None,
         act: Arc::new(|_| Ok(())),
     };
     let app = std::thread::spawn(|| run(options));
@@ -206,6 +207,7 @@ fn with_real_apps() {
         dictionary: setup::dictionary(),
         suggest: web::suggest,
         history: Some(folder.join("history.txt")),
+        pictures: None,
         act: Arc::new(|_| Ok(())),
     };
     let app = std::thread::spawn(|| run(options));

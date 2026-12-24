@@ -46,6 +46,7 @@ mod windows {
             dictionary: setup::dictionary(),
             suggest: web::suggest,
             history: settings::history_file(),
+            pictures: settings::picture_file().zip(setup::picture_program()),
             act: Arc::new(open::act),
         })
     }

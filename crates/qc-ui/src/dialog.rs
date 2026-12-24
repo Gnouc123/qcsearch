@@ -44,6 +44,7 @@ pub const INSIDE: i32 = 111;
 pub const BLUR: i32 = 112;
 pub const WIN: i32 = 113;
 pub const WIN_S: i32 = 114;
+pub const PICTURES: i32 = 115;
 /// Ô của ổ `C` là `DRIVE + 'C'`.
 pub const DRIVE: i32 = 200;
 
@@ -257,6 +258,8 @@ impl Dialog {
         check("Hiện biểu tượng cạnh đồng hồ", TRAY, c.tray, [MARGIN, y, inner, 20]);
         y += 24;
         check("Mục Tất cả: tìm luôn chữ bên trong file", INSIDE, c.inside, [MARGIN, y, inner, 20]);
+        y += 24;
+        check("Đọc chữ trong ảnh và PDF quét (làm lúc máy rảnh)", PICTURES, c.pictures, [MARGIN, y, inner, 20]);
         y += 34;
 
         label("Ổ được tìm", y);
@@ -335,6 +338,7 @@ impl Dialog {
             history: on(HISTORY),
             tray: on(TRAY),
             inside: on(INSIDE),
+            pictures: on(PICTURES),
             blur: on(BLUR),
             win: on(WIN),
             win_s: on(WIN_S),

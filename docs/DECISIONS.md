@@ -89,8 +89,21 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - Chờ 300 ms sau phím cuối mới bắt đầu, để không đọc ổ đĩa theo từng phím. Tìm tên file không bị chờ.
 - Hai luồng đọc chạy ở chế độ nền của Windows (nhường CPU và ổ đĩa).
 - File Office: chỉ giải nén tối đa 200 MB mỗi file. Bảng tính: tìm cả số trong ô, theo dạng Excel lưu (ngày tháng là số nên không tìm được theo ngày).
-- PDF: dùng bộ lọc mà máy đang đăng ký (có sẵn trong Windows), chỉ nạp khi gặp PDF đầu tiên. Đưa file dưới dạng luồng, vì hàm `LoadIFilter` của Windows không dùng được bộ lọc có sẵn (đã thử, báo lỗi E_NOINTERFACE). PDF không có chữ được tính là "không đọc được".
+- PDF: dùng bộ lọc mà máy đang đăng ký (có sẵn trong Windows), chỉ nạp khi gặp PDF đầu tiên. Đưa file dưới dạng luồng, vì hàm `LoadIFilter` của Windows không dùng được bộ lọc có sẵn (đã thử, báo lỗi E_NOINTERFACE). PDF không có chữ thì được nhận dạng như ảnh, xem mục sau.
 - File chữ không rõ bảng mã: UTF-8 nếu hợp lệ, không thì Windows-1258. Chưa hỗ trợ phông cũ VNI, TCVN3 (.VnTime).
+
+## Chữ trong ảnh và PDF quét
+
+- **Bộ nhận dạng có sẵn của Windows** (`Windows.Media.Ocr`, gói tiếng Anh), không phải Tesseract. Người dùng nói chỉ cần chữ không dấu, tương đối, ưu tiên nhẹ và nhanh (24/12/2026). Đã đo cả hai trên cùng ảnh ([lần chạy 51615006526](https://github.com/quoccuong9969ag-oss/qcsearch/actions/runs/51615006526)): Windows nhanh gấp 3 đến 8 lần, Tesseract đọc đúng dấu nhưng thêm khoảng 4 MB và một bước biên dịch dài. Windows không có gói tiếng Việt.
+- **Tìm trong ảnh không xét dấu và cho sai vài chữ cái** (5 chữ cái được sai 1, tối đa 4), vì gói tiếng Anh hay đọc "ư" thành "ur", "tr". Chữ số phải đúng, để tìm lô 42 không ra lô 43. Đổi lại, thỉnh thoảng có kết quả thừa.
+- **Chương trình riêng `qcsearch-ocr.exe`**, chạy khi cần rồi tắt: file hỏng chỉ làm sập nó, và bộ nhớ (có lúc gần 100 MB) được trả lại hết. Trang nào quá 180 giây thì bỏ. Nó không ghi file, không dùng mạng.
+- **Crate `windows`** chỉ dùng trong chương trình này, vì nhận dạng chữ và đọc trang PDF (`Windows.Data.Pdf`) là API WinRT bất đồng bộ, tự khai bảng hàm như `com.rs` thì dài và dễ sai. Giải mã ảnh bằng WIC của Windows, nên HEIC và WebP đọc được khi máy có bộ giải mã.
+- **Mỗi ảnh chỉ nhận dạng một lần.** Chữ được giữ trong `%LOCALAPPDATA%\QCsearch\chu-trong-anh.dat`, kèm dung lượng và giờ sửa của file. File này chứa chữ thường, không mã hóa, chỉ tài khoản của người dùng đọc được. Tắt tính năng hoặc gỡ QCsearch thì nó bị xóa. Chữ của ảnh đã xóa được dọn ở lượt chạy nền đầu tiên sau khi mở máy.
+- **Chạy nền chỉ khi máy rảnh:** không đụng chuột phím 60 giây, cắm điện, không có chương trình toàn màn hình. Một luồng, mức ưu tiên thấp nhất. Có người dùng máy là tắt ngay, trang đã xong được giữ. Hết ảnh thì ngủ đến khi Windows báo có file mới.
+- **Mục Tất cả** chỉ tìm trong ảnh đã nhận dạng. **Mục Trong file** nhận dạng luôn các ảnh còn lại, sau khi đọc xong file thường, và hiện tiến độ.
+- **PDF nào là bản quét:** trung bình dưới 60 chữ mỗi trang. Không dùng mức 0 vì ứng dụng quét hay chèn dòng như "Scanned with CamScanner". PDF lẫn trang chữ và trang ảnh thường vượt mức này nên trang ảnh trong đó không được đọc. Tối đa 50 trang mỗi file.
+- Ảnh trên 4 triệu điểm được thu nhỏ, PDF được vẽ ở 150 dpi, để nhanh. Ảnh chụp dọc được xoay theo EXIF. Chưa đọc được chữ viết tay và trang bị quét nằm ngang.
+- Thư mục Pictures được thêm vào nơi tìm mặc định, vì ảnh chụp màn hình nằm ở đó.
 
 ## Ứng dụng
 

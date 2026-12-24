@@ -7,6 +7,7 @@ pub mod index;
 mod matcher;
 mod names;
 pub mod number;
+pub mod picture;
 pub mod protocol;
 pub mod query;
 pub mod rank;

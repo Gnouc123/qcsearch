@@ -59,6 +59,7 @@ fn the_window_works_from_the_keyboard() {
         dictionary: Some(dictionary.clone()),
         suggest: |_, text| vec![format!("{text} hà nội"), format!("{text} đà nẵng")],
         history: Some(saved.clone()),
+        pictures: None,
         act: Arc::new(move |a| {
             tell.send(a.clone()).unwrap();
             Ok(())

@@ -28,6 +28,11 @@ jobs:
         continue-on-error: true
         run: cargo test -p qc-ui --test web -- --ignored --nocapture
       - run: cargo build --release
+      - name: Đọc chữ trong ảnh và PDF quét
+        shell: pwsh
+        run: |
+          $env:QC_OCR = (Resolve-Path target/release/qcsearch-ocr.exe).Path
+          cargo test --release -p qc-ui --test pictures -- --ignored --nocapture --test-threads 1
       - name: Tạo file từ điển
         run: |
           cargo run --release -p qc-core --example tao_tu_dien -- tu-dien target/release/tu-dien.qcd
@@ -44,7 +49,7 @@ jobs:
             if ($b.target.name -eq 'qc_service') { Copy-Item $b.executable thu/pipe-quyen.exe }
             if ($b.target.name -eq 'real_service') { Copy-Item $b.executable thu/real_service.exe }
           }
-          Copy-Item target/release/qcsearch-svc.exe, target/release/qcsearch.exe, target/release/tu-dien.qcd thu/
+          Copy-Item target/release/qcsearch-svc.exe, target/release/qcsearch.exe, target/release/qcsearch-ocr.exe, target/release/tu-dien.qcd thu/
           $env:QC_PICTURES = (New-Item -ItemType Directory anh).FullName
           # Để ảnh chụp có hình nền phía sau thay vì cửa sổ dòng lệnh.
           (New-Object -ComObject Shell.Application).MinimizeAll()
@@ -78,6 +83,7 @@ jobs:
           path: |
             target/release/qcsearch.exe
             target/release/qcsearch-svc.exe
+            target/release/qcsearch-ocr.exe
             target/release/tu-dien.qcd
             target/release/GIAY-PHEP.txt
             target/release/HUONG-DAN.txt

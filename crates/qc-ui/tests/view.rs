@@ -258,7 +258,7 @@ fn candidates(id: u32, more: bool, names: &[&str]) -> Response {
 fn progress(checked: usize, names: &[&str], done: bool) -> Progress {
     let snippet = Snippet { text: "có abc ở đây".into(), hit: 4..7 };
     let found = hits(names).into_iter().map(|h| (h, snippet.clone())).collect();
-    Progress { found, checked, skipped: Skipped::default(), done }
+    Progress { found, checked, skipped: Skipped::default(), pictures: false, done }
 }
 
 #[test]
@@ -1096,4 +1096,17 @@ fn a_known_word_adds_its_meaning_below_the_files() {
     let (word_id, _) = v.take_lookup().unwrap();
     v.words(word_id, None);
     assert!(!v.footer().contains("Thiếu"), "thiếu từ điển thì chỉ báo khi cần tra");
+}
+
+#[test]
+fn pictures_are_only_listed_when_they_are_wanted() {
+    let asked = |on: bool| {
+        let mut v = view();
+        v.read_pictures(on);
+        v.typed("nd:so lo");
+        let Some(Request { body: Ask::Content { text, .. }, .. }) = v.start_content() else { panic!() };
+        text
+    };
+    assert_eq!(asked(true), "nd:so lo");
+    assert_eq!(asked(false), "!loai:anh nd:so lo");
 }
