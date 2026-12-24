@@ -109,9 +109,15 @@ fn vietnamese_words_in_pictures_and_scans_are_found() {
     helper.rest();
     let Ok(Known::Text(text)) = helper.read(path, 20, &mut partial, &mut || true) else { panic!() };
     assert_eq!(qc_core::text::fold(&text).matches("phieu xuat kho").count(), 3, "{text}");
+    // Đọc xong thì không giữ file nữa, dù chương trình nhận dạng còn chạy.
+    let copy = p.join("quet-2.pdf");
+    std::fs::rename(p.join("quet.pdf"), &copy).unwrap();
+    let path = copy.to_str().unwrap().as_bytes();
     // PDF đã có đủ chữ thì không phải nhận dạng.
     let none = helper.read(path, 5000, &mut Partial::default(), &mut || true).unwrap();
     assert_eq!(none, Known::Text(String::new()));
+    std::fs::remove_file(&copy).unwrap();
+    drop((helper, texts));
     std::fs::remove_dir_all(&p).unwrap();
 }
 

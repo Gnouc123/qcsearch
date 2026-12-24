@@ -35,17 +35,22 @@ fn serve() -> std::io::Result<()> {
                 match opener.open(&path) {
                     Ok(f) => {
                         let pages = f.wanted_pages(letters);
-                        file = Some(f);
+                        file = (pages > 0).then_some((f, pages));
                         Reply::Pages(pages)
                     }
                     Err(_) => Reply::Bad,
                 }
             }
-            Ask::Page(n) => match file.as_ref().map(|f| f.page(n)) {
-                Some(Ok(Some(image))) => engine.read(&image).map_or(Reply::Bad, Reply::Text),
-                Some(Ok(None)) => Reply::Text(String::new()),
-                Some(Err(_)) | None => Reply::Bad,
-            },
+            Ask::Page(n) => {
+                let page = file.as_ref().map(|(f, _)| f.page(n));
+                // Đóng ngay sau trang cuối, để người dùng xóa hay đổi tên được file.
+                file = file.filter(|&(_, pages)| n + 1 < pages);
+                match page {
+                    Some(Ok(Some(image))) => engine.read(&image).map_or(Reply::Bad, Reply::Text),
+                    Some(Ok(None)) => Reply::Text(String::new()),
+                    Some(Err(_)) | None => Reply::Bad,
+                }
+            }
         };
         reply.send(&mut to)?;
     }
