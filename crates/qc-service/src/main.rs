@@ -90,7 +90,7 @@ mod windows {
                 }
             }
             // Công cụ này không hỏi những thứ đó.
-            Answer::Candidates { .. } | Answer::Scope { .. } => {}
+            Answer::Candidates { .. } | Answer::Scope { .. } | Answer::Similar(_) => {}
             Answer::BadQuery(why) => println!("{why}"),
             Answer::Status(drives) => {
                 for d in drives {

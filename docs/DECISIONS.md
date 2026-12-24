@@ -33,6 +33,12 @@
 - Có thêm `loai:nhac` vì là nhóm file thông dụng.
 - `hoá` và `hóa` được coi là cùng dấu.
 
+## Gợi ý khi gõ sai
+
+- Chỉ tìm khi câu tìm không có kết quả nào, nên không làm chậm lúc gõ bình thường. Không tự thay chữ: người dùng bấm Enter mới đổi.
+- Quét tên file một lượt (`similar.rs`) thay vì giữ bảng từ riêng: không tốn thêm RAM, và gợi ý nào cũng chắc chắn có kết quả với đúng các chữ và bộ lọc còn lại.
+- Cho phép 1 lỗi với chữ 3 đến 5 ký tự, 2 lỗi với chữ dài hơn. Đổi chỗ hai chữ cạnh nhau tính là 1 lỗi. Không sửa số vì thường là ngày tháng, mã số.
+
 ## Xếp hạng
 
 Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớp đầu từ, khớp giữa từ. Mục hay mở được cộng tối đa 1,5 bậc. Mục trong `Windows` (ngay dưới gốc ổ), `WinSxS`, `node_modules`, `$Recycle.Bin`, `Temp`, `Tmp` bị trừ 2,5 bậc. Cùng bậc thì tên ngắn trước, rồi mới sửa trước. Khi chỉ gõ bộ lọc hoặc ký tự đại diện: mới nhất trước.
@@ -42,6 +48,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Tự viết phần đọc bảng file** thay vì dùng `ntfs-reader`: cần đọc theo khối để ít tốn RAM, và cần chạy được trên Linux để thử.
 - **Nhật ký USN chỉ cho biết file nào đổi.** Trạng thái thật (tên, thư mục, dung lượng) luôn đọc lại từ bản ghi của file. Nhờ vậy xử lý lặp lại hay sai thứ tự vẫn ra kết quả đúng.
 - **Thay đổi chưa xuống đĩa:** sau khi quét, đọc lại mọi file đã đổi trong 5 phút trước lúc quét, vì Windows có thể còn giữ chúng trong bộ nhớ đệm. Khoảng 5 phút là ước lượng dư, chưa đo.
+- **Thư mục đọc trúng lúc đang ghi:** đọc lại thư mục trước khi nối cây, vì thiếu một thư mục là mất mọi thứ bên trong. Mọi thư mục được file khác nhắc tới mà lượt quét không thấy đều được hỏi lại Windows. Học từ cách làm của [Anything](https://github.com/prash-p/anything), không chép mã.
 - **Mỗi ổ một chỉ mục riêng.** Quét lại một ổ không ảnh hưởng ổ khác, và vẫn tìm được trên chỉ mục cũ.
 - **Bật nhật ký USN (32 MB) nếu ổ chưa có.** Đây là thay đổi duy nhất QCsearch làm trên ổ; không đụng tới file của người dùng. Gỡ cài đặt không tắt nhật ký vì phần mềm khác có thể đang dùng.
 - File nội bộ của NTFS (`$MFT`, `$Extend`...) không đưa vào chỉ mục.

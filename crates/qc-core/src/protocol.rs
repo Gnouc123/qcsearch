@@ -43,6 +43,11 @@ pub enum Ask {
         /// Nơi tìm khi `text` không có `path:`.
         folders: Vec<String>,
     },
+    /// Hỏi các chữ gần giống khi `text` không có kết quả. Hủy lượt tìm trước, như `Search`.
+    Similar {
+        utc_offset: i32,
+        text: String,
+    },
     /// Đường dẫn các mục hay mở kèm điểm cộng, thay cho danh sách gửi lần trước. Không có câu trả lời.
     /// Xem [`crate::rank::usage_boost`].
     Usage(Vec<(Vec<u8>, u16)>),
@@ -83,6 +88,9 @@ pub enum Answer {
         updating: bool,
         files: Vec<FileHit>,
     },
+    /// Các cách sửa, tốt nhất trước. Mỗi cách gồm các cặp (chữ đã bỏ dấu, chữ thay vào),
+    /// xem [`crate::query::with_words`].
+    Similar(Vec<Vec<(String, String)>>),
     BadQuery(String),
     Status(Vec<DriveStatus>),
     /// `problem` khác rỗng: đã áp dụng nhưng không ghi lại được.
@@ -269,6 +277,7 @@ const CONTENT: u8 = 3;
 const CANDIDATES: u8 = 4;
 const USAGE: u8 = 4;
 const SCOPE: u8 = 5;
+const SIMILAR: u8 = 6;
 /// Số byte của một file trong gói, chưa kể đường dẫn.
 const FILE_OVERHEAD: usize = 17;
 /// Số byte của một mục hay mở trong gói, chưa kể đường dẫn.
@@ -316,6 +325,12 @@ impl Request {
                 folders.iter().for_each(|f| w.bytes(f.as_bytes()));
                 w.finish()
             }
+            Ask::Similar { utc_offset, text } => {
+                let mut w = Writer::new(SIMILAR, self.id);
+                w.0.extend(utc_offset.to_le_bytes());
+                w.bytes(text.as_bytes());
+                w.finish()
+            }
             Ask::Usage(list) => {
                 let mut w = Writer::new(USAGE, self.id);
                 for (path, boost) in list {
@@ -355,6 +370,7 @@ impl Request {
                 let folders = (0..r.u8()?).map(|_| r.text()).collect::<Result<_, _>>()?;
                 Ask::Content { utc_offset, text, folders }
             }
+            SIMILAR => Ask::Similar { utc_offset: i32::from_le_bytes(r.array()?), text: r.text()? },
             USAGE => {
                 let mut list = Vec::new();
                 loop {
@@ -394,6 +410,20 @@ impl Response {
                 w.files(files);
                 w.finish()
             }
+            Answer::Similar(list) => {
+                let mut w = Writer::new(SIMILAR, self.id);
+                let list = &list[..list.len().min(usize::from(u8::MAX))];
+                w.0.push(list.len() as u8);
+                for words in list {
+                    let words = &words[..words.len().min(usize::from(u8::MAX))];
+                    w.0.push(words.len() as u8);
+                    for (old, new) in words {
+                        w.bytes(old.as_bytes());
+                        w.bytes(new.as_bytes());
+                    }
+                }
+                w.finish()
+            }
             Answer::BadQuery(why) => {
                 let mut w = Writer::new(BAD_QUERY, self.id);
                 w.bytes(why.as_bytes());
@@ -429,6 +459,17 @@ impl Response {
             }
             CANDIDATES => {
                 Answer::Candidates { total: r.u64()?, more: r.flag()?, updating: r.flag()?, files: r.files()? }
+            }
+            SIMILAR => {
+                let mut list = Vec::new();
+                for _ in 0..r.u8()? {
+                    let mut words = Vec::new();
+                    for _ in 0..r.u8()? {
+                        words.push((r.text()?, r.text()?));
+                    }
+                    list.push(words);
+                }
+                Answer::Similar(list)
             }
             BAD_QUERY => Answer::BadQuery(r.text()?),
             SCOPE => Answer::Scope { scope: r.scope()?, problem: r.text()? },

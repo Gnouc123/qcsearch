@@ -10,6 +10,7 @@ pub mod number;
 pub mod protocol;
 pub mod query;
 pub mod rank;
+pub mod similar;
 pub mod store;
 pub mod text;
 pub mod units;

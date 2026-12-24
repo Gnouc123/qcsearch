@@ -3,7 +3,9 @@
 use qc_core::calc::calculate;
 use qc_core::dictionary::{Entry, Fit};
 use qc_core::protocol::{Answer, Ask, DriveState, DriveStatus, FileHit, Request, Response};
-use qc_core::query::{Atom, Clock, Input, MIN_CONTENT, Query, Test, as_content_search, narrowed, parse, with_filter};
+use qc_core::query::{
+    Atom, Clock, Input, MIN_CONTENT, Query, Test, as_content_search, narrowed, parse, with_filter, with_words,
+};
 use qc_core::text::{accent_form, fold};
 use qc_core::units::convert;
 
@@ -343,6 +345,10 @@ pub struct View {
     /// Có tự tìm trong nội dung khi tìm mọi thứ không.
     looks_inside: bool,
     inside: Option<Inside>,
+    /// Đã hỏi chữ gần giống cho chữ đang gõ chưa.
+    asked_similar: bool,
+    /// Các cách sửa chữ đang gõ, khi nó không có kết quả.
+    similar: Vec<String>,
     /// Các lời mời ở cuối danh sách.
     offers: Vec<Card>,
     history: History,
@@ -392,6 +398,8 @@ impl View {
             content: None,
             looks_inside: false,
             inside: None,
+            asked_similar: false,
+            similar: Vec::new(),
             offers: Vec::new(),
             history: History::default(),
             history_changed: false,
@@ -510,7 +518,6 @@ impl View {
         let boost = |a: &App| self.history.boost(&a.path, self.now);
         self.found_apps = match self.scope {
             Scope::All => apps::find(&self.apps, &self.query, apps::SHOWN, boost),
-            Scope::Apps if self.query.trim().is_empty() => apps::all(&self.apps),
             Scope::Apps => apps::find(&self.apps, &self.query, usize::from(LIMIT), boost),
             _ => Vec::new(),
         };
@@ -519,8 +526,14 @@ impl View {
     /// Lời mời ở cuối danh sách, theo những gì đang biết.
     fn make_offers(&mut self) {
         self.offers.clear();
-        if self.mode != Mode::Files || self.query.trim().is_empty() || self.content.is_some() {
+        if self.mode != Mode::Files || self.is_blank() || self.content.is_some() {
             return;
+        }
+        for text in &self.similar {
+            let action = Action::Look(self.scope, text.clone());
+            let note = "Gợi ý vì không tìm thấy chữ đã gõ".into();
+            self.offers
+                .push(Card { symbol: Symbol::Search, main: format!("Có phải bạn tìm: {text}"), note, action });
         }
         if !self.connected {
             self.offers.push(Card::offer(Symbol::Search, START_SERVICE.into(), Action::StartService));
@@ -564,8 +577,13 @@ impl View {
         self.follow_selection();
     }
 
+    /// Chưa gõ gì thì không liệt kê gì, dù đang ở mục nào.
+    fn is_blank(&self) -> bool {
+        self.text.trim().is_empty()
+    }
+
     fn ask(&mut self) -> Option<Request> {
-        if self.query.trim().is_empty() || !self.connected {
+        if self.is_blank() || !self.connected {
             return None;
         }
         self.waiting = true;
@@ -598,6 +616,8 @@ impl View {
         self.lookup = None;
         self.meaning = None;
         self.inside = None;
+        self.asked_similar = false;
+        self.similar.clear();
         self.chose = false;
         self.typed = self.latest;
         self.suggested.clear();
@@ -647,7 +667,7 @@ impl View {
             }
             return None;
         }
-        if text.trim().is_empty() || !self.connected || self.content.is_some() {
+        if self.is_blank() || !self.connected || self.content.is_some() {
             self.clear();
             self.make_offers();
         }
@@ -714,6 +734,32 @@ impl View {
             && *i >= before
         {
             *i += new;
+        }
+    }
+
+    // ----- Gõ sai -----
+
+    /// Câu hỏi chữ gần giống khi chữ đang gõ không có kết quả nào. Mỗi lần gõ chỉ hỏi một lần.
+    pub fn take_similar(&mut self) -> Option<Request> {
+        let nothing = self.total == Some(0) && self.lead() == 0 && self.content.is_none();
+        if self.mode != Mode::Files || !self.connected || !nothing || std::mem::replace(&mut self.asked_similar, true) {
+            return None;
+        }
+        let body = Ask::Similar { utc_offset: self.utc_offset, text: self.query.clone() };
+        Some(Request { id: self.typed, body })
+    }
+
+    fn set_similar(&mut self, list: &[Vec<(String, String)>]) {
+        if self.total != Some(0) {
+            return;
+        }
+        let below = self.selected >= self.lead() + self.found_inside() && !self.offers.is_empty();
+        self.similar = list.iter().filter_map(|words| with_words(&self.text, words)).collect();
+        let before = self.offers.len();
+        self.make_offers();
+        if self.chose && below {
+            self.selected += self.offers.len() - before;
+            self.follow_selection();
         }
     }
 
@@ -899,7 +945,9 @@ impl View {
         // Đang chọn phần trên file thì câu trả lời không làm đổi phần đó.
         self.keep = self.selected.checked_sub(self.lead()).and_then(|i| match self.hits.get(i) {
             Some(h) => Some(Keep::File(h.path.clone())),
-            None => (self.found_inside() + self.offers.len() > 0).then(|| Keep::Below(i - self.hits.len())),
+            None => {
+                (self.chose && self.found_inside() + self.offers.len() > 0).then(|| Keep::Below(i - self.hits.len()))
+            }
         });
         self.renumber();
         self.ask()
@@ -908,6 +956,12 @@ impl View {
     pub fn answer(&mut self, response: Response) -> Action {
         if let Answer::Status(drives) = response.body {
             self.drives = drives;
+            return Action::None;
+        }
+        if let Answer::Similar(list) = response.body {
+            if response.id == self.typed {
+                self.set_similar(&list);
+            }
             return Action::None;
         }
         if let Some(c) = self.inside.as_mut().filter(|c| c.id == response.id && c.stage == Stage::Listing) {
@@ -943,6 +997,12 @@ impl View {
         let enter = self.enter.take();
         match response.body {
             Answer::Files { total, updating, hits } => {
+                if total > 0 {
+                    if let Some(Keep::Below(i)) = &mut self.keep {
+                        *i = i.saturating_sub(self.similar.len());
+                    }
+                    self.similar.clear();
+                }
                 self.make_offers();
                 self.selected = match self.keep.take() {
                     Some(Keep::File(path)) => {
@@ -956,7 +1016,7 @@ impl View {
                 self.follow_selection();
             }
             Answer::BadQuery(why) => self.notice = Some(why),
-            Answer::Candidates { .. } | Answer::Status(_) | Answer::Scope { .. } => {}
+            Answer::Candidates { .. } | Answer::Status(_) | Answer::Scope { .. } | Answer::Similar(_) => {}
         }
         // Enter bấm trước khi có kết quả chỉ để mở file, không để nhận lời mời chưa ai nhìn thấy.
         let is_offer = self.selected >= self.lead() + self.hits.len();
@@ -1175,6 +1235,7 @@ impl View {
                 return "Gõ chữ cần tìm bên trong file (Word, Excel, PowerPoint, PDF, txt...)".into();
             }
             Mode::Files => {}
+            Mode::Apps if self.is_blank() => return "Gõ tên ứng dụng cần mở".into(),
             Mode::Apps if self.is_empty() => return "Không có ứng dụng nào".into(),
             Mode::Apps => {
                 let n = count(self.found_apps.len() as u64);
@@ -1197,6 +1258,9 @@ impl View {
         }
         if let Some(c) = &self.content {
             return c.footer();
+        }
+        if self.is_blank() && self.scope != Scope::All {
+            return format!("Gõ tên cần tìm trong mục {}", self.scope.name());
         }
         let copies = self.selected < self.cards.len() && self.cards[self.selected].action != Action::None;
         let Some(total) = self.total else {

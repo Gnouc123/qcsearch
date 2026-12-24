@@ -61,7 +61,7 @@ impl Link {
 
     pub fn send(&self, request: Request) {
         self.put(|s| match request.body {
-            Ask::Search { .. } | Ask::Content { .. } => s.search = Some(request),
+            Ask::Search { .. } | Ask::Content { .. } | Ask::Similar { .. } => s.search = Some(request),
             Ask::Usage(_) => s.usage = Some(request),
             // Lời hỏi không được thay lời đổi chưa kịp gửi.
             Ask::Scope(None) if s.scope.is_some() => {}
