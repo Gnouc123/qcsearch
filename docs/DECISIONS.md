@@ -89,7 +89,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - Ảnh chụp chỉ nằm trong RAM và bị bỏ khi cửa sổ ẩn. Lớp phủ đậm 78% để chữ đọc được trên mọi hình nền.
 - **Góc bo** cũng dùng ảnh chụp đó để vẽ mép cong mịn, vì Windows 10 chỉ cắt được cửa sổ thành hình có răng cưa.
 - **Các nút chọn mục** chỉ thêm bộ lọc có sẵn vào câu tìm, nên dịch vụ không phải đổi. Chữ trong ô nhập giữ nguyên.
-- **Mục Tất cả tìm luôn trong nội dung** nhưng chờ lâu hơn (0,7 giây), dừng ở 20 file, và đứng dưới các file khớp tên để danh sách không nhảy. Tắt được vì tốn ổ đĩa hơn.
+- **Mục Tất cả tìm luôn trong nội dung** (từ 1.2.0 mặc định tắt vì tốn ổ đĩa; người dùng đã chọn như vậy). Khi bật thì chờ lâu hơn (0,7 giây), dừng ở 20 file, và đứng dưới các file khớp tên để danh sách không nhảy.
 - **Biểu tượng cạnh đồng hồ** mặc định tắt theo yêu cầu của người dùng (khác SPEC mục 8).
 
 ## Tìm trong nội dung

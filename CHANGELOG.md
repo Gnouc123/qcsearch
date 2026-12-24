@@ -7,6 +7,7 @@
 - Chưa gõ gì thì không liệt kê file hay ứng dụng ở bất kỳ mục nào. Lịch sử (phím mũi tên lên) và bộ lọc tự chọn vẫn như cũ.
 - Tìm được chữ trong ảnh (png, jpg, bmp, tif, webp, heic) và PDF quét. Gõ có dấu hay không dấu đều ra; kết quả tương đối, có thể sót hoặc thừa. Ảnh được đọc trước lúc máy rảnh; tắt được trong Cài đặt. Mọi việc làm trên máy, không gửi ảnh đi đâu.
 - Tìm trong nội dung file có thêm thư mục Pictures.
+- Mục Tất cả mặc định chỉ tìm theo tên, không tự mở file để đọc chữ bên trong nữa, cho nhẹ máy. Muốn tìm chữ bên trong thì chọn mục Trong file hoặc dòng "Tìm ... trong nội dung file"; bật lại được trong Cài đặt. Ai đã bật ở bản cũ cũng cần bật lại.
 - Nhẹ và nhanh hơn, kết quả và thứ tự không đổi: gõ một chữ cái, chọn mục Tài liệu, Ảnh, Video, Nhạc, lọc theo dung lượng hay ngày, và gợi ý khi gõ sai đều tính nhanh hơn. Mỗi phím gõ thường chỉ còn vẽ cửa sổ một lần thay vì hai. Đổi lại, dịch vụ dùng thêm khoảng 1 MB RAM cho mỗi 1 triệu file.
 
 ## 1.1.0 (24/12/2026)
