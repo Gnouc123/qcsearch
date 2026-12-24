@@ -258,7 +258,7 @@ fn candidates(id: u32, more: bool, names: &[&str]) -> Response {
 fn progress(checked: usize, names: &[&str], done: bool) -> Progress {
     let snippet = Snippet { text: "có abc ở đây".into(), hit: 4..7 };
     let found = hits(names).into_iter().map(|h| (h, snippet.clone())).collect();
-    Progress { found, checked, skipped: Skipped::default(), done }
+    Progress { found, checked, skipped: Skipped::default(), pictures: false, done }
 }
 
 #[test]
@@ -930,7 +930,6 @@ fn a_scope_replaces_the_filter_words() {
     assert_eq!((text.as_str(), v.text(), v.scope()), ("loai:anh hoa", "hoa", Scope::Images));
     v.answer(files(id, &["hoa.jpg"]));
     assert_eq!(shown(&v), [r"D:\hoa.jpg"], "không có ứng dụng, không có lời mời");
-    assert_eq!(asked(v.look(Scope::Images, "")).1, "loai:anh", "chưa gõ gì thì liệt kê mọi ảnh");
     assert_eq!(asked(v.typed("a | g b")).1, "loai:anh a | loai:anh g b");
     assert_eq!(asked(v.look(Scope::All, "hoa")).1, "hoa");
     assert_eq!(shown(&v)[0], "Hoa");
@@ -953,17 +952,108 @@ fn every_scope_is_reached_with_tab_and_back() {
 }
 
 #[test]
-fn the_app_scope_lists_everything_without_the_service() {
+fn the_app_scope_works_without_the_service() {
     let mut v = with_apps(&["Zalo", "Excel", "Word", "Paint", "Chrome", "Zoom"]);
     v.disconnected();
     assert_eq!(v.look(Scope::Apps, ""), None);
-    assert_eq!(shown(&v), ["Chrome", "Excel", "Paint", "Word", "Zalo", "Zoom"]);
+    assert!(v.is_empty() && v.footer().contains("Gõ tên ứng dụng"), "{}", v.footer());
     v.typed("z");
     assert_eq!(shown(&v), ["Zalo", "Zoom"]);
     assert_eq!(v.enter(How::Open), Action::Open(app_path("Zalo")));
     v.typed("khong co");
     assert!(v.is_empty() && v.footer().contains("Không có ứng dụng"), "{}", v.footer());
     assert_eq!(v.enter(How::Open), Action::None);
+}
+
+#[test]
+fn nothing_is_listed_until_something_is_typed() {
+    let mut v = with_apps(&["Hoa"]);
+    for scope in Scope::ALL {
+        for text in ["", "  "] {
+            let id = asked(v.look(Scope::Images, "hoa")).0;
+            v.answer(files(id, &["hoa.jpg"]));
+            assert_eq!(v.look(scope, text), None, "{scope:?}");
+            assert!(v.is_empty(), "{scope:?}: {:?}", shown(&v));
+            assert_eq!(v.refresh(), None, "{scope:?}");
+            v.disconnected();
+            assert!(v.is_empty(), "{scope:?}: {:?}", shown(&v));
+            assert_eq!(v.connected(), None, "{scope:?}");
+            assert!(v.is_empty(), "{scope:?}: {:?}", shown(&v));
+        }
+    }
+    v.look(Scope::Images, "");
+    assert!(v.footer().contains("mục Ảnh"), "{}", v.footer());
+    assert_eq!(asked(v.typed("ngay:homnay")).1, "loai:anh ngay:homnay", "tự chọn bộ lọc thì vẫn liệt kê");
+}
+
+// ----- Gõ sai -----
+
+fn similar(id: u32, list: &[&[(&str, &str)]]) -> Response {
+    let words = |w: &&[(&str, &str)]| w.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    Response { id, body: Answer::Similar(list.iter().map(words).collect()) }
+}
+
+#[test]
+fn a_mistyped_word_gets_a_suggestion_on_the_first_row() {
+    let mut v = view();
+    let id = asked(v.look(Scope::Documents, "hoa dno ext:pdf")).0;
+    assert_eq!(v.take_similar(), None, "chưa biết có kết quả hay không");
+    v.answer(files(id, &[]));
+    let ask = v.take_similar().unwrap();
+    assert_eq!(
+        ask,
+        Request { id, body: Ask::Similar { utc_offset: 7 * 3600, text: "loai:tailieu hoa dno ext:pdf".into() } }
+    );
+    assert_eq!(v.take_similar(), None, "chỉ hỏi một lần");
+    v.answer(similar(id, &[&[("dno", "don")], &[("dno", "dna")]]));
+    assert_eq!(v.len(), 2);
+    assert_eq!(v.enter(How::Open), Action::Look(Scope::Documents, "hoa don ext:pdf".into()));
+    let id = asked(v.look(Scope::Documents, "hoa don ext:pdf")).0;
+    v.answer(files(id, &["hoa don.pdf"]));
+    assert_eq!((v.take_similar(), shown(&v).len()), (None, 1), "có kết quả thì không gợi ý nữa");
+}
+
+#[test]
+fn suggestions_for_older_words_are_ignored_and_a_refresh_keeps_new_ones() {
+    let mut v = view();
+    let old = typed(&mut v, "dno");
+    v.answer(files(old, &[]));
+    assert!(v.take_similar().is_some());
+    let id = typed(&mut v, "dnoo");
+    v.answer(files(id, &[]));
+    assert!(v.take_similar().is_some());
+    let before = v.len();
+    v.answer(similar(old, &[&[("dno", "don")]]));
+    assert_eq!(v.len(), before);
+    v.answer(similar(id, &[&[("dnoo", "don")]]));
+    assert_eq!(v.len(), before + 1);
+    let again = asked(v.refresh()).0;
+    v.answer(files(again, &[]));
+    assert_eq!((v.len(), v.take_similar()), (before + 1, None));
+    let again = asked(v.refresh()).0;
+    v.answer(files(again, &["dnoo.txt"]));
+    assert_eq!(v.enter(How::Open), open("dnoo.txt"), "file vừa có thì thay cho gợi ý");
+}
+
+#[test]
+fn a_late_suggestion_does_not_move_the_choice() {
+    let mut v = view();
+    let id = typed(&mut v, "dno");
+    v.answer(files(id, &[]));
+    v.step(1);
+    let chosen = v.enter(How::Open);
+    v.answer(similar(id, &[&[("dno", "don")]]));
+    assert_eq!(v.enter(How::Open), chosen);
+}
+
+#[test]
+fn a_found_app_or_a_sum_needs_no_suggestion() {
+    let mut v = with_apps(&["Zalo"]);
+    for text in ["zal", "2+3"] {
+        let id = typed(&mut v, text);
+        v.answer(files(id, &[]));
+        assert_eq!(v.take_similar(), None, "{text}");
+    }
 }
 
 #[test]
@@ -1096,4 +1186,17 @@ fn a_known_word_adds_its_meaning_below_the_files() {
     let (word_id, _) = v.take_lookup().unwrap();
     v.words(word_id, None);
     assert!(!v.footer().contains("Thiếu"), "thiếu từ điển thì chỉ báo khi cần tra");
+}
+
+#[test]
+fn pictures_are_only_listed_when_they_are_wanted() {
+    let asked = |on: bool| {
+        let mut v = view();
+        v.read_pictures(on);
+        v.typed("nd:so lo");
+        let Some(Request { body: Ask::Content { text, .. }, .. }) = v.start_content() else { panic!() };
+        text
+    };
+    assert_eq!(asked(true), "nd:so lo");
+    assert_eq!(asked(false), "!loai:anh nd:so lo");
 }

@@ -120,6 +120,9 @@ pub const CONTENT_EXTENSIONS: &[&str] = &[
     "hpp", "cs", "java", "kt", "go", "php", "rb", "swift", "sh", "bat", "cmd", "ps1", "sql", "vb", "vbs", "srt",
 ];
 
+/// Ảnh có thể nhận dạng chữ bên trong. Giao diện tự bỏ ra khi người dùng tắt việc này.
+pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp", "heic"];
+
 impl PathFilter {
     /// `None` nếu đường dẫn trống.
     pub fn new(path: &str) -> Option<Self> {
@@ -138,7 +141,8 @@ pub fn content_candidates(query: &Query, folders: &[PathFilter]) -> Query {
     let mut alternatives = Vec::new();
     for side in sides {
         let mut side = side.clone();
-        side.push(atom(Test::Ext(CONTENT_EXTENSIONS.iter().map(|e| (*e).to_owned()).collect())));
+        let readable = CONTENT_EXTENSIONS.iter().chain(PICTURE_EXTENSIONS);
+        side.push(atom(Test::Ext(readable.map(|e| (*e).to_owned()).collect())));
         if folders.is_empty() || side.iter().any(|a| !a.negated && matches!(a.test, Test::Path(_))) {
             alternatives.push(side);
             continue;
@@ -191,6 +195,26 @@ pub fn with_filter(input: &str, filter: &str) -> String {
         return kept.join(" | ");
     }
     kept.iter().map(|side| format!("{side} {filter}").trim_start().to_owned()).collect::<Vec<_>>().join(" | ")
+}
+
+/// Thay các chữ trong câu tìm, dùng cho gợi ý khi gõ sai. Mỗi cặp: chữ đã bỏ dấu, chữ mới.
+/// `None` nếu có chữ không thay được, ví dụ vì nằm trong ngoặc kép.
+pub fn with_words(input: &str, new: &[(String, String)]) -> Option<String> {
+    let mut used = vec![false; new.len()];
+    let mut out = Vec::new();
+    for token in tokenize(input) {
+        let Token::Word(w) = token else {
+            out.push("|".to_owned());
+            continue;
+        };
+        let plain = !w.negated && !w.quoted && w.filter.is_none();
+        let found = new.iter().position(|(old, _)| plain && fold(&w.text) == *old);
+        out.push(found.map_or(w.raw, |i| {
+            used[i] = true;
+            new[i].1.clone()
+        }));
+    }
+    used.iter().all(|u| *u).then(|| out.join(" "))
 }
 
 /// Hai tên của cùng một bộ lọc.

@@ -167,6 +167,8 @@ try {
                 Write-Host 'ĐẠT: tên tác giả trong hai file .exe'
                 if (-not (Test-Path "$env:ProgramFiles\QCsearch\tu-dien.qcd")) { throw 'KHÔNG ĐẠT: thiếu file từ điển trong bản đã cài' }
                 Write-Host 'ĐẠT: có file từ điển'
+                if (-not (Test-Path "$env:ProgramFiles\QCsearch\qcsearch-ocr.exe")) { throw 'KHÔNG ĐẠT: thiếu chương trình đọc chữ trong ảnh' }
+                Write-Host 'ĐẠT: có chương trình đọc chữ trong ảnh'
                 $ui = Start-Process $installed '--startup' -PassThru
                 Start-Sleep -Seconds 5
                 if ($ui.HasExited) { throw 'KHÔNG ĐẠT: giao diện tự thoát' }
@@ -183,6 +185,7 @@ try {
                 $ui.WaitForExit()
                 $size = (Get-Item $installed).Length + (Get-Item "$env:ProgramFiles\QCsearch\qcsearch-svc.exe").Length
                 Write-Host ("Tổng dung lượng hai file .exe: {0:N1} MB" -f ($size / 1MB))
+                Write-Host ("Dung lượng qcsearch-ocr.exe: {0:N1} MB" -f ((Get-Item "$env:ProgramFiles\QCsearch\qcsearch-ocr.exe").Length / 1MB))
             }
             $id = (Get-CimInstance Win32_Service -Filter "Name='QCsearch'").ProcessId
             $ram = (Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$id").WorkingSetPrivate

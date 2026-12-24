@@ -59,6 +59,7 @@ fn the_window_works_from_the_keyboard() {
         dictionary: Some(dictionary.clone()),
         suggest: |_, text| vec![format!("{text} hà nội"), format!("{text} đà nẵng")],
         history: Some(saved.clone()),
+        pictures: None,
         act: Arc::new(move |a| {
             tell.send(a.clone()).unwrap();
             Ok(())
@@ -177,11 +178,24 @@ fn the_window_works_from_the_keyboard() {
         assert_eq!(next(), Action::Browse(Engine::Google.search_url("thời tiết hà nội")));
         w.wait_visible(false);
 
-        // Tab đổi mục, Shift+Tab lùi lại; chưa gõ gì thì mục Ứng dụng liệt kê tất cả.
+        // Gõ sai: dòng đầu là gợi ý, Enter thay chữ đã gõ rồi tìm lại.
+        open();
+        write("hoa dno ext:txt");
+        std::thread::sleep(Duration::from_secs(1));
+        save_picture(&w, "go-sai");
+        press(&[VK_RETURN]);
+        assert!(w.eventually(|| w.text() == "hoa don ext:txt"), "{}", w.text());
+        w.wait_height(|h| h > empty);
+        press(&[VK_ESCAPE]);
+        press(&[VK_ESCAPE]);
+        w.wait_visible(false);
+
+        // Tab đổi mục, Shift+Tab lùi lại; chưa gõ gì thì mục nào cũng để trống.
         open();
         save_picture(&w, "trong");
         press(&[VK_TAB]);
-        w.wait_height(|h| h == empty + ROW);
+        std::thread::sleep(Duration::from_millis(300));
+        w.wait_height(|h| h == empty);
         save_picture(&w, "muc-ung-dung");
         press(&[VK_SHIFT, VK_TAB]);
         w.wait_height(|h| h == empty);

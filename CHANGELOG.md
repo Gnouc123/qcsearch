@@ -1,5 +1,13 @@
 # Nhật ký thay đổi
 
+## 1.2.0 (24/12/2026)
+
+- Sửa lỗi sót file: khi quét ổ, nếu đọc trúng lúc Windows đang ghi thông tin của một thư mục thì mọi thứ trong thư mục đó không được đưa vào danh sách. Lần chạy đầu sau khi cập nhật, QCsearch tự quét lại các ổ từ đầu.
+- Gõ sai mà không có kết quả thì dòng đầu tiên gợi ý chữ gần giống, ví dụ "hoa dno" ra "hoa don". Bấm Enter để tìm chữ đó. Nhận ra cả chữ gõ dính ("hoadon"). Không gợi ý cho số, chữ dưới 3 ký tự và chữ trong ngoặc kép.
+- Chưa gõ gì thì không liệt kê file hay ứng dụng ở bất kỳ mục nào. Lịch sử (phím mũi tên lên) và bộ lọc tự chọn vẫn như cũ.
+- Tìm được chữ trong ảnh (png, jpg, bmp, tif, webp, heic) và PDF quét. Gõ có dấu hay không dấu đều ra; kết quả tương đối, có thể sót hoặc thừa. Ảnh được đọc trước lúc máy rảnh; tắt được trong Cài đặt. Mọi việc làm trên máy, không gửi ảnh đi đâu.
+- Tìm trong nội dung file có thêm thư mục Pictures.
+
 ## 1.1.0 (24/12/2026)
 
 - Phím Windows (bấm riêng) và Win+S mở QCsearch thay cho menu Start và ô tìm kiếm của Windows. Tắt từng phím được trong Cài đặt. Menu Start mở bằng Ctrl+Esc hoặc bấm nút Start. Các tổ hợp khác như Win+E, Win+L, Win+Shift+S không đổi.

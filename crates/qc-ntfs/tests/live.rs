@@ -286,3 +286,56 @@ fn random_changes_always_match_a_fresh_scan() {
         }
     }
 }
+
+#[test]
+fn a_torn_folder_does_not_take_its_contents_with_it() {
+    let good = sample();
+    for torn in [&[30][..], &[31], &[30, 31], &[30, 31, 32, 33]] {
+        let mut f = good.clone();
+        for n in torn {
+            f.records.get_mut(n).unwrap().torn = true;
+        }
+        let (v, _) = start(&f);
+        assert_eq!(listing(&v.lock().unwrap()), fresh(&good), "{torn:?}");
+    }
+}
+
+#[test]
+fn a_folder_moved_into_one_not_yet_on_disk_keeps_its_contents() {
+    let mut f = sample();
+    f.create(40, dir(5, "Mới"));
+    f.relink(30, 40, "Kho");
+    // Trên đĩa, `Kho` đã trỏ tới thư mục mới nhưng bản ghi của thư mục mới chưa được ghi xuống.
+    let mut disk = f.clone();
+    disk.records.remove(&40);
+    f.on_disk = Some(disk.image());
+    let (v, _) = start(&f);
+    f.on_disk = None;
+    assert_eq!(listing(&v.lock().unwrap()), fresh(&f));
+}
+
+#[test]
+fn a_name_in_a_torn_extension_record_is_reread() {
+    let mut good = sample();
+    for (n, rec) in [(34, file(30, "dài.txt", 9, 9)), (36, dir(30, "Dài"))] {
+        let links = rec.links.clone();
+        good.records.insert(n, Rec { links: Vec::new(), list: vec![n + 1], ..rec });
+        good.records.insert(n + 1, Rec { seq: 1, base: Some((n, 1)), links, ..Rec::default() });
+    }
+    good.records.insert(38, file(36, "trong.txt", 9, 9));
+    let mut f = good.clone();
+    f.records.get_mut(&35).unwrap().torn = true;
+    f.records.get_mut(&37).unwrap().torn = true;
+    let (v, _) = start(&f);
+    let got = listing(&v.lock().unwrap());
+    assert_eq!(got, fresh(&good));
+    assert!(got.iter().any(|l| l.contains(r"Dài\trong.txt")), "{got:?}");
+}
+
+#[test]
+fn files_of_a_deleted_folder_do_not_come_back() {
+    let mut f = sample();
+    f.records.get_mut(&31).unwrap().deleted = true;
+    let (v, _) = start(&f);
+    assert!(!listing(&v.lock().unwrap()).iter().any(|l| l.contains("a.txt")));
+}

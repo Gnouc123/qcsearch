@@ -13,7 +13,8 @@ use windows_sys::Win32::System::Registry::{
     RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData, SHGetKnownFolderPath,
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData, FOLDERID_Pictures,
+    SHGetKnownFolderPath,
 };
 use windows_sys::core::GUID;
 
@@ -28,6 +29,7 @@ const ENGINE: &str = "WebEngine";
 const SUGGEST: &str = "WebSuggest";
 const TRAY: &str = "TrayIcon";
 const INSIDE: &str = "SearchInside";
+const PICTURES: &str = "ReadPictures";
 const BLUR: &str = "Blur";
 const WIN: &str = "WinKey";
 const WIN_S: &str = "WinS";
@@ -90,6 +92,8 @@ pub struct Choices {
     pub tray: bool,
     /// Khi tìm mọi thứ thì tìm cả chữ bên trong file.
     pub inside: bool,
+    /// Nhận dạng chữ trong ảnh và PDF quét.
+    pub pictures: bool,
     /// Nền mờ.
     pub blur: bool,
     /// Phím Win bấm riêng mở QCsearch thay cho menu Start.
@@ -114,6 +118,7 @@ impl Default for Choices {
             history: true,
             tray: false,
             inside: true,
+            pictures: true,
             blur: true,
             win: true,
             win_s: true,
@@ -132,6 +137,7 @@ pub fn load() -> Choices {
         history: number(HISTORY).map_or(or.history, |n| n != 0),
         tray: number(TRAY).map_or(or.tray, |n| n != 0),
         inside: number(INSIDE).map_or(or.inside, |n| n != 0),
+        pictures: number(PICTURES).map_or(or.pictures, |n| n != 0),
         blur: number(BLUR).map_or(or.blur, |n| n != 0),
         win: number(WIN).map_or(or.win, |n| n != 0),
         win_s: number(WIN_S).map_or(or.win_s, |n| n != 0),
@@ -145,6 +151,7 @@ pub fn save(c: &Choices) -> io::Result<()> {
     write_number(HISTORY, u32::from(c.history))?;
     write_number(TRAY, u32::from(c.tray))?;
     write_number(INSIDE, u32::from(c.inside))?;
+    write_number(PICTURES, u32::from(c.pictures))?;
     write_number(BLUR, u32::from(c.blur))?;
     write_number(WIN, u32::from(c.win))?;
     write_number(WIN_S, u32::from(c.win_s))?;
@@ -225,12 +232,22 @@ pub fn known_folder(id: &GUID) -> Option<PathBuf> {
     text.map(|t| String::from_utf16_lossy(&t).into())
 }
 
-/// Desktop, Documents, Downloads.
+/// Desktop, Documents, Downloads, Pictures.
 pub fn usual_folders() -> Vec<String> {
-    let folders = [FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads];
+    let folders = [FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures];
     folders.iter().filter_map(known_folder).filter_map(|f| f.into_os_string().into_string().ok()).collect()
 }
 
 pub fn history_file() -> Option<PathBuf> {
     Some(known_folder(&FOLDERID_LocalAppData)?.join(NAME).join("history.txt"))
+}
+
+/// Nơi giữ chữ đã nhận dạng từ ảnh.
+pub fn picture_file() -> Option<PathBuf> {
+    Some(known_folder(&FOLDERID_LocalAppData)?.join(NAME).join("chu-trong-anh.dat"))
+}
+
+/// Bỏ thư mục dữ liệu của người dùng nếu trong đó không còn gì.
+pub fn remove_empty_folder() {
+    _ = history_file().as_deref().and_then(Path::parent).map(std::fs::remove_dir);
 }

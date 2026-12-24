@@ -26,6 +26,11 @@ pub fn dictionary() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.with_file_name(qc_service::setup::DICTIONARY))
 }
 
+/// Chương trình nhận dạng chữ trong ảnh, nằm cạnh chương trình này.
+pub fn picture_program() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.with_file_name(qc_service::setup::PICTURES))
+}
+
 /// Hỏi có hay không.
 pub fn ask(question: &str) -> bool {
     ask_over(null_mut(), question)
@@ -149,6 +154,11 @@ pub fn uninstall() -> io::Result<bool> {
         other => other?,
     }
     settings::forget()?;
+    if let Some(file) = settings::picture_file() {
+        // Tạo lại được từ ảnh nên không cần hỏi.
+        _ = std::fs::remove_file(file);
+        settings::remove_empty_folder();
+    }
     if let Some(file) = settings::history_file().filter(|f| f.exists())
         && ask("Xóa luôn lịch sử tìm kiếm của QCsearch?\n\nChọn No nếu bạn định cài lại và muốn giữ lịch sử.")
     {

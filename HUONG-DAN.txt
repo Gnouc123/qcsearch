@@ -31,6 +31,8 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
   Muốn xem riêng một loại: bấm các nút dưới ô nhập (Ứng dụng, Tài liệu, Ảnh, Trong file, Từ điển...).
   Muốn lọc theo ngày, dung lượng, kiểu file, thư mục: bấm nút hình phễu bên phải ô nhập.
 
+  Gõ sai mà không thấy gì, dòng đầu tiên sẽ gợi ý chữ gần giống: bấm Enter để tìm chữ đó.
+
   Win+Space            mở hoặc ẩn cửa sổ
   Phím Windows, Win+S  cũng mở hoặc ẩn cửa sổ (tắt được trong Cài đặt)
   Ctrl+Esc             mở menu Start của Windows; bấm chuột vào nút Start cũng được
@@ -50,6 +52,17 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
   ngay:homnay          cũng có homqua, 7ngay, >=01/12/2026
   path:D:\Kho          chỉ tìm trong thư mục này
   nd:số lô 42          tìm chữ bên trong file (chậm hơn tìm tên)
+
+  Tìm chữ trong ảnh và PDF quét:
+  - Làm như tìm chữ bên trong file, ở mục Tất cả hoặc Trong file. Tìm trong Desktop, Documents,
+    Downloads, Pictures; nơi khác thì chọn thư mục bằng nút hình phễu.
+  - QCsearch đọc trước các ảnh khi máy cắm điện và không ai dùng trong 1 phút. Ảnh mới chưa kịp đọc thì
+    mục Tất cả chưa thấy; mục Trong file sẽ đọc ngay nhưng phải chờ.
+  - Mọi việc làm trên máy này, không gửi ảnh đi đâu. Chữ đọc được lưu trong tài khoản Windows của bạn.
+    Tắt trong "Cài đặt..." thì phần đã lưu bị xóa.
+  - Gõ có dấu hay không dấu đều được. Kết quả chỉ tương đối: có thể sót hoặc thừa vài ảnh.
+    Chữ viết tay, ảnh mờ thường không đọc được.
+  - Cần gói nhận dạng chữ tiếng Anh của Windows; Windows tiếng Anh có sẵn.
 
   Việc khác:
   15% * 200            máy tính

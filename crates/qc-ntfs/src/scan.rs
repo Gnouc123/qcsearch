@@ -1,19 +1,19 @@
 //! Quét toàn bộ bảng file để dựng chỉ mục.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 
 use qc_core::index::{EntryId, Index, IndexError, NewEntry};
 
 use crate::disk::{Disk, ReadAt};
-use crate::file::{ROOT, is_internal};
+use crate::file::{FileState, ROOT, is_internal};
 use crate::live::VolumeIndex;
 use crate::map::FileMap;
 use crate::record::{Facts, FileRef, Record, Sealed, unseal};
 
 pub struct Scan {
     pub volume: VolumeIndex,
-    /// Bản ghi không đọc được vì đang bị ghi dở: cần đọc lại sau.
+    /// Bản ghi không đọc được trọn vẹn vì đang bị ghi dở: cần đọc lại sau.
     pub torn: Vec<u32>,
 }
 
@@ -47,6 +47,16 @@ impl Builder {
 
 /// `root` là tên hiển thị của gốc ổ, ví dụ `C:`.
 pub fn scan(disk: &Disk<impl ReadAt>, root: &str) -> io::Result<Scan> {
+    scan_with(disk, root, |_| Ok(None))
+}
+
+/// Như [`scan`]. `reread` đọc lại một bản ghi khi lượt quét không thấy một thư mục mà file khác nói là đang ở trong đó:
+/// thiếu một thư mục là mất mọi thứ bên trong nó.
+pub fn scan_with(
+    disk: &Disk<impl ReadAt>,
+    root: &str,
+    reread: impl Fn(u32) -> io::Result<Option<FileState>>,
+) -> io::Result<Scan> {
     let size = disk.geometry.record;
     let mut b = Builder {
         index: Index::new(),
@@ -104,6 +114,9 @@ pub fn scan(disk: &Disk<impl ReadAt>, root: &str) -> io::Result<Scan> {
     if b.map.seq(ROOT).is_none() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "không đọc được thư mục gốc"));
     }
+    // File có tên nằm ở bản ghi mở rộng, mà bản ghi đó không đọc được.
+    torn.extend(b.nameless.keys().filter(|f| b.map.get(**f).is_none()).map(|f| f.record));
+    find_folders(&mut b, reread)?;
     connect(&mut b);
     b.index.finish();
     Ok(Scan { volume: VolumeIndex::new(b.index, b.map), torn })
@@ -141,6 +154,31 @@ fn join_extras(b: &mut Builder, extras: Vec<Extra>) -> io::Result<Vec<u32>> {
     missing.sort_unstable();
     missing.dedup();
     Ok(missing)
+}
+
+/// Đọc lại các thư mục được nhắc tới mà lượt quét không thấy, cùng các thư mục chứa chúng.
+fn find_folders(b: &mut Builder, reread: impl Fn(u32) -> io::Result<Option<FileState>>) -> io::Result<()> {
+    let mut asked = BTreeSet::new();
+    let mut from = 1;
+    loop {
+        let missing = |p: &&FileRef| b.map.get(**p).is_none() && !is_internal(p.record) && !asked.contains(&p.record);
+        let wanted: BTreeSet<u32> = b.parents[from..].iter().filter(missing).map(|p| p.record).collect();
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        from = b.parents.len();
+        for record in wanted {
+            asked.insert(record);
+            // Bản ghi đã thuộc về một file khác thì thư mục cũ không còn nữa.
+            if b.map.seq(record).is_some() {
+                continue;
+            }
+            let Some(s) = reread(record)?.filter(|s| s.is_dir) else { continue };
+            for link in &s.links {
+                b.add(FileRef { record, seq: s.seq }, link, true, 0, s.mtime)?;
+            }
+        }
+    }
 }
 
 /// Nối mỗi mục với thư mục cha; bỏ các mục không nối được về gốc (file nội bộ của NTFS, file mồ côi).

@@ -22,7 +22,7 @@ jobs:
           $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
           if ("v$version" -ne $env:TAG) { throw "Thẻ $env:TAG không khớp phiên bản $version" }
           $zip = "qcsearch-$env:TAG-windows-x64.zip"
-          Compress-Archive target/release/qcsearch.exe, target/release/qcsearch-svc.exe, target/release/tu-dien.qcd, tu-dien/GIAY-PHEP.txt, HUONG-DAN.txt, CHANGELOG.md $zip
+          Compress-Archive target/release/qcsearch.exe, target/release/qcsearch-svc.exe, target/release/qcsearch-ocr.exe, target/release/tu-dien.qcd, tu-dien/GIAY-PHEP.txt, HUONG-DAN.txt, CHANGELOG.md $zip
           $hash = (Get-FileHash $zip).Hash.ToLower()
           "Giải nén tất cả rồi mở qcsearch.exe để cài. Các bước cụ thể ở HUONG-DAN.txt trong file zip.`n`nSHA-256: ``$hash``" | Set-Content ghi-chu.md
           # Bản phát hành có thể đã được tạo sẵn trên trang web của GitHub; khi đó chỉ thêm file vào.

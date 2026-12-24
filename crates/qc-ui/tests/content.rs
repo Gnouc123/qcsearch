@@ -199,3 +199,24 @@ fn damaged_office_files_give_an_error_but_never_crash() {
         }
     }
 }
+
+/// Các dòng do bộ nhận dạng của Windows đọc ra từ ảnh thật.
+#[test]
+fn words_misread_in_a_picture_are_still_found() {
+    let find = |needle: &str, text: &str| Needle::new(needle).unwrap().look_in_picture(text);
+    let page = "Ngåy 12 thång 11, Sö phiéu: PX-0427\nNguröi nhän hång: Nguyén Vän Thuröng\n\
+                1. Våc xin dich tå heo, Sö lö 42, hon ding 06/2027\nTöng cong tién thanh toån: 12.500.000 döng";
+    for (needle, seen) in [
+        ("số lô 42", "Sö lö 42"),
+        ("người nhận hàng", "Nguröi nhän hång"),
+        ("nguyen van thuong", "Nguyén Vän Thuröng"),
+        ("Tổng cộng tiền", "Töng cong tién"),
+    ] {
+        assert_eq!(hit(&find(needle, page).unwrap_or_else(|| panic!("{needle}"))), seen);
+    }
+    for needle in ["số lô 43", "số lô 77", "hạn dùng 07/2027", "PX-0428", "hợp đồng", "số bộ", "Trần Thị Hạnh"]
+    {
+        assert_eq!(find(needle, page), None, "{needle}");
+    }
+    assert_eq!(find("người nhận hàng", ""), None);
+}

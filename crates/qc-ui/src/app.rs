@@ -29,7 +29,10 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::apps::App as Program;
-use crate::content::scan::scan;
+use crate::content::background::{Background, is_idle};
+use crate::content::recognise::{Helper, Pace};
+use crate::content::scan::{Pictures, scan};
+use crate::content::texts::Texts;
 use crate::dialog::{Command, Dialog, pick_folder};
 use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, EDIT_RIGHT, Frame, INPUT, Look, Row, Spot, WIDTH, scale};
 use crate::glass::Area;
@@ -139,7 +142,16 @@ pub struct Options {
     pub suggest: fn(Engine, &str) -> Vec<String>,
     /// File lịch sử; `None` thì chỉ nhớ đến khi thoát.
     pub history: Option<PathBuf>,
+    /// Nơi giữ chữ đã nhận dạng từ ảnh, và chương trình nhận dạng. `None` thì không tìm trong ảnh.
+    pub pictures: Option<(PathBuf, PathBuf)>,
     pub act: Act,
+}
+
+/// Mọi thứ để tìm chữ trong ảnh.
+struct Reading {
+    texts: Arc<Texts>,
+    program: PathBuf,
+    background: Background,
 }
 
 struct Icons {
@@ -178,6 +190,7 @@ struct App {
     suggest: fn(Engine, &str) -> Vec<String>,
     /// Bắt đầu lượt mới là hủy lượt đọc file đang chạy.
     scans: CancelToken,
+    reading: Option<Reading>,
     act: Act,
     /// Hủy cùng `App` khi thoát, lúc đó chờ ghi xong.
     saver: Option<Saver>,
@@ -212,6 +225,20 @@ pub fn run(options: Options) -> io::Result<()> {
     let mail = Arc::new(Mailbox::new(window));
     let ask = icon_loader::start(Arc::clone(&mail));
     start_menu::start(Arc::clone(&mail), options.apps);
+    let reading = options.pictures.map(|(file, program)| {
+        let texts = Arc::new(Texts::new(file));
+        let background = Background::new(
+            options.pipe.clone(),
+            options.folders.clone(),
+            program.clone(),
+            Arc::clone(&texts),
+            is_idle,
+        );
+        Reading { texts, program, background }
+    });
+    if let Some(r) = reading.as_ref().filter(|_| options.choices.pictures) {
+        r.background.start();
+    }
     let mut view = View::new(utc_offset(), options.folders);
     use_choices(&mut view, &options.choices);
     if let Some(path) = &options.history {
@@ -240,6 +267,7 @@ pub fn run(options: Options) -> io::Result<()> {
         suggest: options.suggest,
         mail,
         scans: CancelToken::default(),
+        reading,
         act: options.act,
         saver: options.history.map(Saver::new),
         choices: Cell::new(options.choices),
@@ -356,6 +384,7 @@ fn use_choices(view: &mut View, c: &Choices) {
     view.set_engine(c.engine);
     view.suggest_always(c.suggest);
     view.look_inside(c.inside);
+    view.read_pictures(c.pictures);
 }
 
 /// Các phím đang giữ cho biết muốn mở kiểu nào.
@@ -708,6 +737,8 @@ impl App {
                     }
                     let action = self.view.borrow_mut().answer(r);
                     self.act(action);
+                    let similar = self.view.borrow_mut().take_similar();
+                    self.send(similar);
                     self.read_files();
                 }
                 Event::Icon(key, icon) => {
@@ -738,8 +769,17 @@ impl App {
     fn read_files(&self) {
         let Some(job) = self.view.borrow_mut().take_job() else { return };
         let (ticket, mail) = (self.scans.begin(), Arc::clone(&self.mail));
+        let reading = self.reading.as_ref().filter(|_| self.choices.get().pictures);
+        let reading = reading.map(|r| (Arc::clone(&r.texts), r.program.clone()));
         std::thread::spawn(move || {
-            scan(&job.files, &job.needle, job.most, &ticket, &|p| mail.post(Event::Progress(job.id, p)));
+            let mut pictures = Pictures::default();
+            if let Some((texts, program)) = &reading {
+                pictures.texts = Some(texts);
+                if job.patient {
+                    pictures.helper = Some(Box::new(Helper::new(program.clone(), Pace::Waited)));
+                }
+            }
+            scan(&job.files, &job.needle, job.most, &ticket, pictures, &|p| mail.post(Event::Progress(job.id, p)));
         });
     }
 
@@ -1052,7 +1092,14 @@ impl App {
             MENU_OPEN => self.show(true),
             MENU_SETTINGS => self.open_settings(),
             MENU_UNINSTALL => match setup::uninstall() {
-                Ok(true) => self.quit(),
+                Ok(true) => {
+                    // File đang mở nên bước gỡ ở trên chưa xóa được nó.
+                    if let Some(r) = &self.reading {
+                        r.background.forget();
+                        settings::remove_empty_folder();
+                    }
+                    self.quit();
+                }
                 Ok(false) => {}
                 Err(e) => self.report(Err(e)),
             },
@@ -1123,6 +1170,15 @@ impl App {
             }
         }
         self.choices.set(new);
+        if let Some(r) = self.reading.as_ref().filter(|_| new.pictures != old.pictures) {
+            if new.pictures {
+                r.background.start();
+            } else {
+                self.scans.begin();
+                // Tắt nghĩa là không muốn giữ chữ của các ảnh nữa.
+                r.background.forget();
+            }
+        }
         use_choices(&mut self.view.borrow_mut(), &new);
         self.set_tray(new.tray);
         (self.save)(&new).map_err(|e| format!("Chưa ghi lại được: {e}"))?;
@@ -1195,6 +1251,10 @@ impl App {
             },
             WM_DESTROY => {
                 Keys::unregister(self.window);
+                self.scans.begin();
+                if let Some(r) = &self.reading {
+                    r.background.stop();
+                }
                 self.dialog.close();
                 // SAFETY: sau bước này không tin nhắn nào còn dùng `self`.
                 unsafe {

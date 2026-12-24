@@ -10,7 +10,9 @@ use common::*;
 use qc_core::engine::CancelToken;
 use qc_core::protocol::FileHit;
 use qc_ui::content::needle::Needle;
-use qc_ui::content::scan::{MAX_FOUND, MAX_SIZE, Progress, Skipped, scan};
+use qc_ui::content::recognise::{Partial, Recognise, Stop};
+use qc_ui::content::scan::{MAX_FOUND, MAX_SIZE, Pictures, Progress, Skipped, scan};
+use qc_ui::content::texts::{Known, Texts};
 
 struct Folder(PathBuf);
 
@@ -40,9 +42,13 @@ impl Drop for Folder {
 }
 
 fn run(files: &[FileHit], text: &str) -> Vec<Progress> {
+    run_with(files, text, Pictures::default())
+}
+
+fn run_with(files: &[FileHit], text: &str, pictures: Pictures) -> Vec<Progress> {
     let all = Mutex::new(Vec::new());
     let ticket = CancelToken::default().begin();
-    scan(files, &Needle::new(text).unwrap(), MAX_FOUND, &ticket, &|p| all.lock().unwrap().push(p));
+    scan(files, &Needle::new(text).unwrap(), MAX_FOUND, &ticket, pictures, &|p| all.lock().unwrap().push(p));
     all.into_inner().unwrap()
 }
 
@@ -103,11 +109,82 @@ fn a_cancelled_search_reports_nothing_more() {
     let (token, needle) = (CancelToken::default(), Needle::new("abc").unwrap());
     let ticket = token.begin();
     let count = Mutex::new(0);
-    scan(&files, &needle, MAX_FOUND, &ticket, &|_| {
+    scan(&files, &needle, MAX_FOUND, &ticket, Pictures::default(), &|_| {
         *count.lock().unwrap() += 1;
         token.begin();
     });
     assert_eq!(*count.lock().unwrap(), 1);
+}
+
+/// Nhận dạng giả: chữ trong "ảnh" là chính nội dung file.
+struct Fake {
+    seen: std::sync::Arc<Mutex<Vec<String>>>,
+    works: bool,
+}
+
+impl Recognise for Fake {
+    fn read(&mut self, path: &[u8], _: u32, _: &mut Partial, go: &mut dyn FnMut() -> bool) -> Result<Known, Stop> {
+        if !self.works {
+            return Err(Stop::Unavailable);
+        }
+        if !go() {
+            return Err(Stop::Asked);
+        }
+        let path = String::from_utf8(path.to_vec()).unwrap();
+        self.seen.lock().unwrap().push(path.rsplit(std::path::MAIN_SEPARATOR).next().unwrap().to_owned());
+        let text = std::fs::read_to_string(path).unwrap();
+        Ok(if text == "hong" { Known::Bad } else { Known::Text(text) })
+    }
+}
+
+#[test]
+fn pictures_are_recognised_once_and_after_other_files() {
+    let f = Folder::new("anh");
+    let texts = Texts::new(f.0.join("chu.dat"));
+    let files = [
+        f.add("a.PNG", "Hóa đơn, số lô 42".as_bytes()),
+        f.add("b.jpg", b"khac"),
+        f.add("c.webp", b"hong"),
+        f.add("d.txt", "số lô 42".as_bytes()),
+    ];
+    let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let fake = |works| Some(Box::new(Fake { seen: seen.clone(), works }) as Box<dyn Recognise>);
+
+    // Tắt việc đọc ảnh.
+    let last = run(&files, "số lô").pop().unwrap();
+    assert_eq!((last.checked, last.skipped.unreadable), (4, 3));
+    // Tìm mọi thứ: ảnh chưa đọc thì bỏ qua, không bắt người dùng chờ.
+    let all = run_with(&files, "số lô", Pictures { texts: Some(&texts), helper: None });
+    assert_eq!((names(&all), all.last().unwrap().skipped.unreadable), (vec!["d.txt".to_owned()], 0));
+    // Không chạy được chương trình nhận dạng: không được ghi nhớ là ảnh hỏng.
+    let last = run_with(&files, "số lô", Pictures { texts: Some(&texts), helper: fake(false) }).pop().unwrap();
+    assert_eq!((last.checked, last.skipped.unreadable), (4, 3));
+
+    let all = run_with(&files, "số lô", Pictures { texts: Some(&texts), helper: fake(true) });
+    assert_eq!(names(&all), ["a.PNG", "d.txt"]);
+    assert_eq!(*seen.lock().unwrap(), ["a.PNG", "b.jpg", "c.webp"]);
+    let (first, last) = (all.iter().position(|p| p.pictures).unwrap(), all.last().unwrap());
+    assert!(all[..first].iter().any(|p| !p.found.is_empty()), "file chữ phải có trước");
+    assert_eq!((last.checked, last.skipped.unreadable, last.done, last.pictures), (4, 1, true, false));
+
+    // Lần sau có ngay, kể cả khi mở lại chương trình.
+    for texts in [texts, Texts::new(f.0.join("chu.dat"))] {
+        let all = run_with(&files, "so lo", Pictures { texts: Some(&texts), helper: None });
+        assert_eq!((names(&all).len(), all.last().unwrap().skipped.unreadable), (2, 1));
+        assert_eq!(seen.lock().unwrap().len(), 3);
+    }
+    // Dấu đọc sai trong ảnh không làm mất kết quả; file chữ thì dấu vẫn phải đúng.
+    let wrong = [f.add("e.png", "Sö lỗ 42".as_bytes()), f.add("e.txt", "Sö lỗ 42".as_bytes())];
+    let texts = Texts::new(f.0.join("chu.dat"));
+    let all = run_with(&wrong, "số lô 42", Pictures { texts: Some(&texts), helper: fake(true) });
+    assert_eq!(names(&all), ["e.png"]);
+    seen.lock().unwrap().pop();
+    drop(texts);
+    // Ảnh đổi thì đọc lại.
+    f.add("b.jpg", "số lô mới".as_bytes());
+    let texts = Texts::new(f.0.join("chu.dat"));
+    let all = run_with(&files, "số lô mới", Pictures { texts: Some(&texts), helper: fake(true) });
+    assert_eq!((names(&all), seen.lock().unwrap().len()), (vec!["b.jpg".to_owned()], 4));
 }
 
 #[cfg(windows)]

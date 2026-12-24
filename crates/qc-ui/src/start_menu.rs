@@ -148,10 +148,10 @@ fn program_folders() -> Vec<PathBuf> {
 }
 
 /// Báo khi một thư mục đổi, không phải thăm dò.
-struct Watch(HANDLE);
+pub(crate) struct Watch(HANDLE);
 
 impl Watch {
-    fn new(folder: &Path, inside: bool, what: FILE_NOTIFY_CHANGE) -> Option<Self> {
+    pub(crate) fn new(folder: &Path, inside: bool, what: FILE_NOTIFY_CHANGE) -> Option<Self> {
         // SAFETY: đường dẫn kết thúc bằng 0; giá trị trả về được kiểm tra.
         let h = unsafe { FindFirstChangeNotificationW(wide(folder.to_str()?).as_ptr(), i32::from(inside), what) };
         (h != INVALID_HANDLE_VALUE).then_some(Self(h))
@@ -184,7 +184,7 @@ pub fn start(mail: Arc<Mailbox>, list: fn() -> Vec<App>) {
 }
 
 /// Chờ đến khi có thay đổi. `false` nếu không theo dõi được.
-fn wait(watches: &[Watch]) -> bool {
+pub(crate) fn wait(watches: &[Watch]) -> bool {
     let handles: Vec<HANDLE> = watches.iter().map(|w| w.0).collect();
     if handles.is_empty() {
         return false;

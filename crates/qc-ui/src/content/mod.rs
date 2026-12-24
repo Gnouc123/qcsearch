@@ -2,12 +2,16 @@
 
 use std::ops::ControlFlow;
 
+#[cfg(windows)]
+pub mod background;
 pub mod needle;
 pub mod office;
 #[cfg(windows)]
 mod pdf;
+pub mod recognise;
 pub mod scan;
 pub mod text;
+pub mod texts;
 mod zip;
 
 /// Nơi nhận chữ đọc được. Trả về `Break` thì thôi đọc: đã thấy, hoặc lượt tìm đã bị hủy.
