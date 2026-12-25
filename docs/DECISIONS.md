@@ -102,6 +102,13 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - Hai luồng đọc chạy ở chế độ nền của Windows (nhường CPU và ổ đĩa).
 - File Office: chỉ giải nén tối đa 200 MB mỗi file. Bảng tính: tìm cả số trong ô, theo dạng Excel lưu (ngày tháng là số nên không tìm được theo ngày).
 - PDF: dùng bộ lọc mà máy đang đăng ký (có sẵn trong Windows), chỉ nạp khi gặp PDF đầu tiên. Đưa file dưới dạng luồng, vì hàm `LoadIFilter` của Windows không dùng được bộ lọc có sẵn (đã thử, báo lỗi E_NOINTERFACE). PDF không có chữ thì được nhận dạng như ảnh, xem mục sau.
+- **Bộ lọc PDF chạy ở tiến trình phụ** (1.2.1), vì nó là mã của bên khác nạp vào tiến trình: nó sập thì QCsearch tắt theo, nó treo thì lượt tìm không bao giờ xong. Tiến trình phụ là chính `qcsearch.exe --read-pdf`, giữ sống để đọc nhiều file. Không dùng `qcsearch-ocr.exe`, vì chương trình đó cần gói nhận dạng tiếng Anh mới chạy được.
+  - Mỗi luồng tìm một tiến trình phụ (tối đa 2), chạy khi gặp PDF đầu tiên, tắt khi xong lượt hoặc khi lượt bị hủy. Luồng đọc trước lúc máy rảnh cũng vậy.
+  - Chữ được đưa từng đoạn khoảng 64 KB, bên hỏi muốn mới đưa tiếp. Quá 1 giây chưa đủ một đoạn thì đưa phần đang có, nên PDF đọc chậm không bị coi là treo.
+  - Hạn 20 giây tính cho mỗi lần chờ, không tính cho cả file. Máy ngủ giữa chừng không bị tính vào hạn.
+  - File làm sập hoặc treo được nhớ trong RAM theo đường dẫn, dung lượng, giờ sửa; không ghi ra đĩa.
+  - Chỉ câu trả lời "không có chữ nào" mới dẫn tới nhận dạng như bản quét. Sập, treo và không đọc được thì không.
+  - Tiến trình phụ nằm trong một Job Object nên chết theo QCsearch, kể cả khi đang treo. `qcsearch-ocr.exe` dùng chung phần chạy tiến trình này.
 - File chữ không rõ bảng mã: UTF-8 nếu hợp lệ, không thì Windows-1258. Chưa hỗ trợ phông cũ VNI, TCVN3 (.VnTime).
 
 ## Chữ trong ảnh và PDF quét

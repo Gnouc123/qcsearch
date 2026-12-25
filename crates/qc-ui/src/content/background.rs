@@ -17,6 +17,7 @@ use windows_sys::Win32::UI::Shell::{
 };
 
 use super::pdf::Quiet;
+use super::pdf_helper::{Pdfs, Reader};
 use super::recognise::{Helper, Pace, Partial, Stop};
 use super::scan::{native_path, read_picture, unread_picture};
 use super::texts::Texts;
@@ -35,6 +36,7 @@ pub struct Background {
     pipe: String,
     folders: Vec<String>,
     program: PathBuf,
+    pdfs: Arc<Pdfs>,
     texts: Arc<Texts>,
     /// Máy có đang rảnh không.
     idle: fn() -> bool,
@@ -43,8 +45,15 @@ pub struct Background {
 }
 
 impl Background {
-    pub fn new(pipe: String, folders: Vec<String>, program: PathBuf, texts: Arc<Texts>, idle: fn() -> bool) -> Self {
-        Self { pipe, folders, program, texts, idle, rounds: CancelToken::default() }
+    pub fn new(
+        pipe: String,
+        folders: Vec<String>,
+        program: PathBuf,
+        pdfs: Arc<Pdfs>,
+        texts: Arc<Texts>,
+        idle: fn() -> bool,
+    ) -> Self {
+        Self { pipe, folders, program, pdfs, texts, idle, rounds: CancelToken::default() }
     }
 
     pub fn start(&self) {
@@ -53,6 +62,7 @@ impl Background {
             pipe: self.pipe.clone(),
             folders: self.folders.clone(),
             texts: Arc::clone(&self.texts),
+            reader: self.pdfs.reader(Pace::Idle),
             helper: Helper::new(self.program.clone(), Pace::Idle),
             idle: self.idle,
             ticket: self.rounds.begin(),
@@ -78,6 +88,7 @@ struct Worker {
     pipe: String,
     folders: Vec<String>,
     texts: Arc<Texts>,
+    reader: Reader,
     helper: Helper,
     idle: fn() -> bool,
     ticket: Ticket,
@@ -110,6 +121,7 @@ impl Worker {
                 }
             }
             self.helper.rest();
+            self.reader.rest();
             if !wait(&watches) || self.ticket.is_cancelled() {
                 return;
             }
@@ -121,7 +133,8 @@ impl Worker {
         if self.ticket.is_cancelled() {
             return Err(Stop::Asked);
         }
-        let Some(letters) = unread_picture(path, &self.texts) else { return Ok(()) };
+        let mut go = || !self.ticket.is_cancelled();
+        let Some(letters) = unread_picture(path, &self.texts, &mut self.reader, &mut go) else { return Ok(()) };
         let mut partial = Partial::default();
         loop {
             if !self.rest_until_idle() {
@@ -138,11 +151,12 @@ impl Worker {
     }
 
     /// `false` nếu được bảo thôi.
-    fn rest_until_idle(&self) -> bool {
+    fn rest_until_idle(&mut self) -> bool {
         while !self.ticket.is_cancelled() {
             if (self.idle)() {
                 return true;
             }
+            self.reader.rest();
             std::thread::sleep(PACE);
         }
         false

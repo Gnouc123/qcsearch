@@ -16,6 +16,9 @@ use windows_sys::Win32::Storage::IndexServer::{
 use windows_sys::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CLSIDFromString, CoCreateInstance, STGM_READ, STGM_SHARE_DENY_NONE,
 };
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, SetErrorMode,
+};
 use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END,
@@ -23,7 +26,8 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Shell::SHCreateStreamOnFileEx;
 use windows_sys::core::{GUID, HRESULT};
 
-use super::Sink;
+use super::scan::native_path;
+use super::{Sink, pdf_helper};
 use crate::com::{Com, Object, Unknown, check};
 
 const IID_IFILTER: GUID = GUID::from_u128(0x89bcb740_6119_101a_bcb7_00dd010655af);
@@ -32,6 +36,8 @@ const IID_PERSIST_STREAM: GUID = GUID::from_u128(0x00000109_0000_0000_c000_00000
 const BUFFER: usize = 4096;
 /// Chống bộ lọc hỏng trả lời mãi không hết.
 const MAX_CHUNKS: usize = 1_000_000;
+/// Như trên, tính theo số byte chữ của một file. Chữ thật không nhiều đến thế.
+const MAX_TEXT: usize = 200 << 20;
 
 /// Các bảng hàm dưới đây đúng thứ tự trong `filter.h`, `propsys.h` và `objidl.h`.
 #[repr(C)]
@@ -102,9 +108,19 @@ fn class_value(key: &str) -> Option<String> {
     (code == 0).then(|| String::from_utf16_lossy(&text[..end]))
 }
 
+/// Việc của tiến trình phụ: đọc các PDF mà [`pdf_helper::Reader`] hỏi, cho đến khi bên hỏi đóng.
+pub fn serve() -> io::Result<()> {
+    // SAFETY: chỉ đổi cách tiến trình này báo lỗi: PDF làm nó sập thì Windows không hiện hộp thoại.
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX) };
+    let _quiet = Quiet::start();
+    pdf_helper::serve(&mut io::stdin().lock(), &mut io::stdout().lock(), &mut |path, sink| {
+        read(&native_path(path), sink)
+    })
+}
+
 /// PDF không có chữ nào (ảnh quét) cũng là lỗi, để người dùng biết nó chưa được tìm.
 /// Phải gọi trong luồng đang có [`Quiet`], vì cần COM.
-pub fn read(path: &Path, sink: Sink) -> io::Result<()> {
+fn read(path: &Path, sink: Sink) -> io::Result<()> {
     let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let filter = open(&path)?;
     // SAFETY: đối tượng đã nhận là IFilter.
@@ -118,7 +134,7 @@ pub fn read(path: &Path, sink: Sink) -> io::Result<()> {
     // SAFETY: không kèm danh sách thuộc tính; `extra` là nơi nhận.
     check(unsafe { (table.init)(filter.raw(), flags as u32, 0, null(), &mut extra) })?;
     let mut buffer = vec![0u16; BUFFER];
-    let mut empty = true;
+    let (mut empty, mut total) = (true, 0);
     for _ in 0..MAX_CHUNKS {
         let mut chunk = STAT_CHUNK::default();
         // SAFETY: `chunk` là nơi nhận.
@@ -146,7 +162,8 @@ pub fn read(path: &Path, sink: Sink) -> io::Result<()> {
             }
             let text = String::from_utf16_lossy(&buffer[..(len as usize).min(BUFFER)]);
             empty &= text.trim().is_empty();
-            if sink(&text).is_break() {
+            total += text.len();
+            if sink(&text).is_break() || total > MAX_TEXT {
                 return Ok(());
             }
         }

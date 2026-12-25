@@ -60,6 +60,7 @@ fn the_window_works_from_the_keyboard() {
         suggest: |_, text| vec![format!("{text} hà nội"), format!("{text} đà nẵng")],
         history: Some(saved.clone()),
         pictures: None,
+        pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
         act: Arc::new(move |a| {
             tell.send(a.clone()).unwrap();
             Ok(())

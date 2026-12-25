@@ -1,10 +1,16 @@
-//! Lời trao đổi với chương trình nhận dạng chữ.
+//! Lời trao đổi với chương trình nhận dạng chữ và chương trình đọc PDF.
 
 use qc_core::picture::{Ask, Reply};
 
 #[test]
 fn messages_survive_the_trip() {
-    let asks = [Ask::Open { path: "D:\\Ảnh\\a.png".into(), letters: 7 }, Ask::Page(3)];
+    let asks = [
+        Ask::Open { path: "D:\\Ảnh\\a.png".into(), letters: 7 },
+        Ask::Page(3),
+        Ask::Words("D:\\Hợp đồng.pdf".into()),
+        Ask::More,
+        Ask::Enough,
+    ];
     let mut wire = Vec::new();
     asks.iter().for_each(|a| a.send(&mut wire).unwrap());
     let mut from = wire.as_slice();
@@ -13,8 +19,15 @@ fn messages_survive_the_trip() {
     }
     assert_eq!(Ask::receive(&mut from).unwrap(), None);
 
-    let replies =
-        [Reply::Ready, Reply::Pages(2), Reply::Text("Số lô 42".into()), Reply::Text(String::new()), Reply::Bad];
+    let replies = [
+        Reply::Ready,
+        Reply::Pages(2),
+        Reply::Text("Số lô 42".into()),
+        Reply::Text(String::new()),
+        Reply::Bad,
+        Reply::End,
+        Reply::Empty,
+    ];
     let mut wire = Vec::new();
     replies.iter().for_each(|r| r.send(&mut wire).unwrap());
     let mut from = wire.as_slice();

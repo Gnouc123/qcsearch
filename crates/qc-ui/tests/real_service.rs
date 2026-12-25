@@ -52,6 +52,7 @@ fn measure() {
         suggest: |_, _| Vec::new(),
         history: None,
         pictures: None,
+        pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
         act: Arc::new(|_| Ok(())),
     };
     let app = std::thread::spawn(|| run(options));
@@ -208,6 +209,7 @@ fn with_real_apps() {
         suggest: web::suggest,
         history: Some(folder.join("history.txt")),
         pictures: None,
+        pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
         act: Arc::new(|_| Ok(())),
     };
     let app = std::thread::spawn(|| run(options));

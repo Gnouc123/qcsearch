@@ -15,6 +15,8 @@ use qc_core::query::PICTURE_EXTENSIONS;
 use super::Sink;
 use super::needle::{Needle, Seeker, Snippet};
 use super::office::{self, Office};
+use super::pdf_helper::{Pdfs, Reader};
+use super::program::Pace;
 use super::recognise::{Partial, Recognise, Stop};
 use super::text::read_text;
 use super::texts::{Known, Stamp, Texts};
@@ -95,6 +97,7 @@ pub fn scan(
     needle: &Needle,
     most: usize,
     ticket: &Ticket,
+    pdfs: &Pdfs,
     mut pictures: Pictures,
     report: &(dyn Fn(Progress) + Sync),
 ) {
@@ -105,10 +108,12 @@ pub fn scan(
     let (texts, patient) = (pictures.texts, pictures.helper.is_some());
     let work = || {
         let _quiet = Quiet::start();
+        // Mỗi luồng một tiến trình phụ, chỉ chạy khi gặp PDF đầu tiên và tắt khi luồng xong việc.
+        let mut reader = pdfs.reader(Pace::Waited);
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(file) = files.get(i) else { return };
-            let outcome = look_in(file, needle, ticket, texts);
+            let outcome = look_in(file, needle, ticket, &mut reader, texts);
             let mut t = locked();
             if ticket.is_cancelled() || t.found >= most {
                 return;
@@ -195,8 +200,8 @@ pub fn read_picture(
 }
 
 /// Số chữ đọc được theo cách thường, nếu file này là ảnh hoặc PDF quét chưa được nhận dạng.
-/// Trên Windows phải gọi trong luồng đang có [`Quiet`].
-pub fn unread_picture(path: &[u8], texts: &Texts) -> Option<u32> {
+/// `go` trả về `false` thì thôi đọc PDF, và kết quả là `None`.
+pub fn unread_picture(path: &[u8], texts: &Texts, reader: &mut Reader, go: &mut dyn FnMut() -> bool) -> Option<u32> {
     let native = native_path(path);
     let meta = std::fs::symlink_metadata(&native).ok()?;
     let stamp = Stamp::of(&meta);
@@ -208,10 +213,11 @@ pub fn unread_picture(path: &[u8], texts: &Texts) -> Option<u32> {
         return PICTURE_EXTENSIONS.contains(&extension.as_str()).then_some(0);
     }
     let mut letters = 0;
-    let read = read_words(&native, &extension, &mut |text| {
+    let mut count = |text: &str| {
         letters += count_letters(text);
         if letters >= SURELY_TEXT { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
-    });
+    };
+    let read = reader.read(path, stamp, &mut count, go);
     if letters >= SURELY_TEXT {
         // Nhớ là không cần nhận dạng, để lần sau khỏi mở lại.
         texts.put(path, stamp, Known::Text(String::new()));
@@ -247,7 +253,7 @@ fn look_at(known: &Known, letters: u32, needle: &Needle) -> Outcome {
     needle.look_in_picture(text).map_or(Outcome::Missing, Outcome::Found)
 }
 
-fn look_in(file: &FileHit, needle: &Needle, ticket: &Ticket, texts: Option<&Texts>) -> Outcome {
+fn look_in(file: &FileHit, needle: &Needle, ticket: &Ticket, reader: &mut Reader, texts: Option<&Texts>) -> Outcome {
     let path = native_path(&file.path);
     // Hỏi lại dung lượng vì chỉ mục có thể chậm hơn thực tế.
     let stamp = match std::fs::symlink_metadata(&path) {
@@ -267,12 +273,17 @@ fn look_in(file: &FileHit, needle: &Needle, ticket: &Ticket, texts: Option<&Text
     }
     let mut seeker = Seeker::new(needle);
     let mut letters = 0;
-    let read = read_words(&path, &extension, &mut |text| {
+    let mut sink = |text: &str| {
         if extension == "pdf" {
             letters += count_letters(text);
         }
         if ticket.is_cancelled() { ControlFlow::Break(()) } else { seeker.feed(text) }
-    });
+    };
+    let read = if extension == "pdf" {
+        reader.read(&file.path, stamp, &mut sink, &mut || !ticket.is_cancelled())
+    } else {
+        read_words(&path, &extension, &mut sink)
+    };
     // File hỏng giữa chừng vẫn có thể đã cho thấy chữ cần tìm.
     match (seeker.finish(), read) {
         (Some(s), _) => Outcome::Found(s),
@@ -290,10 +301,6 @@ fn read_words(path: &PathBuf, extension: &str, sink: Sink) -> io::Result<()> {
         "docx" | "docm" => Office::Word,
         "xlsx" | "xlsm" => Office::Excel,
         "pptx" | "pptm" => Office::PowerPoint,
-        #[cfg(windows)]
-        "pdf" => return super::pdf::read(path, sink),
-        #[cfg(not(windows))]
-        "pdf" => return Err(io::ErrorKind::Unsupported.into()),
         _ => return read_text(&mut File::open(path)?, sink),
     };
     office::read(File::open(path)?, kind, sink)

@@ -56,6 +56,7 @@ fn words_inside_files_are_found_from_the_keyboard() {
         suggest: |_, _| Vec::new(),
         history: None,
         pictures: None,
+        pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
         act: Arc::new(move |a| {
             tell.send(a.clone()).unwrap();
             Ok(())

@@ -1,4 +1,5 @@
-//! Lời trao đổi giữa giao diện và chương trình nhận dạng chữ trong ảnh, qua stdin và stdout của nó.
+//! Lời trao đổi giữa giao diện và hai chương trình phụ của nó (nhận dạng chữ trong ảnh, đọc PDF), qua stdin và
+//! stdout của chúng.
 //!
 //! Mỗi gói: 1 byte loại, 4 byte độ dài (byte thấp trước), rồi nội dung.
 
@@ -13,17 +14,27 @@ pub enum Ask {
     Open { path: Vec<u8>, letters: u32 },
     /// Nhận dạng một trang của file vừa mở, đếm từ 0.
     Page(u32),
+    /// Đọc chữ có sẵn trong một PDF, từng đoạn một.
+    Words(Vec<u8>),
+    /// Đoạn chữ tiếp theo.
+    More,
+    /// Không cần đọc tiếp file này. Không có trả lời.
+    Enough,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
-    /// Đã nạp xong bộ nhận dạng. Gửi đúng một lần, lúc mới chạy.
+    /// Đã sẵn sàng. Gửi đúng một lần, lúc mới chạy.
     Ready,
     /// Số trang cần nhận dạng. 0 nếu file không cần: ảnh quá nhỏ, hoặc PDF đã có chữ.
     Pages(u32),
     Text(String),
     /// File hỏng, có mật khẩu, hoặc máy không đọc được loại này.
     Bad,
+    /// Đã đưa hết chữ của PDF.
+    End,
+    /// PDF đọc được nhưng không có chữ nào, có thể là bản quét.
+    Empty,
 }
 
 fn bad() -> io::Error {
@@ -62,6 +73,9 @@ impl Ask {
         match self {
             Self::Open { path, letters } => send(to, 1, &[&letters.to_le_bytes()[..], path].concat()),
             Self::Page(n) => send(to, 2, &n.to_le_bytes()),
+            Self::Words(path) => send(to, 3, path),
+            Self::More => send(to, 4, &[]),
+            Self::Enough => send(to, 5, &[]),
         }
     }
 
@@ -73,6 +87,9 @@ impl Ask {
                 Self::Open { path: path.to_vec(), letters: number(letters)? }
             }
             2 => Self::Page(number(&body)?),
+            3 => Self::Words(body),
+            4 => Self::More,
+            5 => Self::Enough,
             _ => return Err(bad()),
         }))
     }
@@ -85,6 +102,8 @@ impl Reply {
             Self::Pages(n) => send(to, 2, &n.to_le_bytes()),
             Self::Text(text) => send(to, 3, text.as_bytes()),
             Self::Bad => send(to, 4, &[]),
+            Self::End => send(to, 5, &[]),
+            Self::Empty => send(to, 6, &[]),
         }
     }
 
@@ -95,6 +114,8 @@ impl Reply {
             2 => Self::Pages(number(&body)?),
             3 => Self::Text(String::from_utf8(body).map_err(|_| bad())?),
             4 => Self::Bad,
+            5 => Self::End,
+            6 => Self::Empty,
             _ => return Err(bad()),
         }))
     }

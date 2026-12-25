@@ -7,7 +7,9 @@ pub mod background;
 pub mod needle;
 pub mod office;
 #[cfg(windows)]
-mod pdf;
+pub mod pdf;
+pub mod pdf_helper;
+mod program;
 pub mod recognise;
 pub mod scan;
 pub mod text;
