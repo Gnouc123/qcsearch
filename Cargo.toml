@@ -5,6 +5,7 @@ members = ["crates/qc-core", "crates/qc-ntfs", "crates/qc-ocr", "crates/qc-servi
 [workspace.package]
 version = "1.2.0"
 authors = ["Trương Quốc Cường"]
+license = "GPL-2.0-or-later"
 edition = "2024"
 publish = false
 
