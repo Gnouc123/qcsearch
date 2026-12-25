@@ -81,13 +81,11 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Luồng nền** chỉ báo "có thư" cho cửa sổ; nội dung nằm trong hàng đợi riêng, vì chương trình khác cũng gửi được tin nhắn cho cửa sổ.
 - **Hỏi lại mỗi giây** chỉ khi cửa sổ đang hiện và dịch vụ chưa chạy hoặc còn đang đọc ổ.
 
-## Nền mờ, góc bo, các nút chọn mục (v0.9.0)
+## Nền, góc bo, các nút chọn mục (v0.9.0, sửa ở 1.2.2)
 
-- **Nền mờ tự làm:** chụp phần màn hình sắp bị che ngay trước khi cửa sổ hiện, làm mờ và phủ màu trong bộ nhớ (`glass.rs`). Không dùng acrylic của Windows vì hai hệ điều hành cần hai cách khác nhau, cách trên Windows 10 không có tài liệu chính thức, và cả hai đều làm hỏng chữ do GDI vẽ (ô nhập của Windows vẽ bằng GDI). Đổi lại, nền không đổi theo nếu phía sau đang chuyển động; cửa sổ tự ẩn khi mất tiêu điểm nên hiếm khi thấy.
-- Chụp màn hình mất vài chục ms trên máy không có card đồ họa, nên cửa sổ nhận phím trước rồi mới lộ ra: không mất chữ gõ nhanh.
-- Chỉ làm mờ một lần mỗi khi cửa sổ hiện, trên bản thu nhỏ, bằng CPU: không tốn gì trong lúc gõ hay khi ẩn. Lớp phủ được làm tròn theo ô 4x4 để dải màu chuyển không lộ vạch.
-- Ảnh chụp chỉ nằm trong RAM và bị bỏ khi cửa sổ ẩn. Lớp phủ đậm 78% để chữ đọc được trên mọi hình nền.
-- **Góc bo** cũng dùng ảnh chụp đó để vẽ mép cong mịn, vì Windows 10 chỉ cắt được cửa sổ thành hình có răng cưa.
+- **Nền trắng hoặc đen** theo chế độ sáng tối của Windows, đọc lại mỗi lần cửa sổ hiện. Bản 0.9.0 đến 1.2.1 có nền mờ tự làm: chụp màn hình rồi làm mờ. Đã bỏ theo yêu cầu của người dùng, vì tốc độ mở là quan trọng nhất: trên máy ảo của GitHub, cửa sổ nhận phím sau 12 ms nhưng 66 ms mới lộ ra (p50).
+- **Nhận phím trước rồi mới lộ ra và vẽ:** không mất chữ gõ nhanh, và cửa sổ chưa vẽ không nháy lên.
+- **Góc bo** do Windows cắt nên mép cong hơi có răng cưa trên Windows 10. Trước đây mép mịn nhờ ảnh chụp màn hình.
 - **Các nút chọn mục** chỉ thêm bộ lọc có sẵn vào câu tìm, nên dịch vụ không phải đổi. Chữ trong ô nhập giữ nguyên.
 - **Mục Tất cả tìm luôn trong nội dung** (từ 1.2.0 mặc định tắt vì tốn ổ đĩa; người dùng đã chọn như vậy). Khi bật thì chờ lâu hơn (0,7 giây), dừng ở 20 file, và đứng dưới các file khớp tên để danh sách không nhảy.
 - **Biểu tượng cạnh đồng hồ** mặc định tắt theo yêu cầu của người dùng (khác SPEC mục 8).

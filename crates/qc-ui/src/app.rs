@@ -13,8 +13,8 @@ use qc_core::protocol::{Answer, Ask, Request, Response};
 use qc_service::security::wide;
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, HDC, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, OPAQUE,
-    RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    GetMonitorInfoW, HDC, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, RDW_ALLCHILDREN,
+    RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::MK_LBUTTON;
@@ -36,7 +36,6 @@ use crate::content::scan::{Pictures, scan};
 use crate::content::texts::Texts;
 use crate::dialog::{Command, Dialog, pick_folder};
 use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, EDIT_RIGHT, Frame, INPUT, Look, Row, Spot, WIDTH, scale};
-use crate::glass::Area;
 use crate::history::{self, Past, Saver};
 use crate::hook;
 use crate::hotkey::Keys;
@@ -215,8 +214,6 @@ struct App {
     hot: Cell<Option<Spot>>,
     /// Bề rộng cửa sổ khi đặt ô nhập lần gần nhất.
     placed: Cell<i32>,
-    /// Ô nhập đang vẽ vào bộ đệm có sẵn nền, nên không được tô nền riêng.
-    printing: Cell<bool>,
     /// Biểu tượng cạnh đồng hồ đang có.
     tray: Cell<bool>,
     show_message: u32,
@@ -291,7 +288,6 @@ pub fn run(options: Options) -> io::Result<()> {
         mouse: Cell::new((0, 0)),
         hot: Cell::new(None),
         placed: Cell::new(0),
-        printing: Cell::new(false),
         tray: Cell::new(false),
         show_message: message(SHOW),
         quit_message: message(QUIT),
@@ -477,10 +473,16 @@ impl App {
         let x = work.left + (work.right - work.left - width) / 2;
         let y = (work.top + (work.bottom - work.top) / 4).min(work.bottom - tallest).max(work.top);
         let height = scale(draw::height(self.view.borrow().len()), dpi);
-        self.restyle(dpi);
-        let was_visible = self.is_visible();
-        if !was_visible {
-            // Chụp màn hình có thể mất vài chục ms. Cửa sổ trong suốt hoàn toàn nhận phím trước, rồi mới lộ ra.
+        // Tạo lại font và đo chữ tốn vài ms nên chỉ làm khi đổi màn hình hoặc đổi sáng tối.
+        let styled = {
+            let look = self.look.borrow();
+            look.dpi == dpi && look.dark == settings::is_dark()
+        };
+        if !styled {
+            self.restyle(dpi);
+        }
+        if !self.is_visible() {
+            // Nhận phím trước, vẽ sau: chuyển tiêu điểm có thể lâu, và cửa sổ chưa vẽ mà lộ ra thì nháy lên.
             draw::veil(self.window);
         }
         // SAFETY: các handle còn sống cùng `self`.
@@ -494,16 +496,6 @@ impl App {
             }
             SetFocus(self.edit);
         }
-        if !was_visible {
-            // Cửa sổ đang hiện sẵn thì che mất cảnh phía sau nên giữ cảnh cũ.
-            let mut look = self.look.borrow_mut();
-            if self.choices.get().blur {
-                look.look_through(x, y, width, tallest);
-            } else {
-                look.forget_scene();
-            }
-        }
-        self.place_edit(width, dpi);
         self.look.borrow().shape(self.window, width, height);
         self.update();
         // SAFETY: cửa sổ còn sống cùng `self`.
@@ -523,7 +515,6 @@ impl App {
             ShowWindow(self.window, SW_HIDE);
         }
         self.hot.set(None);
-        self.look.borrow_mut().forget_scene();
     }
 
     fn toggle(&self) {
@@ -532,8 +523,7 @@ impl App {
 
     /// Tạo lại font và màu cho `dpi`, đặt lại ô nhập.
     fn restyle(&self, dpi: u32) {
-        let mut look = Look::new(dpi, settings::is_dark());
-        look.keep_scene(&mut self.look.borrow_mut());
+        let look = Look::new(dpi, settings::is_dark());
         let font = look.input_font();
         let old = self.look.replace(look);
         let mut client = RECT::default();
@@ -549,12 +539,11 @@ impl App {
     fn place_edit(&self, width: i32, dpi: u32) {
         let (left, height) = (scale(EDIT_LEFT, dpi), scale(EDIT_HEIGHT, dpi));
         let top = (scale(INPUT, dpi) - height) / 2;
-        let area = Area { left, top, right: (width - scale(EDIT_RIGHT, dpi)).max(left), bottom: top + height };
-        self.look.borrow_mut().place_input(area, width);
+        let right = (width - scale(EDIT_RIGHT, dpi)).max(left);
         self.placed.set(width);
         // SAFETY: ô nhập còn sống cùng `self`.
         unsafe {
-            MoveWindow(self.edit, left, top, area.right - left, height, 1);
+            MoveWindow(self.edit, left, top, right - left, height, 1);
             InvalidateRect(self.edit, null(), 0);
         }
     }
@@ -614,12 +603,10 @@ impl App {
     fn paint_input(&self) {
         // SAFETY: ô nhập còn sống cùng `self`.
         let is_empty = unsafe { GetWindowTextLengthW(self.edit) == 0 };
-        self.printing.set(true);
         draw::paint_input(self.edit, &self.look.borrow(), is_empty, |dc| {
             // SAFETY: `edit_proc` là thủ tục gốc của ô nhập; DC còn sống hết lời gọi.
             unsafe { CallWindowProcW(self.edit_proc, self.edit, WM_PRINTCLIENT, dc as usize, PRF_CLIENT as isize) };
         });
-        self.printing.set(false);
     }
 
     // ----- Tìm -----
@@ -1242,15 +1229,11 @@ impl App {
             WM_COMMAND if l == self.edit as isize && (w >> 16) as u32 == EN_CHANGE => self.dirty.set(true),
             WM_CTLCOLOREDIT => {
                 let look = self.look.borrow();
-                let (brush, average) = look.input_brush()?;
-                // Có lúc ô nhập vẽ thẳng lên màn hình; khi đó màu trung bình che được chữ cũ mà gần như không lộ,
-                // rồi lần vẽ đầy đủ ngay sau đó trả lại đúng nền.
-                let mode = if self.printing.get() { TRANSPARENT } else { OPAQUE };
+                let (brush, back) = look.input_back();
                 // SAFETY: DC do Windows đưa trong tin nhắn này; cọ sống cùng `self.look`.
                 unsafe {
                     SetTextColor(w as HDC, look.colors.text);
-                    SetBkColor(w as HDC, average);
-                    SetBkMode(w as HDC, mode as i32);
+                    SetBkColor(w as HDC, back);
                 }
                 return Some(brush as LRESULT);
             }

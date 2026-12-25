@@ -12,8 +12,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, GetClie
 
 use crate::content::needle::Snippet;
 use crate::format::{date, size, split_path};
-use crate::glass::{Area, Picture, Tint};
 use crate::history::Past;
+use crate::shapes::{Area, Picture};
 use crate::view::{Line, ROWS, Scope, Symbol};
 
 /// Kích thước ở 96 DPI.
@@ -37,13 +37,6 @@ const BUTTON: i32 = 38;
 pub const EDIT_RIGHT: i32 = MARGIN + 2 * BUTTON;
 const CORNER: i32 = 14;
 const PLACEHOLDER: &str = "Tìm file, ứng dụng, chữ trong file, nghĩa của từ...";
-/// Độ loang của nền mờ.
-const HAZE: i32 = 56;
-/// Độ đậm của lớp màu phủ lên nền mờ: đủ để đọc được chữ trên hình nền bất kỳ.
-const TINT: u32 = 200;
-/// Ánh sáng từ mép trên phủ xuống chừng này.
-const SHEEN: i32 = 190;
-
 /// Chiều cao cửa sổ khi có `rows` dòng, ở 96 DPI.
 pub fn height(rows: usize) -> i32 {
     HEAD + rows.min(ROWS) as i32 * ROW + FOOTER
@@ -74,29 +67,25 @@ pub struct Colors {
     /// Màu phủ và độ đậm của dòng, của nút đang chọn.
     selected: (u32, u32),
     line: (u32, u32),
-    /// Viền quanh cửa sổ: màu, độ đậm ở trên và ở dưới.
-    rim: (u32, u32, u32),
-    /// Độ sáng thêm ở mép trên.
-    sheen: u32,
+    /// Viền quanh cửa sổ.
+    rim: (u32, u32),
 }
 
 const LIGHT: Colors = Colors {
-    back: 0xF8F8F8,
+    back: 0xFFFFFF,
     text: rgb(0x1B1B1B),
     dim: rgb(0x4F4F4F),
     selected: (0x2F6FE0, 45),
     line: (0x000000, 45),
-    rim: (0x000000, 40, 70),
-    sheen: 90,
+    rim: (0x000000, 70),
 };
 const DARK: Colors = Colors {
-    back: 0x202020,
+    back: 0x000000,
     text: rgb(0xF5F5F5),
     dim: rgb(0xC6C6C6),
     selected: (0xFFFFFF, 38),
     line: (0xFFFFFF, 50),
-    rim: (0xFFFFFF, 105, 35),
-    sheen: 26,
+    rim: (0xFFFFFF, 80),
 };
 
 pub struct Font(HFONT);
@@ -126,13 +115,9 @@ impl Drop for Font {
 pub struct Brush(pub HBRUSH);
 
 impl Brush {
-    /// Cọ vẽ lại đúng tấm ảnh.
-    fn of(picture: &Picture) -> Option<Self> {
-        let sheet = Sheet::new(picture.width as i32, picture.height as i32)?;
-        sheet.put(picture);
-        // SAFETY: Windows chép tấm ảnh vào cọ nên ảnh bị hủy sau đó cũng được.
-        let brush = unsafe { CreatePatternBrush(sheet.bitmap) };
-        (!brush.is_null()).then_some(Self(brush))
+    fn new(color: u32) -> Self {
+        // SAFETY: không nhận con trỏ.
+        Self(unsafe { CreateSolidBrush(rgb(color)) })
     }
 }
 
@@ -179,17 +164,6 @@ impl Sheet {
             std::ptr::copy_nonoverlapping(picture.pixels.as_ptr(), self.pixels, self.len());
         }
     }
-
-    fn take(&self) -> Picture {
-        // SAFETY: vùng nhớ dài đúng `len` và còn sống cùng `self`.
-        let pixels = unsafe {
-            GdiFlush();
-            std::slice::from_raw_parts(self.pixels, self.len())
-        };
-        // Lệnh vẽ của Windows để lại byte cao tùy ý.
-        let pixels = pixels.iter().map(|p| p & 0xFF_FFFF).collect();
-        Picture { width: self.width as usize, height: self.height as usize, pixels }
-    }
 }
 
 impl Drop for Sheet {
@@ -203,24 +177,6 @@ impl Drop for Sheet {
     }
 }
 
-/// Phần màn hình nằm dưới cửa sổ, chụp ngay trước khi cửa sổ hiện. Chỉ nằm trong bộ nhớ, bỏ đi khi cửa sổ ẩn.
-struct Scene {
-    sharp: Picture,
-    hazy: Picture,
-}
-
-fn capture(x: i32, y: i32, width: i32, height: i32) -> Option<Picture> {
-    let sheet = Sheet::new(width, height)?;
-    // SAFETY: DC của màn hình được trả lại ngay.
-    let copied = unsafe {
-        let screen = GetDC(null_mut());
-        let copied = BitBlt(sheet.dc, 0, 0, width, height, screen, x, y, SRCCOPY);
-        ReleaseDC(null_mut(), screen);
-        copied != 0
-    };
-    copied.then(|| sheet.take())
-}
-
 impl Drop for Brush {
     fn drop(&mut self) {
         // SAFETY: cọ do ta tạo; DC đã thôi dùng.
@@ -231,10 +187,10 @@ impl Drop for Brush {
 /// Mọi thứ cần để vẽ, ứng với một DPI và một giao diện sáng/tối.
 pub struct Look {
     pub dpi: u32,
+    pub dark: bool,
     pub colors: Colors,
-    scene: Option<Scene>,
-    /// Phần nền nằm dưới ô nhập, cọ và màu trung bình của nó.
-    input_back: Option<(Picture, Brush, COLORREF)>,
+    /// Nền của ô nhập.
+    back: Brush,
     /// Mép trái, mép phải của từng nút chọn mục.
     chips: Vec<(Scope, i32, i32)>,
     input: Font,
@@ -249,8 +205,8 @@ impl Look {
         let small = Font::new("Segoe UI", 12, dpi);
         Self {
             dpi,
-            scene: None,
-            input_back: None,
+            dark,
+            back: Brush::new(colors.back),
             chips: chips(&small, dpi),
             colors,
             input: Font::new("Segoe UI", 21, dpi),
@@ -269,55 +225,14 @@ impl Look {
         scale(n, self.dpi)
     }
 
-    /// Chụp và làm mờ phần màn hình sắp bị cửa sổ che. Chỉ gọi khi cửa sổ đang ẩn.
-    pub fn look_through(&mut self, x: i32, y: i32, width: i32, height: i32) {
-        let tint =
-            Tint { color: self.colors.back, alpha: TINT, sheen: self.colors.sheen, fade: self.px(SHEEN) as usize };
-        self.scene = capture(x, y, width, height).map(|sharp| {
-            let hazy = sharp.blurred(self.px(HAZE) as usize, tint);
-            Scene { sharp, hazy }
-        });
-    }
-
-    /// Dùng lại cảnh nền đã chụp cho cỡ chữ, màu mới. Cửa sổ đang hiện thì không chụp lại được.
-    pub fn keep_scene(&mut self, old: &mut Self) {
-        if old.colors.back == self.colors.back && old.dpi == self.dpi {
-            self.scene = old.scene.take();
-        }
-    }
-
-    pub fn forget_scene(&mut self) {
-        self.scene = None;
-        self.input_back = None;
-    }
-
-    /// Nền của cả cửa sổ.
-    fn ground(&self, width: i32, height: i32) -> Picture {
-        match &self.scene {
-            Some(s) if s.hazy.width == width as usize && s.hazy.height >= height as usize => {
-                let pixels = s.hazy.pixels[..(width * height) as usize].to_vec();
-                Picture { width: width as usize, height: height as usize, pixels }
-            }
-            _ => Picture::new(width as usize, height as usize, self.colors.back),
-        }
-    }
-
-    /// Chuẩn bị nền cho ô nhập ở `area` trong cửa sổ rộng `width`.
-    pub fn place_input(&mut self, area: Area, width: i32) {
-        let part = self.ground(width, area.bottom).cut(area);
-        let average = rgb(part.average());
-        self.input_back = Brush::of(&part).map(|brush| (part, brush, average));
-    }
-
     /// Cọ và màu nền cho ô nhập.
-    pub fn input_brush(&self) -> Option<(HBRUSH, COLORREF)> {
-        self.input_back.as_ref().map(|(_, brush, average)| (brush.0, *average))
+    pub fn input_back(&self) -> (HBRUSH, COLORREF) {
+        (self.back.0, rgb(self.colors.back))
     }
 
     /// Cắt cửa sổ thành hình bo góc.
     pub fn shape(&self, window: HWND, width: i32, height: i32) {
-        // Có cảnh nền thì mép cong đã được vẽ mịn; chỉ cần cắt bớt phần chắc chắn nằm ngoài.
-        let radius = self.px(CORNER) - if self.scene.is_some() { self.px(3) } else { 0 };
+        let radius = self.px(CORNER);
         // SAFETY: Windows giữ và tự hủy vùng này.
         unsafe { SetWindowRgn(window, CreateRoundRectRgn(0, 0, width + 1, height + 1, 2 * radius, 2 * radius), 0) };
     }
@@ -416,7 +331,7 @@ pub fn paint(window: HWND, look: &Look, frame: &Frame) {
     }
 }
 
-/// Vẽ ô nhập lên đúng phần nền của nó. `print` nhờ chính ô nhập vẽ chữ vào DC đưa cho nó.
+/// Vẽ ô nhập. `print` nhờ chính ô nhập vẽ chữ vào DC đưa cho nó.
 pub fn paint_input(edit: HWND, look: &Look, is_empty: bool, print: impl FnOnce(HDC)) {
     let mut client = RECT::default();
     let mut ps = PAINTSTRUCT::default();
@@ -425,10 +340,7 @@ pub fn paint_input(edit: HWND, look: &Look, is_empty: bool, print: impl FnOnce(H
         let screen = BeginPaint(edit, &mut ps);
         GetClientRect(edit, &mut client);
         if let Some(sheet) = Sheet::new(client.right, client.bottom) {
-            match &look.input_back {
-                Some((part, ..)) if part.pixels.len() == sheet.len() => sheet.put(part),
-                _ => sheet.put(&Picture::new(client.right as usize, client.bottom as usize, look.colors.back)),
-            }
+            sheet.put(&Picture::new(client.right as usize, client.bottom as usize, look.colors.back));
             let font = GetCurrentObject(sheet.dc, OBJ_FONT as u32);
             print(sheet.dc);
             if is_empty {
@@ -458,7 +370,7 @@ impl Canvas<'_> {
     fn ground(&self, client: RECT, frame: &Frame) -> Picture {
         let (look, colors) = (self.look, &self.look.colors);
         let px = |n| look.px(n);
-        let mut p = look.ground(client.right, client.bottom);
+        let mut p = Picture::new(client.right as usize, client.bottom as usize, colors.back);
         let (color, alpha) = colors.selected;
         for (scope, left, right) in &look.chips {
             let hot = frame.hot == Some(Spot::Scope(*scope));
@@ -481,7 +393,7 @@ impl Canvas<'_> {
             let line = Area { left: px(MARGIN), top: px(HEAD) - px(5), right: client.right - px(MARGIN), bottom: 0 };
             p.cover(Area { bottom: line.top + 1, ..line }, 0, colors.line.0, colors.line.1 / 2);
         }
-        p.round(px(CORNER), colors.rim, look.scene.as_ref().map(|s| &s.sharp));
+        p.outline(px(CORNER), colors.rim.0, colors.rim.1);
         p
     }
 

@@ -4,10 +4,10 @@ pub mod apps;
 pub mod chord;
 pub mod content;
 pub mod format;
-pub mod glass;
 pub mod history;
 pub mod icon;
 pub mod lru;
+pub mod shapes;
 pub mod view;
 pub mod web;
 

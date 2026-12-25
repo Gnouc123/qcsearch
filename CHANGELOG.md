@@ -1,5 +1,10 @@
 # Nhật ký thay đổi
 
+## 1.2.2 (25/12/2026)
+
+- Bỏ nền mờ. Cửa sổ có nền trắng hoặc đen theo chế độ sáng hay tối của Windows, và hiện ngay sau khi bấm phím mở vì không còn phải chụp màn hình trước.
+- Mỗi lần mở không tạo lại phông chữ nữa, trừ khi đổi màn hình hoặc đổi chế độ sáng tối.
+
 ## 1.2.1 (25/12/2026)
 
 - File PDF hỏng không còn làm QCsearch tắt hay tìm mãi không xong. Chữ trong PDF được đọc ở một tiến trình phụ (cũng tên qcsearch.exe trong Task Manager), chỉ chạy lúc đang đọc PDF. PDF làm nó sập, hoặc 20 giây không ra thêm chữ, thì bị bỏ qua và tính vào số file không đọc được; các file sau vẫn được tìm. File đó không được thử lại cho đến khi nó thay đổi hoặc QCsearch được mở lại.
