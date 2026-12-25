@@ -21,14 +21,21 @@ mod windows {
 
     use qc_service::pipe::PIPE_NAME;
     use qc_ui::app::{Options, run};
+    use qc_ui::content::{pdf, pdf_helper};
     use qc_ui::{open, settings, setup, start_menu, web};
 
     /// - không tham số: file vừa tải về thì mời cài; bản đã cài thì chạy và hiện cửa sổ
     /// - `--startup`: chạy ẩn khi đăng nhập
     /// - `--run`: chạy tại chỗ, không cài (để thử)
+    /// - `--read-pdf`: đọc PDF cho QCsearch đang chạy, không có cửa sổ
     pub fn start() -> io::Result<()> {
         let argument = std::env::args().nth(1);
         let argument = argument.as_deref();
+        if argument == Some(pdf_helper::ARGUMENT) {
+            // Lỗi ở đây chỉ có nghĩa là bên hỏi đã đóng.
+            _ = pdf::serve();
+            return Ok(());
+        }
         if argument != Some("--run") && !setup::is_installed_copy()? {
             return setup::install();
         }
@@ -47,6 +54,7 @@ mod windows {
             suggest: web::suggest,
             history: settings::history_file(),
             pictures: settings::picture_file().zip(setup::picture_program()),
+            pdf_reader: std::env::current_exe()?,
             act: Arc::new(open::act),
         })
     }

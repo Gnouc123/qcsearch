@@ -1,6 +1,11 @@
 //! Tạo file mẫu cho các bài thử.
 #![allow(dead_code)]
 
+/// `qcsearch.exe` vừa biên dịch. Khi chép bài thử sang máy khác thì đặt đường dẫn của nó vào `QC_APP`.
+pub fn app() -> std::path::PathBuf {
+    std::env::var_os("QC_APP").map_or_else(|| env!("CARGO_BIN_EXE_qcsearch").into(), Into::into)
+}
+
 /// `(tên, nội dung, nén hay không)`.
 pub fn zip(files: &[(&str, &[u8], bool)]) -> Vec<u8> {
     let (mut out, mut list) = (Vec::new(), Vec::new());

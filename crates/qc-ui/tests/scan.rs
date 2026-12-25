@@ -10,6 +10,7 @@ use common::*;
 use qc_core::engine::CancelToken;
 use qc_core::protocol::FileHit;
 use qc_ui::content::needle::Needle;
+use qc_ui::content::pdf_helper::Pdfs;
 use qc_ui::content::recognise::{Partial, Recognise, Stop};
 use qc_ui::content::scan::{MAX_FOUND, MAX_SIZE, Pictures, Progress, Skipped, scan};
 use qc_ui::content::texts::{Known, Texts};
@@ -41,6 +42,10 @@ impl Drop for Folder {
     }
 }
 
+fn pdfs() -> Pdfs {
+    Pdfs::new(common::app())
+}
+
 fn run(files: &[FileHit], text: &str) -> Vec<Progress> {
     run_with(files, text, Pictures::default())
 }
@@ -48,7 +53,8 @@ fn run(files: &[FileHit], text: &str) -> Vec<Progress> {
 fn run_with(files: &[FileHit], text: &str, pictures: Pictures) -> Vec<Progress> {
     let all = Mutex::new(Vec::new());
     let ticket = CancelToken::default().begin();
-    scan(files, &Needle::new(text).unwrap(), MAX_FOUND, &ticket, pictures, &|p| all.lock().unwrap().push(p));
+    let report = |p| all.lock().unwrap().push(p);
+    scan(files, &Needle::new(text).unwrap(), MAX_FOUND, &ticket, &pdfs(), pictures, &report);
     all.into_inner().unwrap()
 }
 
@@ -109,7 +115,7 @@ fn a_cancelled_search_reports_nothing_more() {
     let (token, needle) = (CancelToken::default(), Needle::new("abc").unwrap());
     let ticket = token.begin();
     let count = Mutex::new(0);
-    scan(&files, &needle, MAX_FOUND, &ticket, Pictures::default(), &|_| {
+    scan(&files, &needle, MAX_FOUND, &ticket, &pdfs(), Pictures::default(), &|_| {
         *count.lock().unwrap() += 1;
         token.begin();
     });
@@ -197,6 +203,32 @@ fn text_inside_a_pdf_is_found() {
     assert_eq!(names(&all), ["a.pdf"], "{:?}", all.last());
     let last = all.last().unwrap();
     assert_eq!((last.checked, last.skipped.unreadable), (3, 1), "file hỏng phải được đếm");
+}
+
+/// Đo thời gian đọc 300 PDF; đặt `QC_PDFS` là một thư mục để đo với PDF có sẵn.
+#[cfg(windows)]
+#[test]
+#[ignore = "chỉ để đo"]
+fn time_to_read_many_pdfs() {
+    let f = Folder::new("nhieu-pdf");
+    let files: Vec<_> = if let Some(folder) = std::env::var_os("QC_PDFS") {
+        let all = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path());
+        let pdfs = all.filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
+        pdfs.map(|p| FileHit { path: p.to_str().unwrap().into(), is_dir: false, size: 1, mtime: 0 }).collect()
+    } else {
+        let text = "Biên bản bàn giao hàng hóa tại kho ".repeat(60);
+        (0..300).map(|i| f.add(&format!("{i}.pdf"), &pdf(&text))).collect()
+    };
+    for _ in 0..3 {
+        let clock = std::time::Instant::now();
+        let last = run(&files, "không có chữ này").pop().unwrap();
+        println!(
+            "{} PDF, {} không đọc được: {} ms",
+            last.checked,
+            last.skipped.unreadable,
+            clock.elapsed().as_millis()
+        );
+    }
 }
 
 /// File chỉ có trên mây mang các cờ này; đọc nó sẽ làm máy tải về.

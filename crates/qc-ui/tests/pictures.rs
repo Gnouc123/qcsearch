@@ -17,6 +17,7 @@ use qc_service::pipe::listen;
 use qc_service::security::{Permissions, Sid};
 use qc_ui::content::background::{Background, is_idle};
 use qc_ui::content::needle::Needle;
+use qc_ui::content::pdf_helper::Pdfs;
 use qc_ui::content::recognise::{Helper, Pace, Partial, Recognise};
 use qc_ui::content::scan::{MAX_FOUND, Pictures, Progress, scan};
 use qc_ui::content::texts::{Known, Stamp, Texts};
@@ -28,6 +29,10 @@ const PAPER_SIZE: (u32, u32) = (1240, 1754);
 
 fn program() -> PathBuf {
     std::env::var_os("QC_OCR").expect("cần QC_OCR").into()
+}
+
+fn pdfs() -> Pdfs {
+    Pdfs::new(common::app())
 }
 
 fn folder(name: &str) -> PathBuf {
@@ -43,7 +48,8 @@ fn find(files: &[FileHit], text: &str, texts: &Texts, helper: bool) -> (Vec<Stri
     let helper = helper.then(|| Box::new(Helper::new(program(), Pace::Waited)) as Box<dyn Recognise>);
     let ticket = CancelToken::default().begin();
     let pictures = Pictures { texts: Some(texts), helper };
-    scan(files, &Needle::new(text).unwrap(), MAX_FOUND, &ticket, pictures, &|p| all.lock().unwrap().push(p));
+    let report = |p| all.lock().unwrap().push(p);
+    scan(files, &Needle::new(text).unwrap(), MAX_FOUND, &ticket, &pdfs(), pictures, &report);
     let mut all: Vec<Progress> = all.into_inner().unwrap();
     let mut names: Vec<String> = all
         .iter()
@@ -135,8 +141,9 @@ fn pictures_are_read_in_the_background() {
     let store = folder("nen-chu").join("chu.dat");
     let texts = Arc::new(Texts::new(store.clone()));
     let folders = vec![p.to_str().unwrap().to_owned()];
-    let busy = Background::new(pipe.clone(), folders.clone(), program(), Arc::clone(&texts), || false);
-    let rested = Background::new(pipe.clone(), folders, program(), Arc::clone(&texts), || true);
+    let new =
+        |idle| Background::new(pipe.clone(), folders.clone(), program(), Arc::new(pdfs()), Arc::clone(&texts), idle);
+    let (busy, rested) = (new(|| false), new(|| true));
     let known = |name: &str| {
         let path = p.join(name);
         texts.get(path.to_str().unwrap().as_bytes(), Stamp::of(&std::fs::metadata(&path).unwrap()))

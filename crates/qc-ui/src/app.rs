@@ -30,6 +30,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::apps::App as Program;
 use crate::content::background::{Background, is_idle};
+use crate::content::pdf_helper::Pdfs;
 use crate::content::recognise::{Helper, Pace};
 use crate::content::scan::{Pictures, scan};
 use crate::content::texts::Texts;
@@ -147,6 +148,8 @@ pub struct Options {
     pub history: Option<PathBuf>,
     /// Nơi giữ chữ đã nhận dạng từ ảnh, và chương trình nhận dạng. `None` thì không tìm trong ảnh.
     pub pictures: Option<(PathBuf, PathBuf)>,
+    /// Chương trình đọc PDF: chính `qcsearch.exe`, được chạy thêm với tham số riêng.
+    pub pdf_reader: PathBuf,
     pub act: Act,
 }
 
@@ -193,6 +196,7 @@ struct App {
     suggest: fn(Engine, &str) -> Vec<String>,
     /// Bắt đầu lượt mới là hủy lượt đọc file đang chạy.
     scans: CancelToken,
+    pdfs: Arc<Pdfs>,
     reading: Option<Reading>,
     act: Act,
     /// Hủy cùng `App` khi thoát, lúc đó chờ ghi xong.
@@ -230,12 +234,14 @@ pub fn run(options: Options) -> io::Result<()> {
     let mail = Arc::new(Mailbox::new(window));
     let ask = icon_loader::start(Arc::clone(&mail));
     start_menu::start(Arc::clone(&mail), options.apps);
+    let pdfs = Arc::new(Pdfs::new(options.pdf_reader));
     let reading = options.pictures.map(|(file, program)| {
         let texts = Arc::new(Texts::new(file));
         let background = Background::new(
             options.pipe.clone(),
             options.folders.clone(),
             program.clone(),
+            Arc::clone(&pdfs),
             Arc::clone(&texts),
             is_idle,
         );
@@ -272,6 +278,7 @@ pub fn run(options: Options) -> io::Result<()> {
         suggest: options.suggest,
         mail,
         scans: CancelToken::default(),
+        pdfs,
         reading,
         act: options.act,
         saver: options.history.map(Saver::new),
@@ -783,7 +790,7 @@ impl App {
     /// Bắt đầu đọc file ở luồng nền, nếu danh sách đã đủ.
     fn read_files(&self) {
         let Some(job) = self.view.borrow_mut().take_job() else { return };
-        let (ticket, mail) = (self.scans.begin(), Arc::clone(&self.mail));
+        let (ticket, mail, pdfs) = (self.scans.begin(), Arc::clone(&self.mail), Arc::clone(&self.pdfs));
         let reading = self.reading.as_ref().filter(|_| self.choices.get().pictures);
         let reading = reading.map(|r| (Arc::clone(&r.texts), r.program.clone()));
         std::thread::spawn(move || {
@@ -794,7 +801,8 @@ impl App {
                     pictures.helper = Some(Box::new(Helper::new(program.clone(), Pace::Waited)));
                 }
             }
-            scan(&job.files, &job.needle, job.most, &ticket, pictures, &|p| mail.post(Event::Progress(job.id, p)));
+            let report = |p| mail.post(Event::Progress(job.id, p));
+            scan(&job.files, &job.needle, job.most, &ticket, &pdfs, pictures, &report);
         });
     }
 

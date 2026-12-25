@@ -51,6 +51,8 @@ fn serve() -> std::io::Result<()> {
                     Some(Err(_)) | None => Reply::Bad,
                 }
             }
+            // Câu hỏi dành cho chương trình đọc PDF.
+            Ask::Words(_) | Ask::More | Ask::Enough => Reply::Bad,
         };
         reply.send(&mut to)?;
     }

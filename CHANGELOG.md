@@ -1,5 +1,9 @@
 # Nhật ký thay đổi
 
+## 1.2.1 (25/12/2026)
+
+- File PDF hỏng không còn làm QCsearch tắt hay tìm mãi không xong. Chữ trong PDF được đọc ở một tiến trình phụ (cũng tên qcsearch.exe trong Task Manager), chỉ chạy lúc đang đọc PDF. PDF làm nó sập, hoặc 20 giây không ra thêm chữ, thì bị bỏ qua và tính vào số file không đọc được; các file sau vẫn được tìm. File đó không được thử lại cho đến khi nó thay đổi hoặc QCsearch được mở lại.
+
 ## 1.2.0 (24/12/2026)
 
 - Sửa lỗi sót file: khi quét ổ, nếu đọc trúng lúc Windows đang ghi thông tin của một thư mục thì mọi thứ trong thư mục đó không được đưa vào danh sách. Lần chạy đầu sau khi cập nhật, QCsearch tự quét lại các ổ từ đầu.
