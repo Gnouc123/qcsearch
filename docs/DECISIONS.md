@@ -109,6 +109,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
   - File làm sập hoặc treo được nhớ trong RAM theo đường dẫn, dung lượng, giờ sửa; không ghi ra đĩa.
   - Chỉ câu trả lời "không có chữ nào" mới dẫn tới nhận dạng như bản quét. Sập, treo và không đọc được thì không.
   - Tiến trình phụ nằm trong một Job Object nên chết theo QCsearch, kể cả khi đang treo. `qcsearch-ocr.exe` dùng chung phần chạy tiến trình này.
+  - Đo trên máy i3-7020U với 300 PDF một trang tự tạo, 6 lần mỗi bản (25/12/2026): trung bình 2772 ms ở 1.2.0, 2946 ms ở 1.2.1, chậm hơn khoảng 6% nhưng các lần đo lệch nhau nhiều hơn thế. RAM cao nhất của bài đo, tính cả hai tiến trình phụ: 7,1 MB và 9,1 MB. PDF thật dài hơn nên tốn hơn.
 - File chữ không rõ bảng mã: UTF-8 nếu hợp lệ, không thì Windows-1258. Chưa hỗ trợ phông cũ VNI, TCVN3 (.VnTime).
 
 ## Chữ trong ảnh và PDF quét
