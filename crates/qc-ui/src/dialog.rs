@@ -41,7 +41,6 @@ pub const REMOVE: i32 = 108;
 pub const STATUS: i32 = 109;
 pub const TRAY: i32 = 110;
 pub const INSIDE: i32 = 111;
-pub const BLUR: i32 = 112;
 pub const WIN: i32 = 113;
 pub const WIN_S: i32 = 114;
 pub const PICTURES: i32 = 115;
@@ -252,8 +251,7 @@ impl Dialog {
         y += 24;
         check("Win+S cũng mở QCsearch", WIN_S, c.win_s, [MARGIN, y, inner, 20]);
         y += 32;
-        check("Tự chạy khi mở máy", STARTUP, c.startup, [MARGIN, y, half, 20]);
-        check("Nền mờ", BLUR, c.blur, [half + MARGIN, y, 200, 20]);
+        check("Tự chạy khi mở máy", STARTUP, c.startup, [MARGIN, y, inner, 20]);
         y += 24;
         check("Hiện biểu tượng cạnh đồng hồ", TRAY, c.tray, [MARGIN, y, inner, 20]);
         y += 24;
@@ -339,7 +337,6 @@ impl Dialog {
             tray: on(TRAY),
             inside: on(INSIDE),
             pictures: on(PICTURES),
-            blur: on(BLUR),
             win: on(WIN),
             win_s: on(WIN_S),
         };

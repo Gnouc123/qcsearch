@@ -60,7 +60,7 @@ impl Window {
         Self(found)
     }
 
-    /// Cửa sổ đã lộ ra: nó nhận phím trước khi nền mờ kịp xong.
+    /// Cửa sổ đã lộ ra: nó nhận phím trước rồi mới lộ ra.
     pub fn wait_shown(&self) {
         let mut r = RECT::default();
         // SAFETY: `r` là nơi nhận.

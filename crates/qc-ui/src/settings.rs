@@ -32,7 +32,6 @@ const TRAY: &str = "TrayIcon";
 /// nên nay bỏ qua giá trị cũ để mặc định mới có hiệu lực.
 const INSIDE: &str = "SearchInsideAll";
 const PICTURES: &str = "ReadPictures";
-const BLUR: &str = "Blur";
 const WIN: &str = "WinKey";
 const WIN_S: &str = "WinS";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -96,8 +95,6 @@ pub struct Choices {
     pub inside: bool,
     /// Nhận dạng chữ trong ảnh và PDF quét.
     pub pictures: bool,
-    /// Nền mờ.
-    pub blur: bool,
     /// Phím Win bấm riêng mở QCsearch thay cho menu Start.
     pub win: bool,
     /// Win+S mở QCsearch thay cho ô tìm kiếm của Windows.
@@ -121,7 +118,6 @@ impl Default for Choices {
             tray: false,
             inside: false,
             pictures: true,
-            blur: true,
             win: true,
             win_s: true,
         }
@@ -140,7 +136,6 @@ pub fn load() -> Choices {
         tray: number(TRAY).map_or(or.tray, |n| n != 0),
         inside: number(INSIDE).map_or(or.inside, |n| n != 0),
         pictures: number(PICTURES).map_or(or.pictures, |n| n != 0),
-        blur: number(BLUR).map_or(or.blur, |n| n != 0),
         win: number(WIN).map_or(or.win, |n| n != 0),
         win_s: number(WIN_S).map_or(or.win_s, |n| n != 0),
     }
@@ -154,7 +149,6 @@ pub fn save(c: &Choices) -> io::Result<()> {
     write_number(TRAY, u32::from(c.tray))?;
     write_number(INSIDE, u32::from(c.inside))?;
     write_number(PICTURES, u32::from(c.pictures))?;
-    write_number(BLUR, u32::from(c.blur))?;
     write_number(WIN, u32::from(c.win))?;
     write_number(WIN_S, u32::from(c.win_s))?;
     if c.startup == starts_with_windows() {
