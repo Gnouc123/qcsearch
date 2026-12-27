@@ -50,7 +50,7 @@ fn the_window_works_from_the_keyboard() {
     let options = Options {
         pipe: pipe.clone(),
         class: class.clone(),
-        choices: Choices { hotkey: Hotkey::AltSpace, ..Choices::default() },
+        choices: Choices { hotkey: Hotkey::AltSpace, recent: false, ..Choices::default() },
         save: Arc::new(move |c| {
             *keep.lock().unwrap() = Some(*c);
             Ok(())
@@ -341,10 +341,24 @@ fn the_window_works_from_the_keyboard() {
             d.eventually(|| d.item(DRIVE + i32::from(b'D')).is_none() && d.item(dialog::CLOSE).is_some()),
             "dịch vụ tắt mà vẫn cho đổi ổ"
         );
+        d.click(dialog::HISTORY);
+        d.click(dialog::RECENT);
         d.click(dialog::SAVE);
         assert!(d.eventually(|| d.item_text(dialog::STATUS).contains("trừ phần ổ đĩa")));
         d.click(dialog::CLOSE);
         assert!(d.eventually(|| !d.exists()));
+        assert!(kept.lock().unwrap().is_some_and(|c| c.history && c.recent));
+
+        // Vừa bật hiện mục mở gần đây: ô trống có ngay danh sách, Enter mở mục mới nhất.
+        press(&[VK_MENU, VK_SPACE]);
+        w.wait_visible(true);
+        w.wait_focus();
+        w.wait_height(|h| h == empty + 2 * ROW);
+        std::thread::sleep(Duration::from_millis(500));
+        save_picture(&w, "mo-gan-day");
+        press(&[VK_RETURN]);
+        assert_eq!(next(), Action::Open(r"C:\hoa don.txt".into()));
+        w.wait_visible(false);
         press(&[VK_MENU, VK_SPACE]);
         w.wait_visible(true);
         w.wait_focus();

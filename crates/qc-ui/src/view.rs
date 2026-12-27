@@ -380,6 +380,10 @@ pub struct View {
     now: u64,
     /// Đang xem lại lịch sử, thay cho danh sách kết quả.
     past: Option<Vec<Past>>,
+    /// Chưa gõ gì thì hiện các mục mở gần đây.
+    shows_recent: bool,
+    /// Các mục đó; trống khi đã gõ chữ hoặc khi tắt.
+    recent: Vec<Past>,
     /// Đã yêu cầu mở nhưng chưa biết có được không, kèm chữ đã gõ.
     opening: Vec<(Action, String, Item)>,
 }
@@ -428,6 +432,8 @@ impl View {
             remembers: true,
             now: 0,
             past: None,
+            shows_recent: false,
+            recent: Vec::new(),
             opening: Vec::new(),
         }
     }
@@ -443,14 +449,18 @@ impl View {
         let cards = self.cards.iter().map(Line::Card);
         let inside = self.inside.iter().flat_map(|c| &c.found).map(|(h, s)| Line::File(h, Some(s)));
         let offers = self.offers.iter().map(Line::Offer);
-        // Đang xem lịch sử thì ô nhập trống, nên các phần khác đều trống.
-        self.past.iter().flatten().map(Line::Past).chain(cards).chain(apps).chain(files).chain(inside).chain(offers)
+        // Đang xem lịch sử hay mục mở gần đây thì ô nhập trống, nên các phần khác đều trống.
+        self.past_lines().iter().map(Line::Past).chain(cards).chain(apps).chain(files).chain(inside).chain(offers)
     }
 
     /// Số dòng trong danh sách.
     pub fn len(&self) -> usize {
-        let past = self.past.as_ref().map_or(0, Vec::len);
-        past + self.lead() + self.hits.len() + self.found_inside() + self.offers.len()
+        self.past_lines().len() + self.lead() + self.hits.len() + self.found_inside() + self.offers.len()
+    }
+
+    /// Lịch sử đang xem, hoặc các mục mở gần đây khi chưa gõ gì.
+    fn past_lines(&self) -> &[Past] {
+        self.past.as_deref().unwrap_or(&self.recent)
     }
 
     fn found_inside(&self) -> usize {
@@ -634,6 +644,7 @@ impl View {
         self.past = None;
         self.renumber();
         self.find_apps();
+        self.find_recent();
         (self.selected, self.top) = (0, 0);
         self.lookup = None;
         self.meaning = None;
@@ -1152,6 +1163,7 @@ impl View {
         if ok && self.remembers {
             self.history.add(&text, item, now);
             self.history_changed = true;
+            self.find_recent();
         }
     }
 
@@ -1163,11 +1175,31 @@ impl View {
 
     pub fn set_history(&mut self, history: History) {
         self.history = history;
+        self.find_recent();
     }
 
     /// Bật hoặc tắt việc ghi thêm. Những gì đã ghi vẫn còn cho đến khi xóa.
     pub fn keep_history(&mut self, on: bool) {
         self.remembers = on;
+        self.find_recent();
+    }
+
+    /// Bật hoặc tắt việc hiện các mục mở gần đây khi chưa gõ gì.
+    pub fn show_recent(&mut self, on: bool) {
+        self.shows_recent = on;
+        self.find_recent();
+    }
+
+    /// Chỉ có ở mục Tất cả và Ứng dụng. Tắt ghi lịch sử thì cũng thôi hiện, vì danh sách sẽ cũ dần.
+    fn find_recent(&mut self) {
+        let fits = matches!(self.scope, Scope::All | Scope::Apps) && self.is_blank();
+        self.recent = if self.shows_recent && self.remembers && fits {
+            self.history.opened(self.scope == Scope::Apps, ROWS)
+        } else {
+            Vec::new()
+        };
+        self.selected = self.selected.min(self.len().saturating_sub(1));
+        self.follow_selection();
     }
 
     /// Nội dung file lịch sử cần ghi, nếu có thay đổi từ lần gọi trước.
@@ -1181,9 +1213,9 @@ impl View {
         Request { id: 0, body: Ask::Usage(self.history.usage(now)) }
     }
 
-    /// Phím ↑ khi ô nhập trống: xem lại lịch sử. `false` nếu phím này chỉ để di chuyển.
+    /// Phím ↑ khi ô nhập trống và đang ở dòng đầu: xem lại lịch sử. `false` nếu phím này chỉ để di chuyển.
     pub fn recall(&mut self) -> bool {
-        if self.scope != Scope::All || !self.query.trim().is_empty() || self.past.is_some() {
+        if self.scope != Scope::All || !self.query.trim().is_empty() || self.past.is_some() || self.selected > 0 {
             return false;
         }
         if self.history.is_empty() {
@@ -1206,9 +1238,16 @@ impl View {
         was
     }
 
-    /// Xóa mục lịch sử đang chọn. `false` nếu không đang xem lịch sử.
+    /// Xóa mục lịch sử đang chọn. `false` nếu phím Delete vẫn của ô nhập.
     pub fn delete(&mut self) -> bool {
-        let Some(past) = &mut self.past else { return false };
+        let Some(past) = &mut self.past else {
+            // Phải tự chọn dòng trước: giữ Delete để xóa chữ thì không được xóa lan sang danh sách này.
+            let Some(past) = self.recent.get(self.selected).filter(|_| self.chose) else { return false };
+            self.history.remove(past);
+            self.history_changed = true;
+            self.find_recent();
+            return true;
+        };
         if self.selected < past.len() {
             self.history.remove(&past.remove(self.selected));
             self.history_changed = true;
@@ -1216,6 +1255,7 @@ impl View {
         if past.is_empty() {
             self.past = None;
         }
+        self.find_recent();
         self.step(0);
         true
     }
@@ -1224,6 +1264,7 @@ impl View {
         self.history.clear();
         self.history_changed = true;
         self.leave_history();
+        self.find_recent();
     }
 
     fn follow_selection(&mut self) {
@@ -1271,6 +1312,11 @@ impl View {
             let off = if self.remembers { "" } else { "   (đang tắt ghi thêm)" };
             return format!("Lịch sử   Enter: mở hoặc tìm lại   Delete: xóa mục này   Esc: thoát{off}");
         }
+        if !self.recent.is_empty() && self.connected {
+            let up = if self.scope == Scope::All && self.selected == 0 { "   ↑: lịch sử" } else { "" };
+            let delete = if self.chose { "   Delete: xóa mục này" } else { "" };
+            return format!("Mở gần đây   Enter: mở   Ctrl+Enter: mở thư mục chứa{up}{delete}");
+        }
         match &self.mode {
             Mode::Files if self.scope == Scope::Inside && self.query.trim().is_empty() => {
                 return "Gõ chữ cần tìm bên trong file (Word, Excel, PowerPoint, PDF, txt...)".into();
@@ -1291,7 +1337,7 @@ impl View {
                 return "Enter: chép nghĩa   Dữ liệu: FVDP, OVDP (Hồ Ngọc Đức và cộng sự), GPL".into();
             }
         }
-        if !self.connected && self.lead() > 0 {
+        if !self.connected && self.lead() + self.recent.len() > 0 {
             return "Dịch vụ tìm file chưa chạy nên chưa tìm được file.".into();
         }
         if !self.connected {

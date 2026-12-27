@@ -34,6 +34,7 @@ pub const STARTUP: i32 = 101;
 pub const ENGINE: i32 = 102;
 pub const SUGGEST: i32 = 103;
 pub const HISTORY: i32 = 104;
+pub const RECENT: i32 = 116;
 pub const FORGET: i32 = 105;
 pub const EXCLUDED: i32 = 106;
 pub const ADD: i32 = 107;
@@ -293,7 +294,10 @@ impl Dialog {
         y += 32;
         check("Ghi lịch sử", HISTORY, c.history, [MARGIN, y + 4, 200, 20]);
         button("Xóa hết lịch sử...", FORGET, [WIDTH - MARGIN - 150, y, 150, 28]);
-        y += 46;
+        y += 32;
+        let recent = "Khi chưa gõ: hiện file, ứng dụng mở gần đây (cần ghi lịch sử)";
+        check(recent, RECENT, c.recent, [MARGIN, y, inner, 20]);
+        y += 38;
 
         add("STATIC", &form.status, 0, STATUS, [MARGIN, y + 6, inner - 200, 32]);
         button("Lưu", SAVE, [WIDTH - MARGIN - 190, y, 90, 30]);
@@ -334,6 +338,7 @@ impl Dialog {
             engine: Engine::ALL.get(chosen(ENGINE)).copied().unwrap_or(form.choices.engine),
             suggest: on(SUGGEST),
             history: on(HISTORY),
+            recent: on(RECENT),
             tray: on(TRAY),
             inside: on(INSIDE),
             pictures: on(PICTURES),

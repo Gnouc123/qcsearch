@@ -136,6 +136,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - File chữ tại `%LOCALAPPDATA%\QCsearch\history.txt`, ghi ra file tạm rồi đổi tên. Dòng hỏng thì bỏ riêng dòng đó.
 - Phím mũi tên lên hiện cả danh sách thay vì điền lần lượt từng câu, vì cần chỗ để chọn và xóa từng mục.
 - **Gợi ý từ lịch sử** (SPEC mục 4) làm bằng cách xếp mục hay mở lên trước, không thêm dòng riêng.
+- **Mục mở gần đây khi ô trống** lấy từ chính lịch sử này, không đọc danh sách Recent của Windows: có ngay, không phải mở từng file .lnk nên không làm chậm lúc mở cửa sổ. Delete chỉ xóa sau khi người dùng tự chọn dòng, để giữ Delete xóa chữ không xóa lan sang danh sách.
 - Tắt lịch sử thì thôi ghi thêm; phần đã ghi vẫn còn cho đến khi bấm xóa hết.
 - **Xếp hạng file** nằm trong dịch vụ, nên mỗi lần cửa sổ hiện, giao diện gửi đường dẫn các mục hay mở (tối đa 500) qua pipe. Dịch vụ chỉ giữ trong RAM của kết nối đó. Tìm lại chỗ của chúng mỗi lần hiện vì Word, Excel khi lưu sẽ thay file cũ bằng file mới.
 

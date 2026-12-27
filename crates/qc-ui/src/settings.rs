@@ -25,6 +25,7 @@ use crate::web::Engine;
 const KEY: &str = r"Software\QCsearch";
 const HOTKEY: &str = "Hotkey";
 const HISTORY: &str = "History";
+const RECENT: &str = "ShowRecent";
 const ENGINE: &str = "WebEngine";
 const SUGGEST: &str = "WebSuggest";
 const TRAY: &str = "TrayIcon";
@@ -89,6 +90,8 @@ pub struct Choices {
     pub suggest: bool,
     /// Ghi thêm vào lịch sử.
     pub history: bool,
+    /// Chưa gõ gì thì hiện các mục mở gần đây.
+    pub recent: bool,
     /// Hiện biểu tượng cạnh đồng hồ.
     pub tray: bool,
     /// Khi tìm mọi thứ thì tìm cả chữ bên trong file.
@@ -115,6 +118,7 @@ impl Default for Choices {
             engine: Engine::Google,
             suggest: false,
             history: true,
+            recent: true,
             tray: false,
             inside: false,
             pictures: true,
@@ -133,6 +137,7 @@ pub fn load() -> Choices {
         engine: number(ENGINE).and_then(Engine::from_u32).unwrap_or(or.engine),
         suggest: number(SUGGEST).map_or(or.suggest, |n| n != 0),
         history: number(HISTORY).map_or(or.history, |n| n != 0),
+        recent: number(RECENT).map_or(or.recent, |n| n != 0),
         tray: number(TRAY).map_or(or.tray, |n| n != 0),
         inside: number(INSIDE).map_or(or.inside, |n| n != 0),
         pictures: number(PICTURES).map_or(or.pictures, |n| n != 0),
@@ -146,6 +151,7 @@ pub fn save(c: &Choices) -> io::Result<()> {
     write_number(ENGINE, c.engine as u32)?;
     write_number(SUGGEST, u32::from(c.suggest))?;
     write_number(HISTORY, u32::from(c.history))?;
+    write_number(RECENT, u32::from(c.recent))?;
     write_number(TRAY, u32::from(c.tray))?;
     write_number(INSIDE, u32::from(c.inside))?;
     write_number(PICTURES, u32::from(c.pictures))?;
