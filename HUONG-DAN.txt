@@ -41,7 +41,8 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
   Enter                mở file, hoặc chép kết quả phép tính
   Ctrl+Enter           mở thư mục chứa file
   Ctrl+Shift+C         chép đường dẫn
-  Ctrl+Shift+Enter     mở bằng quyền admin
+  Ctrl+Shift+Enter     mở ứng dụng bằng quyền admin (Windows sẽ hỏi)
+  Chuột phải vào dòng  chọn cách mở: thường, quyền admin, thư mục chứa, chép đường dẫn
   Ctrl+dấu phẩy        mở Cài đặt
   Esc                  xóa chữ; bấm lần nữa để ẩn
 

@@ -5,7 +5,7 @@ use qc_ui::apps::App;
 use qc_ui::content::needle::Snippet;
 use qc_ui::content::scan::{Progress, Skipped};
 use qc_ui::history::{History, Item, Past};
-use qc_ui::view::{Action, How, Line, ROWS, Scope, View};
+use qc_ui::view::{Action, How, Line, ROWS, Scope, View, can_be_admin};
 
 fn hits(names: &[&str]) -> Vec<FileHit> {
     names.iter().map(|n| FileHit { path: format!(r"D:\{n}").into_bytes(), is_dir: false, size: 1, mtime: 0 }).collect()
@@ -911,6 +911,45 @@ fn the_path_of_the_chosen_row_can_be_copied() {
     open_first(&mut v, "b", "b.pdf", NOW);
     v.recall();
     assert_eq!(v.path().as_deref(), Some(r"D:\b.pdf"));
+}
+
+#[test]
+fn only_apps_and_programs_can_be_opened_as_admin() {
+    let item = |path: &str, app: Option<&str>, is_dir| Item { path: path.into(), app: app.map(Into::into), is_dir };
+    assert!(can_be_admin(&item("shell:AppsFolder\\Zalo", Some("Zalo"), false)));
+    for path in [r"D:\cai.exe", r"D:\CAI.EXE", r"D:\chay.bat", r"D:\Zalo.lnk"] {
+        assert!(can_be_admin(&item(path, None, false)), "{path}");
+    }
+    for path in [r"D:\a.pdf", r"D:\exe", r"D:\a.exe.txt", "exe"] {
+        assert!(!can_be_admin(&item(path, None, false)), "{path}");
+    }
+    assert!(!can_be_admin(&item(r"D:\thu muc.exe", None, true)));
+}
+
+#[test]
+fn the_footer_tells_how_to_open_a_program_as_admin() {
+    let mut v = with_apps(&["Zalo"]);
+    let id = typed(&mut v, "zalo");
+    v.answer(files(id, &["zalo.txt", "zalo.exe"]));
+    let hinted = |v: &View| v.footer().contains("Ctrl+Shift+Enter: mở bằng quyền admin");
+    assert!(hinted(&v), "{}", v.footer());
+    v.step(1);
+    assert!(!hinted(&v) && v.footer().contains("Ctrl+Enter: mở thư mục chứa"), "{}", v.footer());
+    v.step(1);
+    assert!(hinted(&v), "{}", v.footer());
+}
+
+/// Menu chuột phải còn mở thì danh sách có thể đổi; vẫn phải mở đúng thứ đã bấm.
+#[test]
+fn an_item_taken_earlier_is_opened_after_the_list_changed() {
+    let mut v = with_apps(&["Zalo"]);
+    typed(&mut v, "zalo");
+    let item = v.item().unwrap();
+    typed(&mut v, "khac");
+    let action = v.open(item, How::Admin);
+    assert_eq!(action, Action::RunAsAdmin(app_path("Zalo")));
+    v.done(&action, true, NOW);
+    assert!(v.history().boost(&app_path("Zalo"), NOW) > 0);
 }
 
 // ----- Các mục và tìm mọi thứ -----
