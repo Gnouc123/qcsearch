@@ -28,6 +28,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// Chiều cao một dòng ở 96 DPI, cỡ của màn hình dùng để thử.
 const ROW: i32 = 48;
+/// Một điểm nằm trong dòng đầu tiên.
+const FIRST_ROW: isize = 120;
 const KHAC_BIET: &str = r"shell:AppsFolder\Khac.Biet";
 
 #[test]
@@ -150,6 +152,29 @@ fn the_window_works_from_the_keyboard() {
         write("kb");
         w.wait_height(|h| h > empty);
         press(&[VK_CONTROL, VK_SHIFT, VK_RETURN]);
+        assert_eq!(next(), Action::RunAsAdmin(KHAC_BIET.into()));
+        w.wait_visible(false);
+
+        // Chuột phải vào file thường: mục thứ hai là mở thư mục chứa, không có quyền admin.
+        open();
+        write("hoa don ext:txt");
+        w.wait_height(|h| h > empty);
+        let menu = w.right_click_at(200, FIRST_ROW);
+        save_picture(&menu, "menu-file");
+        press(&[VK_DOWN]);
+        press(&[VK_DOWN]);
+        press(&[VK_RETURN]);
+        assert_eq!(next(), Action::Reveal(r"C:\hoa don.txt".into()));
+        w.wait_visible(false);
+        // Chuột phải vào ứng dụng: mục thứ hai là mở bằng quyền admin.
+        open();
+        write("kb");
+        w.wait_height(|h| h > empty);
+        let menu = w.right_click_at(200, FIRST_ROW);
+        save_picture(&menu, "menu-ung-dung");
+        press(&[VK_DOWN]);
+        press(&[VK_DOWN]);
+        press(&[VK_RETURN]);
         assert_eq!(next(), Action::RunAsAdmin(KHAC_BIET.into()));
         w.wait_visible(false);
 

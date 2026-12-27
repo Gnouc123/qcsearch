@@ -1,5 +1,11 @@
 # Nhật ký thay đổi
 
+## 1.3.0 (27/12/2026)
+
+- Bấm chuột phải vào một kết quả để chọn cách mở: Mở, Mở bằng quyền admin, Mở thư mục chứa, Chép đường dẫn. "Mở bằng quyền admin" chỉ có ở ứng dụng và file chạy được (exe, bat, cmd, lnk, msc, cpl); Windows vẫn hỏi xác nhận. Phím Ctrl+Shift+Enter vẫn dùng được như trước.
+- Khi đang chọn ứng dụng hoặc file chạy được, dòng chữ dưới cùng nhắc phím Ctrl+Shift+Enter.
+- Menu Cài đặt, Gỡ, Thoát vẫn hiện khi bấm chuột phải vào chỗ khác trong cửa sổ, hoặc bấm nút bánh răng.
+
 ## 1.2.2 (25/12/2026)
 
 - Bỏ nền mờ. Cửa sổ có nền trắng hoặc đen theo chế độ sáng hay tối của Windows, và hiện ngay sau khi bấm phím mở vì không còn phải chụp màn hình trước.

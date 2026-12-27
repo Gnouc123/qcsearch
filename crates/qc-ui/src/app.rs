@@ -36,7 +36,7 @@ use crate::content::scan::{Pictures, scan};
 use crate::content::texts::Texts;
 use crate::dialog::{Command, Dialog, pick_folder};
 use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, EDIT_RIGHT, Frame, INPUT, Look, Row, Spot, WIDTH, scale};
-use crate::history::{self, Past, Saver};
+use crate::history::{self, Item, Past, Saver};
 use crate::hook;
 use crate::hotkey::Keys;
 use crate::icon::IconKey;
@@ -45,7 +45,7 @@ use crate::link::Link;
 use crate::lru::Lru;
 use crate::mail::{Event, Mailbox, WM_MAIL};
 use crate::settings::Choices;
-use crate::view::{Action, How, Line, ROWS, Scope, View};
+use crate::view::{Action, How, Line, ROWS, Scope, View, can_be_admin};
 use crate::web::Engine;
 use crate::{clipboard, lookup, settings, setup, start_menu};
 
@@ -79,6 +79,9 @@ const MENU_UNINSTALL: usize = 3;
 const MENU_QUIT: usize = 4;
 const MENU_FOLDER: usize = 5;
 const MENU_CLEAR: usize = 6;
+const MENU_ADMIN: usize = 7;
+const MENU_REVEAL: usize = 8;
+const MENU_COPY: usize = 9;
 /// Mục đầu tiên của [`FILTERS`].
 const MENU_FILTERS: usize = 100;
 
@@ -862,7 +865,10 @@ impl App {
     fn key(&self, key: u16) -> bool {
         const C: u16 = b'C' as u16;
         if key == C && how() == How::Admin {
-            self.copy_path();
+            let path = self.view.borrow().path();
+            if let Some(path) = path {
+                self.copy_path(&path);
+            }
             return true;
         }
         if key == VK_OEM_COMMA && is_down(VK_CONTROL) {
@@ -918,10 +924,9 @@ impl App {
         true
     }
 
-    /// Ctrl+Shift+C. Cửa sổ vẫn mở để người dùng thấy đã chép gì.
-    fn copy_path(&self) {
-        let Some(path) = self.view.borrow().path() else { return };
-        let said = match clipboard::copy(self.window, &path) {
+    /// Cửa sổ vẫn mở để người dùng thấy đã chép gì.
+    fn copy_path(&self, path: &str) {
+        let said = match clipboard::copy(self.window, path) {
             Ok(()) => format!("Đã chép: {path}"),
             Err(e) => format!("Không chép được: {e}"),
         };
@@ -976,6 +981,49 @@ impl App {
             Some(Spot::Menu) => self.menu(),
             Some(Spot::Filter) => self.filter_menu(),
         }
+    }
+
+    /// Bấm chuột phải vào một kết quả thì hiện các cách mở nó; chỗ khác thì hiện menu chung.
+    fn right_click(&self, at: (i32, i32)) {
+        let Some(Spot::Row(row)) = self.spot(at) else { return self.menu() };
+        let item = {
+            let mut v = self.view.borrow_mut();
+            if v.point(row) { v.item() } else { None }
+        };
+        let Some(item) = item else { return self.menu() };
+        self.update();
+        self.item_menu(item);
+    }
+
+    fn item_menu(&self, item: Item) {
+        let at = cursor();
+        // SAFETY: menu được tạo và hủy trong khối này; chuỗi kết thúc bằng 0.
+        let chosen = unsafe {
+            let menu = CreatePopupMenu();
+            let add = |id, text: &str| AppendMenuW(menu, MF_STRING, id, wide(text).as_ptr());
+            add(MENU_OPEN, "Mở\tEnter");
+            if can_be_admin(&item) {
+                add(MENU_ADMIN, "Mở bằng quyền admin\tCtrl+Shift+Enter");
+            }
+            // Ứng dụng không nằm trong thư mục nào.
+            if item.app.is_none() {
+                add(MENU_REVEAL, "Mở thư mục chứa\tCtrl+Enter");
+                add(MENU_COPY, "Chép đường dẫn\tCtrl+Shift+C");
+            }
+            let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
+            let chosen = TrackPopupMenu(menu, flags, at.x, at.y, 0, self.window, null());
+            DestroyMenu(menu);
+            chosen as usize
+        };
+        let how = match chosen {
+            MENU_OPEN => How::Open,
+            MENU_ADMIN => How::Admin,
+            MENU_REVEAL => How::Folder,
+            MENU_COPY => return self.copy_path(&String::from_utf8_lossy(&item.path)),
+            _ => return,
+        };
+        let action = self.view.borrow_mut().open(item, how);
+        self.act(action);
     }
 
     /// Chọn bộ lọc bằng chuột; chữ của bộ lọc được viết vào ô nhập để thấy và sửa được.
@@ -1243,7 +1291,7 @@ impl App {
                 self.update();
             }
             WM_LBUTTONUP => self.click(at),
-            WM_RBUTTONUP => self.menu(),
+            WM_RBUTTONUP => self.right_click(at),
             WM_MOUSEWHEEL => self.wheel(i32::from((w >> 16) as i16)),
             WM_CLOSE => self.hide(),
             // Nhả Alt sau Alt+Space không được mở menu hệ thống.

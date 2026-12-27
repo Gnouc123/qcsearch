@@ -24,6 +24,7 @@ const MIN_INSIDE: usize = 3;
 /// Số file có chữ bên trong được nêu ra khi tìm mọi thứ.
 const MAX_INSIDE: usize = 20;
 const HINT: &str = "Tab: đổi mục   ↑: lịch sử   Enter: mở   Ctrl+Enter: mở thư mục chứa   Ctrl+dấu phẩy: Cài đặt";
+const ADMIN_HINT: &str = "   Ctrl+Shift+Enter: mở bằng quyền admin";
 const START_SERVICE: &str = "Khởi động dịch vụ tìm file (Windows sẽ hỏi quyền)";
 
 /// Việc cửa sổ phải làm sau một thao tác. Đường dẫn là WTF-8.
@@ -162,6 +163,17 @@ pub enum How {
     /// Mở thư mục chứa.
     Folder,
     Admin,
+}
+
+/// Các loại file Windows cho chạy bằng quyền admin.
+const PROGRAMS: [&[u8]; 6] = [b".exe", b".bat", b".cmd", b".lnk", b".msc", b".cpl"];
+
+/// Windows chỉ cho ứng dụng và chương trình chạy bằng quyền admin, không cho tài liệu hay thư mục.
+pub fn can_be_admin(item: &Item) -> bool {
+    let is_program = |end: &&[u8]| {
+        item.path.len().checked_sub(end.len()).is_some_and(|at| item.path[at..].eq_ignore_ascii_case(end))
+    };
+    item.app.is_some() || (!item.is_dir && PROGRAMS.iter().any(is_program))
 }
 
 /// Một dòng trong danh sách.
@@ -889,14 +901,20 @@ impl View {
         }
     }
 
+    /// Ứng dụng, file hoặc thư mục đang chọn.
+    pub fn item(&self) -> Option<Item> {
+        match self.lines().nth(self.selected)? {
+            Line::App(a) => Some(Item { path: a.path.clone(), app: Some(a.name.clone()), is_dir: false }),
+            Line::File(h, _) => Some(Item { path: h.path.clone(), app: None, is_dir: h.is_dir }),
+            Line::Past(Past::Opened(item, _)) => Some(item.clone()),
+            Line::Past(Past::Query(_)) | Line::Offer(_) | Line::Card(_) => None,
+        }
+    }
+
     /// Đường dẫn của file, thư mục đang chọn.
     pub fn path(&self) -> Option<String> {
-        let path = match self.lines().nth(self.selected)? {
-            Line::File(h, _) => &h.path,
-            Line::Past(Past::Opened(item, _)) if item.app.is_none() => &item.path,
-            _ => return None,
-        };
-        Some(String::from_utf8_lossy(path).into_owned())
+        let item = self.item().filter(|i| i.app.is_none())?;
+        Some(String::from_utf8_lossy(&item.path).into_owned())
     }
 
     /// Đã gõ câu tìm nội dung nhưng chưa bắt đầu. Đợi người dùng ngừng gõ rồi gọi [`Self::start_content`].
@@ -1095,23 +1113,27 @@ impl View {
             self.enter = Some(how);
             return Action::None;
         }
-        self.act_on(self.selected, how)
+        self.act_on(how)
     }
 
     /// Bấm chuột vào dòng `row`: mở đúng thứ đang nhìn thấy, kể cả khi danh sách mới sắp tới.
     pub fn click(&mut self, row: usize, how: How) -> Action {
-        if self.point(row) { self.act_on(self.selected, how) } else { Action::None }
+        if self.point(row) { self.act_on(how) } else { Action::None }
     }
 
-    fn act_on(&mut self, row: usize, how: How) -> Action {
-        let item = match self.lines().nth(row) {
-            Some(Line::App(a)) => Item { path: a.path.clone(), app: Some(a.name.clone()), is_dir: false },
-            Some(Line::File(h, _)) => Item { path: h.path.clone(), app: None, is_dir: h.is_dir },
-            Some(Line::Past(Past::Opened(item, _))) => item.clone(),
-            Some(Line::Past(Past::Query(text))) => return Action::Look(Scope::All, text.clone()),
-            Some(Line::Offer(c) | Line::Card(c)) => return c.action.clone(),
-            None => return Action::None,
-        };
+    fn act_on(&mut self, how: How) -> Action {
+        if let Some(item) = self.item() {
+            return self.open(item, how);
+        }
+        match self.lines().nth(self.selected) {
+            Some(Line::Past(Past::Query(text))) => Action::Look(Scope::All, text.clone()),
+            Some(Line::Offer(c) | Line::Card(c)) => c.action.clone(),
+            _ => Action::None,
+        }
+    }
+
+    /// Mở đúng `item`, kể cả khi danh sách đã đổi từ lúc người dùng chọn nó.
+    pub fn open(&mut self, item: Item, how: How) -> Action {
         let path = item.path.clone();
         let action = match how {
             How::Open => Action::Open(path),
@@ -1258,7 +1280,7 @@ impl View {
             Mode::Apps if self.is_empty() => return "Không có ứng dụng nào".into(),
             Mode::Apps => {
                 let n = count(self.found_apps.len() as u64);
-                return format!("{n} ứng dụng   Enter: mở   Ctrl+Shift+Enter: mở bằng quyền admin");
+                return format!("{n} ứng dụng   Enter: mở{ADMIN_HINT}");
             }
             Mode::Web(q) if q.is_empty() => return "Gõ điều cần tìm trên web".into(),
             Mode::Web(_) => return format!("Enter: mở bằng trình duyệt   Gợi ý lấy từ {}", self.engine.name()),
@@ -1288,9 +1310,12 @@ impl View {
         let mut out = match total {
             0 if copies => "Enter: chép kết quả".to_owned(),
             n if copies => format!("Enter: chép kết quả   {} file bên dưới", count(n)),
-            0 if !self.found_apps.is_empty() => "Không có file nào   Enter: mở ứng dụng".to_owned(),
+            0 if !self.found_apps.is_empty() => format!("Không có file nào   Enter: mở ứng dụng{ADMIN_HINT}"),
             0 if self.found_inside() > 0 => "Không có tên file nào khớp".to_owned(),
             0 => "Không tìm thấy".to_owned(),
+            n if self.item().is_some_and(|i| can_be_admin(&i)) => {
+                format!("{} kết quả   Enter: mở{ADMIN_HINT}", count(n))
+            }
             n => format!("{} kết quả   Enter: mở   Ctrl+Enter: mở thư mục chứa", count(n)),
         };
         out += &self.inside_note();

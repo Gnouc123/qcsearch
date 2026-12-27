@@ -163,6 +163,15 @@ impl Window {
         unsafe { PostMessageW(self.0, WM_LBUTTONUP, 0, y << 16 | x) };
     }
 
+    /// Bấm chuột phải ở điểm này của cửa sổ, chờ menu hiện ra.
+    pub fn right_click_at(&self, x: isize, y: isize) -> Self {
+        // SAFETY: tin nhắn không mang con trỏ.
+        unsafe { PostMessageW(self.0, WM_RBUTTONUP, 0, y << 16 | x) };
+        let menu = Self::find("#32768");
+        menu.wait_visible(true);
+        menu
+    }
+
     pub fn choose(&self, id: i32, index: usize) {
         // SAFETY: như trên.
         unsafe { SendMessageW(self.item(id).expect("không có ô này"), CB_SETCURSEL, index, 0) };
