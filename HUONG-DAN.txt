@@ -31,13 +31,16 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
   Muốn xem riêng một loại: bấm các nút dưới ô nhập (Ứng dụng, Tài liệu, Ảnh, Trong file, Từ điển...).
   Muốn lọc theo ngày, dung lượng, kiểu file, thư mục: bấm nút hình phễu bên phải ô nhập.
 
+  Khi chưa gõ gì, cửa sổ hiện các file và ứng dụng bạn mở gần đây từ QCsearch.
+  Không muốn hiện thì tắt trong Cài đặt.
+
   Gõ sai mà không thấy gì, dòng đầu tiên sẽ gợi ý chữ gần giống: bấm Enter để tìm chữ đó.
 
   Win+Space            mở hoặc ẩn cửa sổ
   Phím Windows, Win+S  cũng mở hoặc ẩn cửa sổ (tắt được trong Cài đặt)
   Ctrl+Esc             mở menu Start của Windows; bấm chuột vào nút Start cũng được
   Tab, Shift+Tab       đổi nút đang chọn
-  Mũi tên lên, xuống   chọn dòng; khi ô trống, mũi tên lên để xem lịch sử
+  Mũi tên lên, xuống   chọn dòng; khi ô trống, mũi tên lên ở dòng đầu để xem lịch sử
   Enter                mở file, hoặc chép kết quả phép tính
   Ctrl+Enter           mở thư mục chứa file
   Ctrl+Shift+C         chép đường dẫn

@@ -602,6 +602,96 @@ fn the_history_can_be_cleared_and_turned_off() {
     assert!(v.footer().contains("tắt"), "{}", v.footer());
 }
 
+// ----- Mục mở gần đây khi chưa gõ gì -----
+
+/// Đã mở b.pdf, rồi Zalo, rồi a.pdf.
+fn with_recent() -> View {
+    let mut v = with_apps(&["Zalo"]);
+    let mut h = History::default();
+    h.add("hai", Item { path: br"D:\b.pdf".into(), app: None, is_dir: false }, NOW);
+    h.add("za", Item { path: app_path("Zalo"), app: Some("Zalo".into()), is_dir: false }, NOW + 1);
+    h.add("mot", Item { path: br"D:\a.pdf".into(), app: None, is_dir: false }, NOW + 2);
+    v.set_history(h);
+    v.show_recent(true);
+    v
+}
+
+#[test]
+fn the_empty_box_lists_recently_opened_items_only_when_asked_to() {
+    let mut v = with_recent();
+    assert_eq!(shown(&v), [r"D:\a.pdf", "Zalo", r"D:\b.pdf"], "chỉ mục đã mở, không có câu đã gõ");
+    assert!(v.footer().contains("Mở gần đây"), "{}", v.footer());
+    assert_eq!(v.enter(How::Open), open("a.pdf"));
+    v.show_recent(false);
+    assert!(v.is_empty());
+    v.show_recent(true);
+    v.keep_history(false);
+    assert!(v.is_empty(), "tắt lịch sử thì không hiện");
+}
+
+#[test]
+fn recent_items_give_way_to_what_is_typed_and_come_back() {
+    let mut v = with_recent();
+    let id = typed(&mut v, "hoa");
+    v.answer(files(id, &["hoa.txt"]));
+    assert_eq!(shown(&v)[0], r"D:\hoa.txt");
+    assert!(!shown(&v).contains(&r"D:\a.pdf".to_owned()));
+    v.typed("");
+    assert_eq!(shown(&v).len(), 3);
+    v.look(Scope::Apps, "");
+    assert_eq!(shown(&v), ["Zalo"]);
+    v.look(Scope::Images, "");
+    assert!(v.is_empty());
+}
+
+#[test]
+fn recent_items_fit_the_window_and_follow_new_openings() {
+    let mut v = view();
+    v.show_recent(true);
+    for i in 0..ROWS as u64 + 3 {
+        open_first(&mut v, "x", &format!("{i}.txt"), NOW + i);
+    }
+    assert_eq!(v.len(), ROWS);
+    assert_eq!(shown(&v)[0], format!(r"D:\{}.txt", ROWS + 2));
+}
+
+#[test]
+fn recent_items_work_without_the_service() {
+    let mut v = with_recent();
+    v.disconnected();
+    assert!(v.footer().contains("chưa chạy") && !v.footer().contains("Bấm Enter"), "{}", v.footer());
+    assert_eq!(v.enter(How::Open), open("a.pdf"));
+    v.step(1);
+    v.connected();
+    assert_eq!((v.len(), v.selected()), (3, 1));
+}
+
+#[test]
+fn up_reaches_the_whole_history_only_from_the_first_recent_item() {
+    let mut v = with_recent();
+    v.step(1);
+    assert!(!v.recall());
+    v.step(-1);
+    assert!(v.recall());
+    assert_eq!(v.len(), 6);
+    v.leave_history();
+    assert_eq!(v.len(), 3);
+}
+
+#[test]
+fn delete_removes_a_recent_item_only_after_it_was_chosen() {
+    let mut v = with_recent();
+    typed(&mut v, "x");
+    v.typed("");
+    assert!(!v.delete(), "giữ Delete để xóa chữ thì không được xóa lan sang danh sách");
+    v.step(2);
+    assert!(v.delete());
+    assert_eq!((shown(&v), v.selected()), (vec![r"D:\a.pdf".into(), "Zalo".into()], 1));
+    assert_eq!(History::parse(&v.take_changed_history().unwrap()), *v.history());
+    v.clear_history();
+    assert!(v.is_empty());
+}
+
 #[test]
 fn opened_apps_and_files_rise_in_the_ranking() {
     let mut v = with_apps(&["Word", "WordPad"]);

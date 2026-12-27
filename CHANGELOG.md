@@ -1,5 +1,10 @@
 # Nhật ký thay đổi
 
+## 1.4.0 (27/12/2026)
+
+- Chưa gõ gì thì hiện tối đa 8 file, thư mục, ứng dụng mở gần đây nhất từ QCsearch; ở mục Ứng dụng thì chỉ hiện ứng dụng. Chọn một dòng rồi bấm Delete để xóa dòng đó. Tắt được trong Cài đặt, và cũng không hiện khi tắt "Ghi lịch sử". File mở từ nơi khác (File Explorer, Word...) không có trong danh sách này.
+- Khi đang chọn dòng đầu tiên, mũi tên lên vẫn mở toàn bộ lịch sử như trước.
+
 ## 1.3.0 (27/12/2026)
 
 - Bấm chuột phải vào một kết quả để chọn cách mở: Mở, Mở bằng quyền admin, Mở thư mục chứa, Chép đường dẫn. "Mở bằng quyền admin" chỉ có ở ứng dụng và file chạy được (exe, bat, cmd, lnk, msc, cpl); Windows vẫn hỏi xác nhận. Phím Ctrl+Shift+Enter vẫn dùng được như trước.

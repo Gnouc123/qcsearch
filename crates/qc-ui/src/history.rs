@@ -86,6 +86,12 @@ impl History {
         all.into_iter().map(|(_, past)| past).collect()
     }
 
+    /// Tối đa `most` mục mở gần nhất, mới nhất trước.
+    pub fn opened(&self, apps_only: bool, most: usize) -> Vec<Past> {
+        let wanted = self.opened.iter().filter(|o| !apps_only || o.item.app.is_some());
+        wanted.take(most).map(|o| Past::Opened(o.item.clone(), o.last)).collect()
+    }
+
     /// Điểm cộng khi xếp hạng, 0 nếu chưa từng mở.
     pub fn boost(&self, path: &[u8], now: u64) -> u16 {
         self.opened.iter().find(|o| o.item.path == path).map_or(0, |o| o.boost(now))

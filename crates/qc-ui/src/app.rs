@@ -393,6 +393,7 @@ fn now() -> u64 {
 
 fn use_choices(view: &mut View, c: &Choices) {
     view.keep_history(c.history);
+    view.show_recent(c.recent);
     view.set_engine(c.engine);
     view.suggest_always(c.suggest);
     view.look_inside(c.inside);
