@@ -185,6 +185,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Hai cách bắt nút Start đều có sẵn.** Mặc định là nghe chuột. Đổi sang ô đè: đặt `StartButtonWay` = 0 (DWORD) trong `HKCU\Software\QCsearch` rồi mở lại QCsearch. Không đưa vào Cài đặt vì người dùng không cần biết. Chọn theo kết quả thử ngày 29/12/2026 trên Windows 10 LTSC 2021: ô đè có lúc tụt dưới taskbar, tụt hẳn khi menu Start của Windows đang mở, và một lần bắt nhầm cú bấm ngay sau khi có cửa sổ toàn màn hình; nghe chuột không gặp các lỗi đó.
 - **Menu Start của Windows đang mở** thì nó giữ quyền nhận phím, menu của QCsearch hiện ra sẽ nằm phía sau. Nên QCsearch gửi Esc, xem mỗi 10 ms (tối đa 0,4 giây) đến khi nó đóng rồi mới hiện. Không đóng được thì thôi, không hiện.
 - **Cú bấm bị hàm nghe chuột giữ lại** không được Windows tính là vừa dùng QCsearch, nên phải bấm một phím vô nghĩa để được lên trước.
+- **Taskbar đang ở trước và vừa đóng menu Start của Windows** thì phím vô nghĩa không đủ (bản 1.4.0 cũng vậy với Win+Space). Thử 5 cách trên Windows 10 LTSC, chỉ `AttachThreadInput` được 5/5. Chỉ dùng khi mọi cách khác đã không được và cửa sổ ở trước là taskbar không treo; áp dụng cho cả hai cửa.
 - **Bắt trên luồng riêng.** Cú bấm chưa được trả lời sau 1 giây thì ẩn ô đè và thả phím Windows.
 - **File ghim** có dòng `het` ở cuối (thêm so với kế hoạch) để nhận ra file bị cắt giữa chừng. File hỏng được cất thành `ghim-hong.txt`, không bị ghi đè. Loại `thu-muc` cũng là thêm mới, để thư mục đã ghim có đúng icon.
 - **Mục đã ghim không nêu lại** ở phần mở gần đây của menu Start.

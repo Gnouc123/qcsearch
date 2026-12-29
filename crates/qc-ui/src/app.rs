@@ -625,8 +625,11 @@ impl App {
                 hook::tap_nothing();
                 SetForegroundWindow(self.window);
             }
+            if GetForegroundWindow() != self.window {
+                taskbar::take_front_from_taskbar(self.window);
+            }
             SetFocus(self.edit);
-            if door == Door::Start && GetForegroundWindow() != self.window {
+            if GetForegroundWindow() != self.window {
                 SetTimer(self.window, FRONT_TIMER, FRONT_MS, None);
             }
         }
@@ -694,6 +697,7 @@ impl App {
             KillTimer(self.window, FRONT_TIMER);
             if self.is_visible() && GetForegroundWindow() != self.window {
                 SetForegroundWindow(self.window);
+                taskbar::take_front_from_taskbar(self.window);
                 SetFocus(self.edit);
             }
         }

@@ -11,14 +11,16 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible, IsZoomed, WS_CAPTION, WS_EX_TRANSPARENT,
+    GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow, IsWindow, IsWindowVisible, IsZoomed, SetForegroundWindow,
+    WS_CAPTION, WS_EX_TRANSPARENT,
 };
 
 use crate::shapes::Area;
@@ -148,6 +150,25 @@ pub(crate) fn windows_menu_is_open() -> bool {
         && ["StartMenuExperienceHost.exe", "SearchApp.exe"]
             .iter()
             .any(|n| n.eq_ignore_ascii_case(&program_of(owner_of(front).1)))
+}
+
+/// Taskbar đang giữ phím và vừa đóng menu Start thì Windows không cho ai lên trước, kể cả khi vừa có phím bấm.
+/// Chỉ còn cách nối hàng đợi phím với nó trong chốc lát. Không làm với cửa sổ khác, và không làm khi nó treo.
+pub(crate) fn take_front_from_taskbar(window: HWND) {
+    // SAFETY: các hàm chỉ nhận handle và mã luồng; nối được thì luôn gỡ ngay.
+    unsafe {
+        let front = GetForegroundWindow();
+        if !["Shell_TrayWnd", "Shell_SecondaryTrayWnd"].contains(&class_of(front).as_str())
+            || IsHungAppWindow(front) != 0
+        {
+            return;
+        }
+        let (me, other) = (GetCurrentThreadId(), owner_of(front).0);
+        if AttachThreadInput(me, other, 1) != 0 {
+            SetForegroundWindow(window);
+            AttachThreadInput(me, other, 0);
+        }
+    }
 }
 
 /// Bấm các phím theo thứ tự rồi nhả ngược lại.
