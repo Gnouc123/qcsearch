@@ -1,5 +1,11 @@
 # Nhật ký thay đổi
 
+## 1.7.0 (29/12/2026)
+
+- Kéo ô ghim bằng chuột để đổi chỗ hoặc sang nhóm khác; vạch màu cho thấy ô sẽ nằm ở đâu. Esc để bỏ, lăn chuột để cuộn khi đang kéo.
+- Lấy các app đang ghim ở menu Start của Windows: chọn dòng này khi bảng ghim còn trống, hoặc trong nút bánh răng của menu Start. Giữ tên nhóm và thứ tự; app đã ghim thì không đổi chỗ. Trang web và app không còn trong máy bị bỏ qua. Chỉ đọc, không đổi menu của Windows.
+- Chưa thử trên Windows thật: lấy ghim từ Windows, kéo thả. Windows 11 lưu ghim theo kiểu khác nên chưa lấy được.
+
 ## 1.6.0 (29/12/2026)
 
 - Menu Start có thêm hàng nút dưới cùng: Mọi ứng dụng, Khóa, Ngủ, Nguồn. Win+Space và Win+S không đổi.

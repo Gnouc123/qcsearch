@@ -402,6 +402,8 @@ pub struct Home<'a> {
     pub tiles: Vec<Tile<'a>>,
     /// Ô đang chọn.
     pub selected: Option<usize>,
+    /// Đang kéo một ô: vạch chỉ chỗ sẽ thả, và ô đó đi theo con trỏ ở điểm này của cửa sổ.
+    pub drag: Option<(Option<Area>, usize, (i32, i32))>,
 }
 
 pub struct Frame<'a> {
@@ -502,6 +504,15 @@ impl Canvas<'_> {
             let (top, bottom) = ((r.top + px(1)).max(px(HEAD)), (r.bottom - px(1)).min(px(HEAD + h.room)));
             if top < bottom {
                 p.cover(Area { left: r.left + px(1), top, right: r.right - px(1), bottom }, px(8), color, alpha);
+            }
+        }
+        if let Some(h) = &frame.home
+            && let Some((Some(mark), ..)) = h.drag
+        {
+            let r = self.on_home(h, &mark);
+            let (top, bottom) = (r.top.max(px(HEAD)), r.bottom.min(px(HEAD + h.room)));
+            if top < bottom {
+                p.cover(Area { left: r.left, top, right: r.right, bottom }, 0, color, 230);
             }
         }
         if !frame.rows.is_empty() || frame.home.is_some() {
@@ -608,6 +619,13 @@ impl Canvas<'_> {
             // SAFETY: DC còn sống.
             unsafe { IntersectClipRect(self.dc, 0, px(HEAD), client.right, px(HEAD + h.room)) };
             self.home(h);
+            if let Some((_, i, (x, y))) = h.drag
+                && let Some(icon) = h.tiles.get(i).and_then(|t| t.icon)
+            {
+                let side = px(ICON);
+                // SAFETY: icon còn nằm trong bộ nhớ đệm suốt lời gọi.
+                unsafe { DrawIconEx(self.dc, x - side / 2, y - side / 2, icon, side, side, 0, null_mut(), DI_NORMAL) };
+            }
             // SAFETY: như trên; vùng rỗng nghĩa là bỏ giới hạn.
             unsafe { SelectClipRgn(self.dc, null_mut()) };
         }
@@ -737,6 +755,7 @@ fn symbol(s: Symbol) -> u16 {
         Symbol::Web => 0xE774,
         Symbol::Calculator => 0xE8EF,
         Symbol::Dictionary => 0xE82D,
+        Symbol::Pin => 0xE718,
         Symbol::Power(p) => match p {
             Power::Lock => 0xE72E,
             Power::Sleep => 0xE708,

@@ -14,7 +14,7 @@ use qc_service::security::wide;
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     HDC, HMONITOR, InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromPoint, RDW_ALLCHILDREN, RDW_INVALIDATE,
-    RDW_UPDATENOW, RedrawWindow, SetBkColor, SetTextColor,
+    RDW_UPDATENOW, RedrawWindow, ScreenToClient, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::RemoteDesktop::{
@@ -105,6 +105,7 @@ const MENU_FORWARD: usize = 14;
 const MENU_BACK: usize = 15;
 const MENU_RENAME: usize = 16;
 const MENU_DELETE: usize = 17;
+const MENU_IMPORT: usize = 18;
 /// Mục đầu tiên của [`FILTERS`].
 const MENU_FILTERS: usize = 100;
 /// Nhóm ghim đầu tiên.
@@ -276,6 +277,12 @@ struct App {
     wheel: Cell<i32>,
     /// Vị trí chuột lần trước, để bỏ qua tin nhắn di chuột khi chuột không hề động.
     mouse: Cell<(i32, i32)>,
+    /// Ô ghim đang được giữ chuột: thứ tự và điểm nhấn xuống. Đi đủ xa thì thành kéo.
+    held: Cell<Option<(usize, (i32, i32))>>,
+    /// Đã bỏ dở việc kéo mà chuột chưa nhả: lần nhả đó không phải là bấm.
+    dropped: Cell<bool>,
+    /// Đang chờ Windows ghi ra các ô ghim của nó.
+    importing: Cell<bool>,
     /// Lúc bấm chuột vào một dòng lần trước, tính bằng ms từ khi mở máy.
     clicked: Cell<u32>,
     /// Nút chuột đang chỉ vào.
@@ -379,6 +386,9 @@ pub fn run(options: Options) -> io::Result<()> {
         dirty: Cell::new(false),
         wheel: Cell::new(0),
         mouse: Cell::new((0, 0)),
+        held: Cell::new(None),
+        dropped: Cell::new(false),
+        importing: Cell::new(false),
         clicked: Cell::new(0),
         hot: Cell::new(None),
         placed: Cell::new(0),
@@ -534,6 +544,7 @@ impl App {
         // Không bắt được nút Start thì nút vẫn mở menu của Windows, không cần làm phiền.
         _ = self.watch_start_button();
         self.load_pin_icons();
+        self.view.borrow_mut().invite_import();
         // SAFETY: cửa sổ còn sống cùng `self`. Để biết lúc mở khóa màn hình.
         unsafe { WTSRegisterSessionNotification(self.window, NOTIFY_FOR_THIS_SESSION) };
         if show || taken {
@@ -643,6 +654,7 @@ impl App {
     }
 
     fn hide(&self) {
+        self.cancel_drag();
         self.scans.begin();
         self.view.borrow_mut().stop();
         // SAFETY: cửa sổ còn sống cùng `self`.
@@ -801,6 +813,7 @@ impl App {
             },
             tiles: view.pins().all().map(|p| tile(p, &view, &mut icons)).collect(),
             selected: Some(view.selected()),
+            drag: view.dragged().map(|(i, to)| (to.map(|t| t.mark), i, self.pointer())),
         });
         // Các ô ghim được đếm trước các dòng.
         let first = home.as_ref().map_or(0, |h| h.tiles.len());
@@ -941,12 +954,16 @@ impl App {
     /// Sửa bảng ghim, ghi lại và vẽ lại.
     fn change_pins(&self, edit: impl FnOnce(&mut pins::Pins) -> Option<usize>) {
         self.view.borrow_mut().change_pins(edit);
+        self.save_pins();
+        self.update();
+    }
+
+    fn save_pins(&self) {
         let changed = self.view.borrow_mut().take_changed_pins();
         if let (Some(data), Some(saver)) = (changed, &self.pin_saver) {
             saver.save(data);
         }
         self.load_pin_icons();
-        self.update();
     }
 
     fn load_pin_icons(&self) {
@@ -1011,6 +1028,18 @@ impl App {
                     };
                     self.view.borrow_mut().notice(format!("{what}: {e}"));
                     self.show_again();
+                }
+                Event::StartLayout(result) => {
+                    self.importing.set(false);
+                    match result {
+                        Ok(file) => {
+                            self.view.borrow_mut().import(&file);
+                            self.save_pins();
+                        }
+                        Err(e) => {
+                            self.view.borrow_mut().notice(format!("Không lấy được từ menu Start của Windows: {e}"));
+                        }
+                    }
                 }
                 Event::PinsNotSaved(e) => {
                     self.view.borrow_mut().notice(format!("Chưa ghi lại được bảng ghim: {e}"));
@@ -1080,6 +1109,9 @@ impl App {
         if action == Action::None {
             return;
         }
+        if action == Action::Import {
+            return self.import_pins();
+        }
         if let Action::Look(scope, text) = &action {
             return self.look(*scope, text);
         }
@@ -1100,6 +1132,106 @@ impl App {
             mail.post(Event::Done(action, result));
         });
         self.hide();
+    }
+
+    /// Lấy các ứng dụng đang ghim ở menu Start của Windows. Cửa sổ vẫn mở để thấy kết quả.
+    fn import_pins(&self) {
+        if self.importing.replace(true) {
+            return;
+        }
+        self.view.borrow_mut().notice("Đang hỏi menu Start của Windows...".into());
+        self.update();
+        let (act, mail) = (Arc::clone(&self.act), Arc::clone(&self.mail));
+        std::thread::spawn(move || {
+            let file = std::env::temp_dir().join(format!("QCsearch-ghim-{}.xml", std::process::id()));
+            _ = std::fs::remove_file(&file);
+            let result = act(&Action::ExportStart(file.clone())).and_then(|()| std::fs::read(&file));
+            _ = std::fs::remove_file(&file);
+            mail.post(Event::StartLayout(result));
+        });
+    }
+
+    // ----- Kéo ô ghim -----
+
+    /// Con trỏ chuột, tính trong cửa sổ.
+    fn pointer(&self) -> (i32, i32) {
+        let mut p = cursor();
+        // SAFETY: cửa sổ còn sống cùng `self`; `p` vừa là nơi đọc vừa là nơi nhận.
+        unsafe { ScreenToClient(self.window, &mut p) };
+        (p.x, p.y)
+    }
+
+    fn mouse_down(&self, at: (i32, i32)) {
+        self.dropped.set(false);
+        let pinned = {
+            let v = self.view.borrow();
+            if v.is_home() { v.pins().len() } else { 0 }
+        };
+        self.held.set(match self.spot(at) {
+            Some(Spot::Row(i)) if i < pinned => Some((i, at)),
+            _ => None,
+        });
+    }
+
+    /// `true` nếu chuột đang kéo một ô.
+    fn drag(&self, at: (i32, i32), pressed: bool) -> bool {
+        if self.view.borrow().dragged().is_none() {
+            let Some((i, from)) = self.held.get().filter(|_| pressed) else { return false };
+            // SAFETY: không nhận con trỏ.
+            let (dx, dy) = unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) };
+            if (at.0 - from.0).abs() <= dx && (at.1 - from.1).abs() <= dy {
+                return true;
+            }
+            self.held.set(None);
+            if !self.view.borrow_mut().lift(i) {
+                return false;
+            }
+            self.hot.set(None);
+            // SAFETY: cửa sổ còn sống cùng `self`. Để vẫn biết lúc thả khi chuột đã ra ngoài.
+            unsafe { SetCapture(self.window) };
+        }
+        self.drag_to(at);
+        true
+    }
+
+    fn drag_to(&self, (x, y): (i32, i32)) {
+        let (dpi, top) = {
+            let look = self.look.borrow();
+            (look.dpi as i32, scale(draw::HEAD, look.dpi))
+        };
+        // Chia làm tròn xuống, để điểm ngay trên mép bảng không bị coi là hàng đầu.
+        self.view.borrow_mut().drag_to((x * 96).div_euclid(dpi), ((y - top) * 96).div_euclid(dpi));
+        self.update();
+    }
+
+    /// `true` nếu vừa thả một ô, tức là không phải bấm.
+    fn drop_tile(&self, at: (i32, i32)) -> bool {
+        self.held.set(None);
+        if self.view.borrow().dragged().is_none() {
+            return self.dropped.take();
+        }
+        self.drag_to(at);
+        let changed = self.view.borrow_mut().release();
+        // SAFETY: không nhận con trỏ.
+        unsafe { ReleaseCapture() };
+        if changed {
+            self.save_pins();
+        }
+        self.update();
+        true
+    }
+
+    /// Bỏ dở việc kéo. `false` nếu không đang kéo.
+    fn cancel_drag(&self) -> bool {
+        self.held.set(None);
+        let was = self.view.borrow_mut().cancel_drag();
+        if was {
+            self.dropped.set(true);
+            // SAFETY: không nhận con trỏ.
+            unsafe { ReleaseCapture() };
+            self.update();
+        }
+        was
     }
 
     // ----- Phím và chuột -----
@@ -1166,6 +1298,7 @@ impl App {
                     true
                 };
             }
+            _ if self.cancel_drag() => {}
             _ if self.view.borrow_mut().leave_history() => {}
             _ if self.view.borrow_mut().leave_page() => {}
             // Lần lượt: xóa chữ, về mục Tất cả, rồi ẩn.
@@ -1493,6 +1626,9 @@ impl App {
         let total = self.wheel.get() + delta * 3;
         self.wheel.set(total % NOTCH);
         self.view.borrow_mut().scroll(-(total / NOTCH) as isize);
+        if self.view.borrow().dragged().is_some() {
+            return self.drag_to(self.pointer());
+        }
         self.update();
     }
 
@@ -1555,6 +1691,9 @@ impl App {
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             add(0, MENU_OPEN, "Mở");
             add(0, MENU_WINDOWS_START, "Mở menu Start của Windows\tCtrl+Esc");
+            if self.view.borrow().door() == Door::Start {
+                add(0, MENU_IMPORT, "Lấy các app đang ghim ở menu Start của Windows");
+            }
             add(0, MENU_SETTINGS, "Cài đặt...");
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             add(0, MENU_UNINSTALL, "Gỡ QCsearch...");
@@ -1572,6 +1711,7 @@ impl App {
                 self.hide();
                 taskbar::press(&[VK_CONTROL, VK_ESCAPE]);
             }
+            MENU_IMPORT => self.import_pins(),
             MENU_SETTINGS => self.open_settings(),
             MENU_UNINSTALL => match setup::uninstall() {
                 Ok(true) => {
@@ -1725,12 +1865,18 @@ impl App {
                 }
                 return Some(brush as LRESULT);
             }
+            WM_LBUTTONDOWN => self.mouse_down(at),
+            WM_MOUSEMOVE if self.drag(at, w & MK_LBUTTON as usize != 0) => {}
             WM_MOUSEMOVE => self.mouse_move(at),
+            // Windows lấy lại chuột, ví dụ khi hiện hộp hỏi quyền.
+            WM_CAPTURECHANGED if l != self.window as isize => _ = self.cancel_drag(),
+            WM_LBUTTONUP if self.drop_tile(at) => {}
             WM_MOUSELEAVE => {
                 self.hot.set(None);
                 self.update();
             }
             WM_LBUTTONUP => self.click(at),
+            WM_RBUTTONUP if self.cancel_drag() => {}
             WM_RBUTTONUP => self.right_click(at),
             WM_MOUSEWHEEL => self.wheel(i32::from((w >> 16) as i16)),
             WM_CLOSE => self.hide(),

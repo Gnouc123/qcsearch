@@ -201,6 +201,14 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Hộp tắt máy của Windows** mở bằng `IShellDispatch.ShutdownWindows`.
 - Mục "Ứng dụng" khi chưa gõ vẫn để trống như từ 1.2.0.
 
+## Kéo thả, lấy ghim của Windows (1.7.0)
+
+- **Kéo thả** tính trong `home::drop_at` và `Pins::move_to`, thử được trên Linux. Nửa trái của ô là trước nó, nửa phải là sau nó; thả lên tên nhóm là lên đầu nhóm. File ghim chỉ ghi khi thả và thứ tự có đổi.
+- **Bỏ kéo giữa chừng** (Esc, chuột phải, Windows lấy lại chuột) thì lần nhả chuột sau đó không được tính là bấm, nếu không sẽ mở nhầm ứng dụng.
+- **Lấy ghim** bằng `Export-StartLayout -UseDesktopApplicationID` chạy trong PowerShell không cửa sổ, một lần, ở luồng nền, tối đa 60 giây; file tạm bị xóa ngay. Tên và đường dẫn lấy từ danh sách ứng dụng của QCsearch nên ô nào không có trong đó thì bỏ qua.
+- **Tự đọc XML** thay vì thêm thư viện: chỉ cần tên thẻ và vài thuộc tính. Windows 11 ghi ra JSON, không đọc.
+- Lệnh này có thêm trong nút bánh răng (ngoài kế hoạch), vì người đã ghim vài mục thì không còn thấy dòng mời.
+
 ## Đường hỏi cho QCfile
 
 - QCfile (từ 1.8.0) hỏi file qua `\\.\pipe\QCsearch`, chỉ dùng gói hỏi loại 1, 2, 5 (byte 0) và gói trả lời loại 1, 2, 3, 5. Không đổi tên pipe, số chỗ nối, quyền nối, `VERSION`, các byte của những gói đó, cú pháp trong ngoặc kép, `path:"..."`, cách bỏ dấu, và nghĩa của `total`. Thêm loại gói mới thì được.

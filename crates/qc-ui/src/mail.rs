@@ -34,6 +34,8 @@ pub enum Event {
     Icon(IconKey, Option<Icon>),
     /// Không ghi được bảng ghim.
     PinsNotSaved(io::Error),
+    /// Các ô đang ghim ở menu Start của Windows, do nó ghi ra.
+    StartLayout(io::Result<Vec<u8>>),
     /// Đã làm xong, hoặc không làm được.
     Done(Action, io::Result<()>),
 }

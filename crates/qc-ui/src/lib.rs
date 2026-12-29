@@ -11,6 +11,7 @@ pub mod lru;
 pub mod pins;
 pub mod place;
 pub mod shapes;
+pub mod start_layout;
 pub mod view;
 pub mod web;
 

@@ -2,12 +2,17 @@
 #![allow(unsafe_code)]
 
 use std::io;
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 
 use qc_core::text::wtf8_to_utf16;
 use qc_service::security::wide;
 use qc_service::setup::{program_folder, run_elevated};
 use windows_sys::Win32::Foundation::{ERROR_CANCELLED, ERROR_NO_ASSOCIATION};
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows_sys::Win32::UI::Shell::{
     ILFree, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, SHParseDisplayName,
     ShellExecuteExW,
@@ -32,7 +37,8 @@ pub fn act(action: &Action) -> io::Result<()> {
     let _com = Com::start();
     match action {
         // Ô nhập và bộ nhớ tạm do cửa sổ tự lo.
-        Action::None | Action::Look(..) | Action::Copy(_) => Ok(()),
+        Action::None | Action::Look(..) | Action::Copy(_) | Action::Import => Ok(()),
+        Action::ExportStart(file) => export_start(file),
         Action::Browse(address) => shell_open(address.as_bytes(), null()),
         Action::Open(path) => match shell_open(path, null()) {
             // Chưa có ứng dụng cho loại file này: để Windows hỏi mở bằng gì.
@@ -45,6 +51,37 @@ pub fn act(action: &Action) -> io::Result<()> {
         Action::StartService => run(run_elevated(&program_folder()?.join(SERVICE_PROGRAM), "--start")?),
     }
     .or_else(|e| if is_code(&e, ERROR_CANCELLED) { Ok(()) } else { Err(e) })
+}
+
+/// Lâu hơn mức này thì PowerShell đã kẹt.
+const EXPORT_LIMIT: Duration = Duration::from_secs(60);
+
+/// Lệnh có sẵn của Windows 10 và 11; chỉ đọc, không đổi gì ở menu Start.
+fn export_start(file: &Path) -> io::Result<()> {
+    let windows = std::env::var_os("SystemRoot").ok_or(io::ErrorKind::NotFound)?;
+    let program = Path::new(&windows).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let mut child = Command::new(program)
+        // Quyền chạy mô-đun chỉ đổi cho riêng tiến trình này. Đường dẫn đi qua biến môi trường nên không cần thoát dấu nháy.
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-Command"])
+        .arg("Export-StartLayout -UseDesktopApplicationID -Path $env:QCSEARCH_LAYOUT -ErrorAction Stop")
+        .env("QCSEARCH_LAYOUT", file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()?;
+    let end = Instant::now() + EXPORT_LIMIT;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return if status.success() { Ok(()) } else { Err(io::Error::other("Windows không cho lấy")) };
+        }
+        if Instant::now() > end {
+            _ = child.kill();
+            _ = child.wait();
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Mã kết thúc khác 0 của chương trình dịch vụ là mã lỗi Windows.

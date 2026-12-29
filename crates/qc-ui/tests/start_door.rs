@@ -217,6 +217,15 @@ fn the_program() {
             if let Action::Open(path) | Action::RunAsAdmin(path) = a {
                 std::fs::write(&opened, path)?;
             }
+            if let Action::ExportStart(file) = a {
+                std::thread::sleep(Duration::from_millis(500));
+                let tile = |n: &str, column: usize| {
+                    format!("<start:DesktopApplicationTile Column='{column}' Row='0' DesktopApplicationID='{n}0'/>")
+                };
+                let tiles: String = APPS.iter().enumerate().map(|(i, n)| tile(n, i)).collect();
+                let text = format!("<LayoutModificationTemplate><start:Group Name='Của Windows'>{tiles}");
+                std::fs::write(file, text + "</start:Group></LayoutModificationTemplate>")?;
+            }
             if let Action::Power(what) = a {
                 std::fs::write(&opened, format!("{what:?}"))?;
             }
@@ -418,6 +427,71 @@ fn the_buttons_at_the_bottom_work() {
     click(640, row(0));
     w.wait_visible(false);
     assert!(w.eventually(|| p.opened() == "ShutDown"), "{}", p.opened());
+}
+
+/// Kéo từ điểm này đến điểm kia bằng chuột của màn hình X, rồi thả hoặc bấm phím trước khi thả.
+fn drag(from: (i32, i32), to: (i32, i32), key: Option<&str>) {
+    let [a, b, c, d] = [from.0, from.1, to.0, to.1].map(|n| n.to_string());
+    let (x, y) = (((from.0 + to.0) / 2).to_string(), ((from.1 + to.1) / 2).to_string());
+    let mut args = vec!["mousemove", &a, &b, "sleep", "0.1", "mousedown", "1", "sleep", "0.1"];
+    args.extend(["mousemove", &x, &y, "sleep", "0.1", "mousemove", &c, &d, "sleep", "0.6"]);
+    if let Some(key) = key {
+        args.extend(["key", key, "sleep", "0.2"]);
+    }
+    args.extend(["mouseup", "1"]);
+    _ = Command::new(r"Z:\usr\bin\xdotool").args(args).status();
+}
+
+#[test]
+#[ignore = "cần màn hình riêng (Wine)"]
+fn pins_are_taken_from_windows_and_dragged() {
+    taskbar();
+    let (p, w) = Program::start("keo", "o", 0);
+    press(&[VK_LWIN]);
+    w.wait_visible(true);
+    w.wait_focus();
+    let top = screen().1 - 40 - HEIGHT;
+    let names = || {
+        p.pins()
+            .map(|p| {
+                p.groups
+                    .iter()
+                    .map(|g| g.pins.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(","))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    // 6 mục đã mở nhưng chỉ còn chỗ cho 5, dòng thứ 6 là lời mời.
+    save_picture(&w, "moi-lay-ghim");
+    mouse(300, top + 98 + 26 + 26 + 5 * 48 + 24, "1");
+    assert!(w.is_visible());
+    // Notepad không có trong máy nên bị bỏ qua.
+    let first = "Excel,Word,Khác Biệt,Máy tính,Paint,Zalo,Chrome,Sao kê ngân hàng tháng";
+    assert!(w.eventually(|| names() == [first]), "{:?}", names());
+    save_picture(&w, "da-lay-ghim");
+    let tile = move |column: i32, row: i32, right: bool| {
+        (12 + column * 93 + if right { 80 } else { 12 }, top + 98 + 26 + row * 72 + 36)
+    };
+    // Ô đầu đến sau ô thứ ba.
+    let dragging = std::thread::spawn(move || drag(tile(0, 0, false), tile(2, 0, true), None));
+    std::thread::sleep(Duration::from_millis(450));
+    save_picture(&w, "dang-keo");
+    dragging.join().unwrap();
+    let moved = "Word,Khác Biệt,Excel,Máy tính,Paint,Zalo,Chrome,Sao kê ngân hàng tháng";
+    assert!(w.eventually(|| names() == [moved]), "{:?}", names());
+    assert!(w.is_visible() && p.opened().is_empty(), "thả ô lại thành mở ứng dụng");
+    // Esc giữa chừng, thả ngoài lưới, thả ngoài cửa sổ: không đổi gì, cửa sổ vẫn mở.
+    for (to, key) in [(tile(3, 0, true), Some("Escape")), ((300, top + 400), None), ((900, top + 150), None)] {
+        drag(tile(0, 0, false), to, key);
+        std::thread::sleep(Duration::from_millis(2000));
+        assert_eq!(names(), [moved]);
+        assert!(w.is_visible() && p.opened().is_empty(), "{to:?}");
+    }
+    // Bấm thường vẫn mở.
+    let (x, y) = tile(0, 0, false);
+    mouse(x, y, "1");
+    w.wait_visible(false);
+    assert!(w.eventually(|| p.opened().ends_with("Word0")), "{}", p.opened());
 }
 
 /// Bấm nút Start: QCsearch phải `shown`, nút của Windows không nhận gì.
