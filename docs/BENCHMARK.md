@@ -217,4 +217,14 @@ RAM tiến trình tăng thêm (hệ điều hành báo): 46.4 MB
 
 RAM tiến trình sau khi đo xong: 49.4 MB
 
+## Mở cửa sổ trên máy đích (29/12/2026)
+
+i3-7020U, 8 GB RAM, Windows 10 LTSC 2021. Từ lúc gửi phím hoặc cú bấm đến khi cửa sổ hiện và trả lời, 40 lần mỗi loại, đổi bản sau mỗi 20 lần. 1.4.0 là bản đã cài, 1.5.0 dựng bằng MSVC trên máy đó.
+
+| | 1.4.0 p50 / p95 (ms) | 1.5.0 p50 / p95 (ms) |
+|---|---:|---:|
+| Win+Space | 48.8 / 52.8 | 47.3 / 51.6 |
+| Phím Windows | 48.3 / 50.6 | 46.0 / 47.9 |
+| Nút Start | - | 52.9 / 56.0 |
+
 Đo lại: `cargo run --release -p qc-bench -- [số mục] [số luồng]`

@@ -189,7 +189,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Bắt trên luồng riêng.** Cú bấm chưa được trả lời sau 1 giây thì ẩn ô đè và thả phím Windows.
 - **File ghim** có dòng `het` ở cuối (thêm so với kế hoạch) để nhận ra file bị cắt giữa chừng. File hỏng được cất thành `ghim-hong.txt`, không bị ghi đè. Loại `thu-muc` cũng là thêm mới, để thư mục đã ghim có đúng icon.
 - **Mục đã ghim không nêu lại** ở phần mở gần đây của menu Start.
-- Chưa thử trên Windows thật: nút Start, chuột phải (Win+X), hai màn hình, Explorer khởi động lại, ngủ dậy và mở khóa.
+- Đã thử trên Windows 10 LTSC 2021 (29/12/2026): nút Start, chuột phải (Win+X), menu của Windows đang mở, toàn màn hình. Chưa thử trên Windows thật: hai màn hình, taskbar tự ẩn, Explorer khởi động lại với cách nghe chuột (cách ô đè thì đạt), ngủ dậy, mở khóa, lúc cửa sổ quyền quản trị đang ở trước.
 
 ## Đường hỏi cho QCfile
 

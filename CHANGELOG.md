@@ -1,6 +1,6 @@
 # Nhật ký thay đổi
 
-## 1.5.0 (chưa phát hành)
+## 1.5.0 (29/12/2026)
 
 - Menu Start mới: bấm phím Windows hoặc nút Start thì QCsearch hiện sát nút Start, có bảng ghim xếp theo nhóm, bên dưới là các mục mở gần đây. Gõ là tìm ngay; xóa hết chữ thì bảng ghim trở lại.
 - Ghim: bấm chuột phải vào một kết quả, chọn "Ghim vào menu Start". Bấm chuột phải vào ô ghim để chuyển nhóm, đổi thứ tự, bỏ ghim; bấm chuột phải vào tên nhóm để đổi tên hoặc xóa.
@@ -8,7 +8,8 @@
 - Menu Start của Windows đang mở mà bấm nút Start hoặc phím Windows thì nó đóng lại, menu của QCsearch mở ra.
 - Menu Start của Windows: bấm Ctrl+Esc, hoặc bấm nút bánh răng rồi chọn "Mở menu Start của Windows". Tắt riêng được phím Windows và nút Start trong Cài đặt.
 - Khi QCsearch treo quá 1 giây, phím Windows và nút Start tự trở về của Windows. Phím mở được nghe lại sau khi máy ngủ dậy hoặc mở khóa.
-- Nút Start chưa được thử trên Windows thật, mới thử với taskbar giả. Nếu bấm nút mà không đúng, tắt "Nút Start mở menu Start của QCsearch" trong Cài đặt.
+- Sửa lỗi cửa sổ hiện ra mà chưa gõ được khi taskbar đang được chọn và menu Start của Windows vừa đóng.
+- Đã thử trên Windows 10 LTSC, một màn hình. Chưa thử với hai màn hình, taskbar tự ẩn, sau khi máy ngủ dậy hoặc mở khóa. Nếu bấm nút Start mà không đúng, tắt "Nút Start mở menu Start của QCsearch" trong Cài đặt.
 
 ## 1.4.0 (27/12/2026)
 
