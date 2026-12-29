@@ -1,5 +1,13 @@
 # Nhật ký thay đổi
 
+## 1.6.0 (29/12/2026)
+
+- Menu Start có thêm hàng nút dưới cùng: Mọi ứng dụng, Khóa, Ngủ, Nguồn. Win+Space và Win+S không đổi.
+- Mọi ứng dụng: danh sách từ A đến Z ngay trong menu. Esc hoặc bấm lại nút để về bảng ghim.
+- Nguồn: Tắt máy, Khởi động lại, Đăng xuất phải bấm hai lần; bấm đúp chỉ tính là một, đi chỗ khác thì hủy. Ứng dụng còn việc chưa lưu thì Windows hỏi trước, QCsearch không bao giờ buộc đóng.
+- Muốn cập nhật rồi tắt máy: chọn "Hộp tắt máy của Windows".
+- Chưa thử trên Windows thật: Khóa, Ngủ, Tắt máy, Khởi động lại, Đăng xuất, Hộp tắt máy của Windows. Nếu có mục không đúng, dùng menu Start của Windows (Ctrl+Esc).
+
 ## 1.5.0 (29/12/2026)
 
 - Menu Start mới: bấm phím Windows hoặc nút Start thì QCsearch hiện sát nút Start, có bảng ghim xếp theo nhóm, bên dưới là các mục mở gần đây. Gõ là tìm ngay; xóa hết chữ thì bảng ghim trở lại.

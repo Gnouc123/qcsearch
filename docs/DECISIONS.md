@@ -191,6 +191,16 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Mục đã ghim không nêu lại** ở phần mở gần đây của menu Start.
 - Đã thử trên Windows 10 LTSC 2021 (29/12/2026): nút Start, chuột phải (Win+X), menu của Windows đang mở, toàn màn hình. Chưa thử trên Windows thật: hai màn hình, taskbar tự ẩn, Explorer khởi động lại với cách nghe chuột (cách ô đè thì đạt), ngủ dậy, mở khóa, lúc cửa sổ quyền quản trị đang ở trước.
 
+## Mọi ứng dụng, Khóa, Ngủ, Nguồn (1.6.0)
+
+- **Hàng nút cao 40 thay cho dòng chữ 28**, nên menu Start cao thêm 12 (510 thành 522 ở 96 DPI). Dòng chữ nhắc phím và báo lỗi vẫn còn, nằm giữa hàng nút. Cửa tìm không đổi.
+- **Nguồn là một trang trong cửa sổ,** không phải menu bật lên như kế hoạch: menu bật lên đóng ngay sau khi chọn nên không có chỗ để hỏi lại lần hai, và trang thì dùng được bằng phím.
+- **Hỏi lại lần hai** nằm ở `View` để thử được trên Linux. Bấm đúp (trong thời gian bấm đúp của Windows) và giữ phím Enter không được tính là chọn lần hai.
+- **Không có cờ buộc tắt nào,** có bài thử quét mã nguồn (`tests/forbidden.rs`). Người khác đang đăng nhập cùng máy thì `InitiateShutdownW` từ chối và QCsearch hiện lời báo của Windows.
+- **Tắt máy** kèm `SHUTDOWN_HYBRID` khi `HiberbootEnabled` khác 0 và máy có file ngủ đông; không có cờ này thì Windows luôn tắt hẳn, lần bật sau chậm hơn. Khởi động lại thì không kèm.
+- **Hộp tắt máy của Windows** mở bằng `IShellDispatch.ShutdownWindows`.
+- Mục "Ứng dụng" khi chưa gõ vẫn để trống như từ 1.2.0.
+
 ## Đường hỏi cho QCfile
 
 - QCfile (từ 1.8.0) hỏi file qua `\\.\pipe\QCsearch`, chỉ dùng gói hỏi loại 1, 2, 5 (byte 0) và gói trả lời loại 1, 2, 3, 5. Không đổi tên pipe, số chỗ nối, quyền nối, `VERSION`, các byte của những gói đó, cú pháp trong ngoặc kép, `path:"..."`, cách bỏ dấu, và nghĩa của `total`. Thêm loại gói mới thì được.

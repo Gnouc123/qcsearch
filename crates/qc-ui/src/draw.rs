@@ -16,7 +16,7 @@ use crate::history::Past;
 pub use crate::home::scale;
 use crate::home::{Layout, ROW};
 use crate::shapes::{Area, Picture};
-use crate::view::{Line, ROWS, Scope, Symbol};
+use crate::view::{Line, Power, ROWS, Scope, Symbol};
 
 /// Kích thước ở 96 DPI.
 pub const WIDTH: i32 = 680;
@@ -26,6 +26,8 @@ const CHIPS: i32 = 38;
 /// Phần trên cùng, luôn có.
 pub const HEAD: i32 = INPUT + CHIPS;
 pub const FOOTER: i32 = 28;
+/// Hàng nút của menu Start, thay cho dòng chữ dưới cùng của cửa sổ tìm.
+const BAR: i32 = 40;
 pub const EDIT_LEFT: i32 = 54;
 pub const EDIT_HEIGHT: i32 = 30;
 const ICON: i32 = 32;
@@ -36,11 +38,51 @@ const DETAILS: i32 = 96;
 const BUTTON: i32 = 38;
 /// Chỗ dành cho hai nút đó.
 pub const EDIT_RIGHT: i32 = MARGIN + 2 * BUTTON;
+/// Trong một nút ở hàng dưới cùng: chỗ cho ký hiệu, và khoảng trống hai đầu.
+const MARK: i32 = 22;
+const PAD: i32 = 8;
 const CORNER: i32 = 14;
 const PLACEHOLDER: &str = "Tìm file, ứng dụng, chữ trong file, nghĩa của từ...";
 /// Chiều cao cửa sổ khi có `rows` dòng, ở 96 DPI.
 pub fn height(rows: usize) -> i32 {
     HEAD + rows.min(ROWS) as i32 * ROW + FOOTER
+}
+
+/// Chiều cao của menu Start.
+pub fn start_height(rows: usize) -> i32 {
+    HEAD + rows as i32 * ROW + BAR
+}
+
+/// Nút ở hàng dưới cùng của menu Start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Apps,
+    Lock,
+    Sleep,
+    Power,
+}
+
+impl Button {
+    /// Nút đầu nằm bên trái, các nút còn lại dồn sang phải.
+    const ALL: [Self; 4] = [Self::Apps, Self::Lock, Self::Sleep, Self::Power];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Apps => "Mọi ứng dụng",
+            Self::Lock => Power::Lock.name(),
+            Self::Sleep => Power::Sleep.name(),
+            Self::Power => "Nguồn",
+        }
+    }
+
+    fn symbol(self) -> u16 {
+        match self {
+            Self::Apps => 0xE71D,
+            Self::Lock => 0xE72E,
+            Self::Sleep => 0xE708,
+            Self::Power => 0xE7E8,
+        }
+    }
 }
 
 /// Thứ nằm dưới con trỏ chuột.
@@ -53,6 +95,7 @@ pub enum Spot {
     Scope(Scope),
     Filter,
     Menu,
+    Button(Button),
 }
 
 const fn rgb(hex: u32) -> COLORREF {
@@ -192,10 +235,14 @@ pub struct Look {
     back: Brush,
     /// Mép trái, mép phải của từng nút chọn mục.
     chips: Vec<(Scope, i32, i32)>,
+    /// Bề rộng các nút ở hàng dưới cùng, theo thứ tự trong [`Button::ALL`].
+    bar: [i32; 4],
     input: Font,
     name: Font,
     small: Font,
     symbol: Font,
+    /// Ký hiệu nhỏ, đứng cạnh chữ nhỏ.
+    mark: Font,
 }
 
 impl Look {
@@ -207,12 +254,14 @@ impl Look {
             dark,
             back: Brush::new(colors.back),
             chips: chips(&small, dpi),
+            bar: bar(&small, dpi),
             colors,
             input: Font::new("Segoe UI", 21, dpi),
             name: Font::new("Segoe UI", 15, dpi),
             small,
             // Có sẵn trên Windows 10 và 11.
             symbol: Font::new("Segoe MDL2 Assets", 18, dpi),
+            mark: Font::new("Segoe MDL2 Assets", 14, dpi),
         }
     }
 
@@ -254,6 +303,32 @@ impl Look {
     }
 }
 
+impl Look {
+    /// Chỗ của các nút ở hàng dưới cùng, trong cửa sổ cỡ này.
+    fn buttons(&self, width: i32, height: i32) -> [(Button, Area); 4] {
+        let px = |n| self.px(n);
+        let (top, bottom) = (height - px(BAR - 5), height - px(5));
+        let mut right = width - px(MARGIN - 6);
+        let mut out = Button::ALL.map(|b| (b, Area { left: px(MARGIN - 6), top, right: 0, bottom }));
+        out[0].1.right = out[0].1.left + self.bar[0];
+        for i in (1..out.len()).rev() {
+            (out[i].1.left, out[i].1.right) = (right - self.bar[i], right);
+            right -= self.bar[i] + px(2);
+        }
+        out
+    }
+
+    /// Nút ở điểm này của menu Start, trong cửa sổ cỡ này.
+    pub fn button(&self, x: i32, y: i32, width: i32, height: i32) -> Option<Button> {
+        self.buttons(width, height).into_iter().find(|(_, a)| a.contains(x, y)).map(|(b, _)| b)
+    }
+
+    /// Hàng nút của menu Start bắt đầu từ đâu.
+    pub fn bar_top(&self, height: i32) -> i32 {
+        height - self.px(BAR)
+    }
+}
+
 /// Làm cửa sổ hoàn toàn không nhìn thấy, cho đến khi gọi [`Look::shape`].
 pub fn veil(window: HWND) {
     // SAFETY: Windows giữ và tự hủy vùng này.
@@ -282,6 +357,16 @@ fn chips(font: &Font, dpi: u32) -> Vec<(Scope, i32, i32)> {
     // SAFETY: như trên. Hủy DC trước font nên font không còn bị giữ.
     unsafe { DeleteDC(dc) };
     list.into()
+}
+
+/// Bề rộng các nút ở hàng dưới cùng, theo bề rộng thật của chữ.
+fn bar(font: &Font, dpi: u32) -> [i32; 4] {
+    // SAFETY: DC tạo và hủy trong hàm này; font còn sống.
+    let dc = unsafe { CreateCompatibleDC(null_mut()) };
+    let widths = Button::ALL.map(|b| width_of(dc, &utf16(b.name()), font) + scale(MARK + 2 * PAD, dpi));
+    // SAFETY: như trên. Hủy DC trước font nên font không còn bị giữ.
+    unsafe { DeleteDC(dc) };
+    widths
 }
 
 fn width_of(dc: HDC, text: &[u16], font: &Font) -> i32 {
@@ -327,6 +412,8 @@ pub struct Frame<'a> {
     pub scope: Scope,
     /// Nút chuột đang chỉ vào.
     pub hot: Option<Spot>,
+    /// Hàng nút của menu Start, kèm nút của trang đang mở. `None` ở cửa sổ tìm.
+    pub bar: Option<Option<Button>>,
 }
 
 /// Vẽ ra bộ đệm rồi mới chép lên màn hình, để không nháy.
@@ -420,6 +507,17 @@ impl Canvas<'_> {
         if !frame.rows.is_empty() || frame.home.is_some() {
             let line = Area { left: px(MARGIN), top: px(HEAD) - px(5), right: client.right - px(MARGIN), bottom: 0 };
             p.cover(Area { bottom: line.top + 1, ..line }, 0, colors.line.0, colors.line.1 / 2);
+        }
+        if let Some(open) = frame.bar {
+            for (button, a) in look.buttons(client.right, client.bottom) {
+                let (open, hot) = (open == Some(button), frame.hot == Some(Spot::Button(button)));
+                if open || hot {
+                    p.cover(a, px(8), color, if open { alpha * 3 / 2 } else { alpha });
+                }
+            }
+            let top = look.bar_top(client.bottom);
+            let line = Area { left: px(MARGIN), top, right: client.right - px(MARGIN), bottom: top + 1 };
+            p.cover(line, 0, colors.line.0, colors.line.1 / 2);
         }
         p.outline(px(CORNER), colors.rim.0, colors.rim.1);
         p
@@ -517,8 +615,25 @@ impl Canvas<'_> {
             let top = self.row_top(frame, i);
             self.row(RECT { top, bottom: top + px(ROW), ..client }, row, frame.utc_offset);
         }
-        let foot =
+        let mut foot =
             RECT { left: px(MARGIN), top: client.bottom - px(FOOTER), right: client.right - px(MARGIN), ..client };
+        if frame.bar.is_some() {
+            let buttons = look.buttons(client.right, client.bottom);
+            for (button, a) in &buttons {
+                let left = a.left + px(PAD);
+                let mark = RECT { left, top: a.top, right: left + px(MARK), bottom: a.bottom };
+                self.text(&[button.symbol()], mark, &look.mark, colors.dim, DT_LEFT);
+                let name = RECT { left: mark.right, right: a.right, ..mark };
+                self.text(&utf16(button.name()), name, &look.small, colors.text, DT_LEFT);
+            }
+            // Dòng chữ nằm giữa hai bên.
+            foot = RECT {
+                left: buttons[0].1.right + px(10),
+                top: look.bar_top(client.bottom),
+                right: buttons[1].1.left - px(10),
+                ..client
+            };
+        }
         self.text(&utf16(&frame.footer), foot, &look.small, colors.dim, DT_LEFT | DT_END_ELLIPSIS);
     }
 
@@ -622,6 +737,13 @@ fn symbol(s: Symbol) -> u16 {
         Symbol::Web => 0xE774,
         Symbol::Calculator => 0xE8EF,
         Symbol::Dictionary => 0xE82D,
+        Symbol::Power(p) => match p {
+            Power::Lock => 0xE72E,
+            Power::Sleep => 0xE708,
+            Power::ShutDown | Power::Dialog => 0xE7E8,
+            Power::Restart => 0xE777,
+            Power::SignOut => 0xF3B1,
+        },
     }
 }
 

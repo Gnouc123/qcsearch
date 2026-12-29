@@ -35,7 +35,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: &str = "QCsearch-thu-start";
-const HEIGHT: i32 = 510;
+/// Ô nhập và hàng mục 98, 8 dòng 48, hàng nút 40 (bản 1.5.0: dòng chữ 28).
+const HEIGHT: i32 = 98 + 8 * 48 + 40;
 const APPS: [&str; 9] =
     ["Excel", "Word", "Khác Biệt", "Máy tính", "Paint", "Zalo", "Chrome", "Sao kê ngân hàng tháng", "Notepad"];
 
@@ -216,6 +217,9 @@ fn the_program() {
             if let Action::Open(path) | Action::RunAsAdmin(path) = a {
                 std::fs::write(&opened, path)?;
             }
+            if let Action::Power(what) = a {
+                std::fs::write(&opened, format!("{what:?}"))?;
+            }
             Ok(())
         }),
     };
@@ -249,7 +253,7 @@ fn keys_open_the_right_door() {
             w.wait_focus();
         }
     };
-    // Phím Windows: sát taskbar, thẳng nút Start, luôn cao 510. Bấm lại thì ẩn.
+    // Phím Windows: sát taskbar, thẳng nút Start, luôn cao bằng nhau. Bấm lại thì ẩn.
     shown(&[VK_LWIN], true);
     w.wait_height(|h| h == HEIGHT);
     assert_eq!(corner(), (0, h - 40 - HEIGHT));
@@ -356,6 +360,64 @@ fn pins_are_edited_with_the_right_button() {
     assert!(w.eventually(|| sizes() == Some(vec![1])), "{:?}", p.pins());
     assert!(w.is_visible());
     save_picture(&w, "menu-start-sua");
+}
+
+#[test]
+#[ignore = "cần màn hình riêng (Wine)"]
+fn the_buttons_at_the_bottom_work() {
+    taskbar();
+    let (p, w) = Program::start("hang-nut", "o", 9);
+    let open = || {
+        press(&[VK_LWIN]);
+        w.wait_visible(true);
+        w.wait_focus();
+    };
+    let top = screen().1 - 40 - HEIGHT;
+    let click = |x: i32, y: i32| mouse(x, top + y, "1");
+    let bar = HEIGHT - 20;
+    let row = |i: i32| 98 + 48 * i + 24;
+    // Mọi ứng dụng: từ A đến Z. Esc về bảng ghim, Esc nữa thì ẩn.
+    open();
+    save_picture(&w, "hang-nut");
+    click(50, bar);
+    save_picture(&w, "moi-ung-dung");
+    press(&[VK_ESCAPE]);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(w.is_visible());
+    click(50, bar);
+    press(&[VK_DOWN]);
+    press(&[VK_RETURN]);
+    w.wait_visible(false);
+    assert!(w.eventually(|| p.opened() == r"shell:AppsFolder\Excel0"), "{}", p.opened());
+    // Khóa, Ngủ: làm ngay.
+    for (x, want) in [(497, "Lock"), (563, "Sleep")] {
+        open();
+        click(x, bar);
+        w.wait_visible(false);
+        assert!(w.eventually(|| p.opened() == want), "{}", p.opened());
+    }
+    // Đang gõ dở cũng mở được trang Nguồn. Bấm đúp hay giữ Enter không phải là chọn hai lần.
+    open();
+    write("excel");
+    click(650, bar);
+    save_picture(&w, "nguon");
+    assert!(w.text().is_empty());
+    let at = [&"640".to_owned(), &(top + row(0)).to_string()].map(String::from);
+    _ = Command::new(r"Z:\usr\bin\xdotool")
+        .args(["mousemove", &at[0], &at[1], "sleep", "0.1", "click", "--repeat", "2", "--delay", "60", "1"])
+        .status();
+    std::thread::sleep(Duration::from_millis(900));
+    save_picture(&w, "nguon-hoi-lai");
+    assert!(w.is_visible() && p.opened() == "Sleep", "bấm đúp đã tắt máy: {}", p.opened());
+    // Đi sang dòng khác thì phải hỏi lại từ đầu.
+    click(640, row(1));
+    std::thread::sleep(Duration::from_millis(600));
+    click(640, row(0));
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(w.is_visible() && p.opened() == "Sleep", "{}", p.opened());
+    click(640, row(0));
+    w.wait_visible(false);
+    assert!(w.eventually(|| p.opened() == "ShutDown"), "{}", p.opened());
 }
 
 /// Bấm nút Start: QCsearch phải `shown`, nút của Windows không nhận gì.

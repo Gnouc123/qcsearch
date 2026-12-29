@@ -17,6 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use crate::apps::APPS_FOLDER;
 use crate::com::{Com, check};
 use crate::format::split_path;
+use crate::power;
 use crate::view::Action;
 
 pub const SERVICE_PROGRAM: &str = "qcsearch-svc.exe";
@@ -40,6 +41,7 @@ pub fn act(action: &Action) -> io::Result<()> {
         },
         Action::Reveal(path) => reveal(path),
         Action::RunAsAdmin(path) => shell_open(path, wide("runas").as_ptr()),
+        Action::Power(what) => power::run(*what),
         Action::StartService => run(run_elevated(&program_folder()?.join(SERVICE_PROGRAM), "--start")?),
     }
     .or_else(|e| if is_code(&e, ERROR_CANCELLED) { Ok(()) } else { Err(e) })

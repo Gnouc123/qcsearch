@@ -43,6 +43,8 @@ mod map;
 #[cfg(windows)]
 pub mod open;
 #[cfg(windows)]
+mod power;
+#[cfg(windows)]
 pub mod prompt;
 #[cfg(windows)]
 pub mod settings;

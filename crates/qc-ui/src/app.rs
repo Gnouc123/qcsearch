@@ -38,7 +38,7 @@ use crate::content::recognise::{Helper, Pace};
 use crate::content::scan::{Pictures, scan};
 use crate::content::texts::Texts;
 use crate::dialog::{Command, Dialog, pick_folder};
-use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, EDIT_RIGHT, Frame, INPUT, Look, Row, Spot, WIDTH, scale};
+use crate::draw::{self, Button, EDIT_HEIGHT, EDIT_LEFT, EDIT_RIGHT, Frame, INPUT, Look, Row, Spot, WIDTH, scale};
 use crate::history::{self, Item, Past, Saver};
 use crate::home::{Arrow, ROW};
 use crate::hook;
@@ -53,7 +53,7 @@ use crate::place::{menu_corner, search_corner};
 use crate::settings::Choices;
 use crate::shapes::Area;
 use crate::start_button::{self, Catcher, Way};
-use crate::view::{Action, Door, HomeSpot, How, Line, ROWS, Scope, View, can_be_admin};
+use crate::view::{Action, Door, HomeSpot, How, Line, Page, Power, ROWS, Scope, View, can_be_admin};
 use crate::web::Engine;
 use crate::{clipboard, lookup, prompt, settings, setup, start_menu, taskbar};
 
@@ -276,6 +276,8 @@ struct App {
     wheel: Cell<i32>,
     /// Vị trí chuột lần trước, để bỏ qua tin nhắn di chuột khi chuột không hề động.
     mouse: Cell<(i32, i32)>,
+    /// Lúc bấm chuột vào một dòng lần trước, tính bằng ms từ khi mở máy.
+    clicked: Cell<u32>,
     /// Nút chuột đang chỉ vào.
     hot: Cell<Option<Spot>>,
     /// Bề rộng cửa sổ khi đặt ô nhập lần gần nhất.
@@ -377,6 +379,7 @@ pub fn run(options: Options) -> io::Result<()> {
         dirty: Cell::new(false),
         wheel: Cell::new(0),
         mouse: Cell::new((0, 0)),
+        clicked: Cell::new(0),
         hot: Cell::new(None),
         placed: Cell::new(0),
         tray: Cell::new(false),
@@ -574,7 +577,7 @@ impl App {
         let (screen, work) = taskbar::monitor_areas(monitor);
         let width = scale(WIDTH, dpi).min(work.width());
         // Menu Start luôn cao bằng nhau để ô nhập không nhảy, chỉ bớt dòng khi màn hình thấp.
-        let room = (work.height() * 96 / dpi as i32 - draw::height(0)) / ROW;
+        let room = (work.height() * 96 / dpi as i32 - draw::start_height(0)) / ROW;
         let rows = if door == Door::Start { room.clamp(1, ROWS as i32) as usize } else { ROWS };
         self.view.borrow_mut().enter_by(door, rows);
         if fresh {
@@ -706,7 +709,7 @@ impl App {
     /// Ở 96 DPI.
     fn wanted_height(&self) -> i32 {
         let v = self.view.borrow();
-        draw::height(if v.door() == Door::Start { v.rows() } else { v.len() })
+        if v.door() == Door::Start { draw::start_height(v.rows()) } else { draw::height(v.len()) }
     }
 
     /// Bắt đầu hoặc thôi bắt nút Start, theo lựa chọn hiện tại.
@@ -817,6 +820,11 @@ impl App {
             utc_offset: view.utc_offset(),
             scope: view.scope(),
             hot: self.hot.get(),
+            bar: (view.door() == Door::Start).then(|| match view.current_page() {
+                Page::Pins => None,
+                Page::Apps => Some(Button::Apps),
+                Page::Power => Some(Button::Power),
+            }),
         };
         draw::paint(self.window, &self.look.borrow(), &frame);
     }
@@ -996,10 +1004,10 @@ impl App {
                 }
                 Event::Done(_, Ok(())) => {}
                 Event::Done(action, Err(e)) => {
-                    let what = if action == Action::StartService {
-                        "Không khởi động được dịch vụ"
-                    } else {
-                        "Không mở được"
+                    let what = match action {
+                        Action::StartService => "Không khởi động được dịch vụ",
+                        Action::Power(_) => "Windows không làm được",
+                        _ => "Không mở được",
                     };
                     self.view.borrow_mut().notice(format!("{what}: {e}"));
                     self.show_again();
@@ -1159,6 +1167,7 @@ impl App {
                 };
             }
             _ if self.view.borrow_mut().leave_history() => {}
+            _ if self.view.borrow_mut().leave_page() => {}
             // Lần lượt: xóa chữ, về mục Tất cả, rồi ẩn.
             _ if !self.input_text().is_empty() => {
                 let scope = self.view.borrow().chosen_scope();
@@ -1188,6 +1197,9 @@ impl App {
         let look = self.look.borrow();
         let view = self.view.borrow();
         let top = scale(draw::HEAD, look.dpi);
+        if view.door() == Door::Start && y >= look.bar_top(r.bottom) {
+            return look.button(x, y, r.right, r.bottom).map(Spot::Button);
+        }
         if view.is_home() && y >= top {
             let plain = |n: i32| n * 96 / look.dpi as i32;
             return view.home_spot(plain(x), plain(y - top)).map(|s| match s {
@@ -1216,11 +1228,17 @@ impl App {
             unsafe { TrackMouseEvent(&mut track) };
             self.update();
         }
-        let Some(Spot::Row(row)) = spot else { return };
+        let Some(Spot::Row(row)) = spot else {
+            if self.view.borrow_mut().disarm() {
+                self.update();
+            }
+            return;
+        };
         let moved = {
             let mut v = self.view.borrow_mut();
-            let before = v.selected();
-            v.point(row) && v.selected() != before
+            let before = (v.selected(), v.armed());
+            v.point(row);
+            (v.selected(), v.armed()) != before
         };
         if moved {
             self.update();
@@ -1231,13 +1249,41 @@ impl App {
         match self.spot(at) {
             None | Some(Spot::Group(_)) => {}
             Some(Spot::Row(row)) => {
+                // Bấm đúp là một lần chọn, không phải hai: không được tắt máy vì quen tay.
+                // SAFETY: hai hàm này không nhận con trỏ.
+                let (now, twice) = unsafe { (GetMessageTime() as u32, GetDoubleClickTime()) };
+                let last = self.clicked.replace(now);
+                if self.view.borrow().armed().is_some() && now.wrapping_sub(last) < twice {
+                    return;
+                }
                 let action = self.view.borrow_mut().click(row, how());
+                if action == Action::None {
+                    self.update();
+                }
                 self.act(action);
             }
+            Some(Spot::Button(button)) => self.press_button(button),
             Some(Spot::Scope(scope)) => self.look(scope, &self.input_text()),
             Some(Spot::Menu) => self.menu(),
             Some(Spot::Filter) => self.filter_menu(),
         }
+    }
+
+    fn press_button(&self, button: Button) {
+        let page = match button {
+            Button::Lock => return self.act(Action::Power(Power::Lock)),
+            Button::Sleep => return self.act(Action::Power(Power::Sleep)),
+            Button::Apps => Page::Apps,
+            Button::Power => Page::Power,
+        };
+        // Bấm lại nút đang sáng thì về bảng ghim.
+        let again = self.view.borrow().current_page() == page;
+        if !again {
+            // Đang gõ dở hay ở mục khác thì bỏ, vì trang chỉ hiện khi chưa gõ.
+            self.look(Scope::All, "");
+        }
+        self.view.borrow_mut().open_page(if again { Page::Pins } else { page });
+        self.update();
     }
 
     /// Bấm chuột phải vào một kết quả thì hiện các cách mở nó; chỗ khác thì hiện menu chung.
@@ -1802,6 +1848,9 @@ const REDRAWS: &[u32] = &[
     EM_UNDO,
 ];
 
+/// Trong tin nhắn phím: phím này đã được giữ từ trước.
+const HELD: LPARAM = 1 << 30;
+
 unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // SAFETY: ô nhập luôn là con của cửa sổ do `create_window` tạo.
     let Some(app) = (unsafe { app(GetParent(edit)) }) else {
@@ -1809,6 +1858,8 @@ unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPAR
         return unsafe { DefWindowProcW(edit, message, w, l) };
     };
     match message {
+        // Giữ phím Enter không được tính là chọn hai lần.
+        WM_KEYDOWN if w == VK_RETURN as usize && l & HELD != 0 && app.view.borrow().armed().is_some() => return 0,
         WM_KEYDOWN if app.key(w as u16) => return 0,
         // Ký tự điều khiển sinh ra từ Enter, Esc, Ctrl+Backspace: ô nhập sẽ kêu bíp hoặc chèn ô vuông.
         WM_CHAR if matches!(w, 0x09 | 0x0A | 0x0D | 0x1B | 0x7F) => return 0,

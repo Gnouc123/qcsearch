@@ -44,6 +44,51 @@ pub enum Action {
     Copy(String),
     /// Mở địa chỉ này bằng trình duyệt mặc định.
     Browse(String),
+    Power(Power),
+}
+
+/// Khóa, ngủ, tắt máy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Power {
+    Lock,
+    Sleep,
+    ShutDown,
+    Restart,
+    SignOut,
+    /// Hộp tắt máy của Windows, có cả lựa chọn cập nhật.
+    Dialog,
+}
+
+impl Power {
+    /// Các mục trong trang Nguồn.
+    const LIST: [Self; 4] = [Self::ShutDown, Self::Restart, Self::SignOut, Self::Dialog];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Lock => "Khóa",
+            Self::Sleep => "Ngủ",
+            Self::ShutDown => "Tắt máy",
+            Self::Restart => "Khởi động lại",
+            Self::SignOut => "Đăng xuất",
+            Self::Dialog => "Hộp tắt máy của Windows",
+        }
+    }
+
+    /// Các việc này đóng mọi ứng dụng nên phải chọn hai lần.
+    pub fn asks_twice(self) -> bool {
+        matches!(self, Self::ShutDown | Self::Restart | Self::SignOut)
+    }
+}
+
+/// Trang đang hiện ở menu Start khi chưa gõ gì.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Page {
+    /// Bảng ghim.
+    #[default]
+    Pins,
+    /// Mọi ứng dụng, theo thứ tự chữ cái.
+    Apps,
+    Power,
 }
 
 /// Cửa sổ được mở bằng đường nào.
@@ -124,6 +169,7 @@ pub enum Symbol {
     Web,
     Calculator,
     Dictionary,
+    Power(Power),
 }
 
 /// Dòng do QCsearch tự tạo: kết quả tính, nghĩa của từ, lời mời ở cuối danh sách.
@@ -408,6 +454,9 @@ pub struct View {
     /// Đã yêu cầu mở nhưng chưa biết có được không, kèm chữ đã gõ.
     opening: Vec<(Action, String, Item)>,
     door: Door,
+    page: Page,
+    /// Việc đã chọn một lần, đang chờ chọn lần nữa.
+    armed: Option<Power>,
     /// Số dòng nhìn thấy cùng lúc.
     rows: usize,
     /// Chiều cao dành cho bảng ghim, ở 96 DPI.
@@ -468,6 +517,8 @@ impl View {
             recent: Vec::new(),
             opening: Vec::new(),
             door: Door::Search,
+            page: Page::Pins,
+            armed: None,
             rows: ROWS,
             room: ROWS as i32 * home::ROW,
             pins: Pins::default(),
@@ -593,12 +644,14 @@ impl View {
         self.waiting = false;
         self.content = None;
         self.offers.clear();
+        self.disarm();
         (self.selected, self.top) = (0, 0);
     }
 
     fn find_apps(&mut self) {
         let boost = |a: &App| self.history.boost(&a.path, self.now);
         self.found_apps = match self.scope {
+            _ if self.page == Page::Apps => apps::by_name(&self.apps),
             Scope::All => apps::find(&self.apps, &self.query, apps::SHOWN, boost),
             Scope::Apps => apps::find(&self.apps, &self.query, usize::from(LIMIT), boost),
             _ => Vec::new(),
@@ -693,6 +746,7 @@ impl View {
         self.enter = None;
         self.keep = None;
         self.past = None;
+        (self.page, self.armed) = (Page::Pins, None);
         self.renumber();
         self.find_apps();
         self.find_recent();
@@ -1024,6 +1078,7 @@ impl View {
     /// Cửa sổ ẩn: thôi tìm trong nội dung (giữ những gì đã thấy) và thôi xem lịch sử.
     pub fn stop(&mut self) {
         self.leave_history();
+        self.disarm();
         if let Some(c) = &mut self.inside {
             c.stage = Stage::Done;
             c.files = Vec::new();
@@ -1192,7 +1247,20 @@ impl View {
         }
         match self.line() {
             Some(Line::Past(Past::Query(text))) => Action::Look(Scope::All, text.clone()),
-            Some(Line::Offer(c) | Line::Card(c)) => c.action.clone(),
+            Some(Line::Offer(c) | Line::Card(c)) => match c.action.clone() {
+                Action::Power(p) if p.asks_twice() && self.armed != Some(p) => {
+                    self.disarm();
+                    self.armed = Some(p);
+                    let note = format!("Bấm lần nữa để {}", p.name().to_lowercase());
+                    self.cards
+                        .iter_mut()
+                        .filter(|c| c.action == Action::Power(p))
+                        .for_each(|c| c.note.clone_from(&note));
+                    self.notice = None;
+                    Action::None
+                }
+                action => action,
+            },
             _ => Action::None,
         }
     }
@@ -1246,7 +1314,7 @@ impl View {
 
     /// Chỉ có ở mục Tất cả và Ứng dụng. Tắt ghi lịch sử thì cũng thôi hiện, vì danh sách sẽ cũ dần.
     fn find_recent(&mut self) {
-        let fits = matches!(self.scope, Scope::All | Scope::Apps) && self.is_blank();
+        let fits = matches!(self.scope, Scope::All | Scope::Apps) && self.is_blank() && self.page == Page::Pins;
         self.recent = if self.shows_recent && self.remembers && fits {
             let at_home = self.door == Door::Start && self.scope == Scope::All;
             let (most, pinned) = if at_home {
@@ -1280,7 +1348,12 @@ impl View {
 
     /// Phím ↑ khi ô nhập trống và đang ở dòng đầu: xem lại lịch sử. `false` nếu phím này chỉ để di chuyển.
     pub fn recall(&mut self) -> bool {
-        if self.scope != Scope::All || !self.query.trim().is_empty() || self.past.is_some() || !self.is_on_top() {
+        if self.page != Page::Pins
+            || self.scope != Scope::All
+            || !self.query.trim().is_empty()
+            || self.past.is_some()
+            || !self.is_on_top()
+        {
             return false;
         }
         if self.history.is_empty() {
@@ -1344,12 +1417,14 @@ impl View {
     }
 
     pub fn step(&mut self, by: isize) {
+        self.disarm();
         self.chose |= by != 0;
         self.selected = self.selected.saturating_add_signed(by).min(self.len().saturating_sub(1));
         self.follow_selection();
     }
 
     pub fn scroll(&mut self, by: isize) {
+        self.disarm();
         self.chose = true;
         if self.is_home() {
             return self.scroll_home(by);
@@ -1362,6 +1437,9 @@ impl View {
     pub fn point(&mut self, row: usize) -> bool {
         // Ở bảng ghim, `row` là thứ tự trong cả bảng.
         let inside = (row < self.rows || self.is_home()) && self.top + row < self.len();
+        if !inside || self.top + row != self.selected {
+            self.disarm();
+        }
         if inside {
             self.chose = true;
             self.selected = self.top + row;
@@ -1388,7 +1466,62 @@ impl View {
 
     /// Đang hiện bảng ghim thay cho danh sách.
     pub fn is_home(&self) -> bool {
-        self.door == Door::Start && self.scope == Scope::All && self.is_blank() && self.past.is_none()
+        self.can_have_pages() && self.page == Page::Pins && self.past.is_none()
+    }
+
+    fn can_have_pages(&self) -> bool {
+        self.door == Door::Start && self.scope == Scope::All && self.is_blank()
+    }
+
+    // ----- Mọi ứng dụng, Nguồn -----
+
+    pub fn current_page(&self) -> Page {
+        self.page
+    }
+
+    /// Chuyển sang `page`, chỉ khi đang ở menu Start và chưa gõ gì.
+    pub fn open_page(&mut self, page: Page) {
+        if !self.can_have_pages() {
+            return;
+        }
+        self.leave_history();
+        self.page = page;
+        (self.selected, self.top, self.offset) = (0, 0, 0);
+        (self.chose, self.armed, self.notice) = (false, None, None);
+        self.cards.clear();
+        if page == Page::Power {
+            self.cards.extend(Power::LIST.map(|p| Card {
+                symbol: Symbol::Power(p),
+                main: p.name().into(),
+                note: String::new(),
+                action: Action::Power(p),
+            }));
+        }
+        self.find_apps();
+        self.find_recent();
+    }
+
+    /// `false` nếu đang ở bảng ghim.
+    pub fn leave_page(&mut self) -> bool {
+        let was = self.page != Page::Pins;
+        if was {
+            self.open_page(Page::Pins);
+        }
+        was
+    }
+
+    /// Việc đang chờ chọn lần nữa.
+    pub fn armed(&self) -> Option<Power> {
+        self.armed
+    }
+
+    /// Chuột hoặc phím đã đi chỗ khác. `false` nếu không có gì để hủy.
+    pub fn disarm(&mut self) -> bool {
+        let was = self.armed.take().is_some();
+        if was {
+            self.cards.iter_mut().for_each(|c| c.note.clear());
+        }
+        was
     }
 
     pub fn pins(&self) -> &Pins {
@@ -1520,6 +1653,13 @@ impl View {
         if self.past.is_some() {
             let off = if self.remembers { "" } else { "   (đang tắt ghi thêm)" };
             return format!("Lịch sử   Enter: mở hoặc tìm lại   Delete: xóa mục này   Esc: thoát{off}");
+        }
+        match self.page {
+            Page::Pins => {}
+            Page::Apps if self.found_apps.is_empty() => return "Đang đọc danh sách ứng dụng".into(),
+            Page::Apps => return format!("{} ứng dụng   Esc: quay lại", count(self.found_apps.len() as u64)),
+            Page::Power if self.armed.is_some() => return "Bấm chỗ khác để hủy".into(),
+            Page::Power => return "Esc: quay lại".into(),
         }
         if self.is_home() && self.connected {
             let up = if self.is_on_top() { "   ↑: lịch sử" } else { "" };
