@@ -207,6 +207,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Bỏ kéo giữa chừng** (Esc, chuột phải, Windows lấy lại chuột) thì lần nhả chuột sau đó không được tính là bấm, nếu không sẽ mở nhầm ứng dụng.
 - **Lấy ghim** bằng `Export-StartLayout -UseDesktopApplicationID` chạy trong PowerShell không cửa sổ, một lần, ở luồng nền, tối đa 60 giây; file tạm bị xóa ngay. Tên và đường dẫn lấy từ danh sách ứng dụng của QCsearch nên ô nào không có trong đó thì bỏ qua.
 - **Tự đọc XML** thay vì thêm thư viện: chỉ cần tên thẻ và vài thuộc tính. Windows 11 ghi ra JSON, không đọc.
+- Đã thử trên Windows 10 LTSC (29/12/2026): lệnh mất 0,42 giây, không nháy cửa sổ; kéo 5 lượt đều đúng chỗ. Các nhóm không tên của Windows được gộp vào nhóm "Đã ghim".
 - Lệnh này có thêm trong nút bánh răng (ngoài kế hoạch), vì người đã ghim vài mục thì không còn thấy dòng mời.
 
 ## Đường hỏi cho QCfile

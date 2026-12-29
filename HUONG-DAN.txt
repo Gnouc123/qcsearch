@@ -8,8 +8,7 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
 1. CÀI
 
   1. Tải file qcsearch-v...-windows-x64.zip ở trang Releases:
-     https://github.com/quoccuong9969ag-oss/qcsearch/releases
-     (phải đăng nhập GitHub, vì kho mã để riêng tư).
+     https://github.com/Gnouc123/qcsearch/releases
   2. Bấm chuột phải vào file vừa tải, chọn "Extract All..." (Giải nén tất cả), bấm Extract.
      Đừng mở qcsearch.exe ngay bên trong file zip.
   3. Trong thư mục vừa giải nén, mở qcsearch.exe.
