@@ -169,3 +169,11 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Tắt một ổ** thì xóa chỉ mục trong RAM và bản lưu của ổ đó.
 - Dùng các ô có sẵn của Windows trên một cửa sổ thường, tạo lại khi đổi độ phóng hoặc khi biết danh sách ổ. Không thêm crate.
 - Ctrl+Shift+C giữ cửa sổ mở và hiện đường dẫn đã chép, để còn chép tiếp mục khác.
+
+## File thử nút Start (chưa vào bộ cài)
+
+- `crates/thu-nut-start` là file riêng để biết có bắt được cú bấm nút Start trên Windows 10 mà không nạp gì vào Explorer. Không cài, không ghi registry, không giữ phím. `qcsearch.exe` không dùng mã này.
+- **Hai cách, chuyển bằng một nút:** ô gần như trong suốt (độ đậm 1) đè lên nút; hoặc nghe chuột cả máy bằng `WH_MOUSE_LL`. Kết quả thử trên máy của người dùng quyết định cách nào vào bản 1.5.0.
+- **Toàn màn hình** nhận ra bằng cách xem cửa sổ đang dùng và các cửa sổ nằm trên taskbar có che hết màn hình không. Chỉ xem lúc đổi cửa sổ thì không đủ, vì video phóng to bằng F11 không đổi cửa sổ; nên nhận thêm tin `ABN_FULLSCREENAPP`.
+- **Taskbar tự ẩn** thì ẩn ô: đè lên vạch còn lại ở mép là taskbar không hiện ra được nữa.
+- Chỉ thử được trên Wine với taskbar giả. Wine 9 không báo khi taskbar đổi chỗ hay đổi thứ tự nên bài thử tự báo thay; Windows thật có báo hay không phải xem ở máy của người dùng.

@@ -244,6 +244,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "thu-nut-start"
+version = "1.4.0"
+dependencies = [
+ "embed-resource",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
