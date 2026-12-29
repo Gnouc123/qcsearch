@@ -11,6 +11,7 @@ pub mod lru;
 pub mod pins;
 pub mod place;
 pub mod shapes;
+pub mod start_layout;
 pub mod view;
 pub mod web;
 
@@ -42,6 +43,8 @@ pub mod mail;
 mod map;
 #[cfg(windows)]
 pub mod open;
+#[cfg(windows)]
+mod power;
 #[cfg(windows)]
 pub mod prompt;
 #[cfg(windows)]

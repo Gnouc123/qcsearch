@@ -8,8 +8,7 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
 1. CÀI
 
   1. Tải file qcsearch-v...-windows-x64.zip ở trang Releases:
-     https://github.com/quoccuong9969ag-oss/qcsearch/releases
-     (phải đăng nhập GitHub, vì kho mã để riêng tư).
+     https://github.com/Gnouc123/qcsearch/releases
   2. Bấm chuột phải vào file vừa tải, chọn "Extract All..." (Giải nén tất cả), bấm Extract.
      Đừng mở qcsearch.exe ngay bên trong file zip.
   3. Trong thư mục vừa giải nén, mở qcsearch.exe.
@@ -38,9 +37,14 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
 
   Menu Start của QCsearch: bấm phím Windows hoặc nút Start.
   - Ghim: tìm ứng dụng, file hay thư mục, bấm chuột phải vào nó, chọn "Ghim vào menu Start".
+  - Lấy các app đang ghim ở menu Start của Windows (Windows 10): bấm nút bánh răng trong menu Start.
+  - Kéo ô bằng chuột để đổi chỗ hoặc sang nhóm khác.
   - Sắp xếp: bấm chuột phải vào ô đã ghim để chuyển nhóm, đưa lên trước, ra sau, hoặc bỏ ghim.
     Bấm chuột phải vào tên nhóm để đổi tên hoặc xóa nhóm.
   - Ô có dấu hỏi là ứng dụng không còn trong máy.
+  - Hàng nút dưới cùng: Mọi ứng dụng (danh sách A đến Z), Khóa, Ngủ, Nguồn. Trong Nguồn, tắt máy,
+    khởi động lại và đăng xuất phải bấm hai lần. Có bản cập nhật Windows đang chờ thì chọn
+    "Hộp tắt máy của Windows".
   - Bảng ghim nằm ở %LOCALAPPDATA%\QCsearch\ghim.txt, bản trước đó ở ghim.bak.
 
   Win+Space, Win+S     mở hoặc ẩn cửa sổ tìm (tắt riêng Win+S được trong Cài đặt)

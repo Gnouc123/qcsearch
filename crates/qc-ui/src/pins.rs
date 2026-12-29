@@ -112,6 +112,17 @@ impl Pins {
         i + to - at
     }
 
+    /// Đưa mục thứ `i` đến trước mục thứ `at` của `group`. Trả về chỗ mới trên lưới.
+    pub fn move_to(&mut self, i: usize, group: usize, at: usize) -> usize {
+        let Some((from, old)) = self.find(i).filter(|_| group < self.groups.len()) else { return i };
+        // Nhấc mục ra thì các mục sau nó trong cùng nhóm lùi lại một chỗ.
+        let at = if from == group && old < at { at - 1 } else { at };
+        let pin = self.groups[from].pins.remove(old);
+        let at = at.min(self.groups[group].pins.len());
+        self.groups[group].pins.insert(at, pin);
+        self.groups[..group].iter().map(|g| g.pins.len()).sum::<usize>() + at
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut out = VERSION.to_vec();
         out.push(b'\n');

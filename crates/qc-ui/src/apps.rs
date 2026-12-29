@@ -96,6 +96,13 @@ pub fn find(apps: &[App], text: &str, most: usize, boost: impl Fn(&App) -> u16) 
     found.into_iter().map(|(_, i)| i).collect()
 }
 
+/// Vị trí của mọi ứng dụng, theo thứ tự chữ cái, không phân biệt dấu.
+pub fn by_name(apps: &[App]) -> Vec<usize> {
+    let mut all: Vec<usize> = (0..apps.len()).collect();
+    all.sort_by_cached_key(|i| (fold(&apps[*i].name), *i));
+    all
+}
+
 fn plain_words(text: &str) -> Option<Vec<TextTerm>> {
     let Ok(Input::Files(query)) = parse(text, &Clock { now: 0, utc_offset: 0 }) else { return None };
     if query.content.is_some() || query.alternatives.len() != 1 {

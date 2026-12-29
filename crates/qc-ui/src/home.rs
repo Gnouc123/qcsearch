@@ -5,7 +5,7 @@ use crate::shapes::Area;
 pub const COLUMNS: usize = 7;
 /// Chiều cao một dòng của danh sách, chung cho bảng ghim và danh sách kết quả.
 pub const ROW: i32 = 48;
-const WIDTH: i32 = 680;
+pub const WIDTH: i32 = 680;
 const MARGIN: i32 = 12;
 const TILE: i32 = 72;
 /// Tên nhóm, và dòng "Mở gần đây".
@@ -51,6 +51,48 @@ pub fn layout(groups: &[usize], recents: usize) -> Layout {
     }
     out.height = y;
     out
+}
+
+/// Chỗ thả một ô đang được kéo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drop {
+    pub group: usize,
+    /// Đứng trước ô thứ mấy của nhóm.
+    pub at: usize,
+    /// Vạch cho thấy ô sẽ nằm ở đâu.
+    pub mark: Area,
+}
+
+/// Chỗ thả ở điểm này của bảng; `None` nếu ở ngoài các nhóm.
+pub fn drop_at(groups: &[usize], x: i32, y: i32) -> Option<Drop> {
+    const THICK: i32 = 3;
+    if !(0..WIDTH).contains(&x) || y < 0 {
+        return None;
+    }
+    let mut top = 0;
+    for (group, count) in groups.iter().copied().enumerate() {
+        let below = top + TITLE;
+        if y < below {
+            let mark = Area { left: MARGIN, top: below - THICK, right: WIDTH - MARGIN, bottom: below };
+            return Some(Drop { group, at: 0, mark });
+        }
+        let rows = count.div_ceil(COLUMNS) as i32;
+        if y < below + rows * TILE {
+            let row = (y - below) / TILE;
+            let first = row as usize * COLUMNS;
+            let width = (WIDTH - 2 * MARGIN) / COLUMNS as i32;
+            // Nửa trái của một ô là trước nó, nửa phải là sau nó.
+            let nth = ((x - MARGIN + width / 2) / width).clamp(0, COLUMNS as i32) as usize;
+            let nth = nth.min(count - first);
+            let edge = MARGIN + nth as i32 * (WIDTH - 2 * MARGIN) / COLUMNS as i32;
+            let top = below + row * TILE;
+            let left = edge - THICK / 2;
+            let mark = Area { left, top: top + 4, right: left + THICK, bottom: top + TILE - 4 };
+            return Some(Drop { group, at: first + nth, mark });
+        }
+        top = below + rows * TILE;
+    }
+    None
 }
 
 /// Số dòng mở gần đây còn đủ chỗ dưới lưới.

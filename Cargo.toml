@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/qc-core", "crates/qc-ntfs", "crates/qc-ocr", "crates/qc-service", "crates/qc-ui", "crates/qc-bench", "crates/thu-nut-start"]
 
 [workspace.package]
-version = "1.5.0"
+version = "1.7.0"
 authors = ["Trương Quốc Cường"]
 license = "GPL-2.0-or-later"
 edition = "2024"
