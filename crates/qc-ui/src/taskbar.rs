@@ -1,20 +1,24 @@
 //! Hỏi về taskbar và nút Start của Windows. Chỉ đọc, không đổi gì của Explorer.
 #![allow(unsafe_code)]
 
+use std::path::Path;
 use std::ptr::{null, null_mut};
 
 use qc_service::security::wide;
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, IsWindow, IsWindowVisible, IsZoomed, WS_CAPTION, WS_EX_TRANSPARENT,
+    FindWindowExW, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible, IsZoomed, WS_CAPTION, WS_EX_TRANSPARENT,
 };
 
 use crate::shapes::Area;
@@ -112,6 +116,38 @@ pub(crate) fn start_buttons() -> Vec<HWND> {
         }
     }
     found
+}
+
+/// Tên file của chương trình, rỗng nếu không hỏi được.
+fn program_of(process: u32) -> String {
+    let mut buf = [0u16; 1024];
+    let mut n = buf.len() as u32;
+    // SAFETY: handle được kiểm tra và đóng ngay; bộ đệm dài đúng như đã báo.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if handle.is_null() {
+            return String::new();
+        }
+        if QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut n) == 0 {
+            n = 0;
+        }
+        CloseHandle(handle);
+    }
+    let path = String::from_utf16_lossy(&buf[..n as usize]);
+    Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Menu Start hoặc ô tìm kiếm của Windows đang mở. Chúng nằm trên mọi cửa sổ và không nhường phím cho ai,
+/// nên menu của QCsearch phải đợi chúng đóng.
+pub(crate) fn windows_menu_is_open() -> bool {
+    // SAFETY: không nhận tham số.
+    let front = unsafe { GetForegroundWindow() };
+    // Hỏi tên lớp trước vì rẻ và loại gần hết.
+    class_of(front) == "Windows.UI.Core.CoreWindow"
+        && can_be_clicked(front)
+        && ["StartMenuExperienceHost.exe", "SearchApp.exe"]
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(&program_of(owner_of(front).1)))
 }
 
 /// Bấm các phím theo thứ tự rồi nhả ngược lại.

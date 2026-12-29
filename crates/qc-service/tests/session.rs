@@ -5,10 +5,15 @@ mod common;
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::*;
+use qc_core::index::{Index, NewEntry};
 use qc_core::protocol::*;
+use qc_ntfs::live::VolumeIndex;
+use qc_ntfs::map::FileMap;
+use qc_service::catalog::Catalog;
 use qc_service::session::{Channel, read_exact, serve};
 
 struct Socket(UnixStream);
@@ -214,5 +219,82 @@ fn the_scope_can_be_read_and_changed() {
         send(c, 2, "hoa don ext:txt");
         let Answer::Files { total, .. } = receive(c).body else { panic!() };
         assert_eq!(total, 1);
+    });
+}
+
+/// Ổ D với các thư mục dễ nhầm nhau và nhiều hơn 200 file, để thử cách QCfile hỏi.
+fn with_qcfile_drive(client: impl FnOnce(&Socket)) {
+    let c = Catalog::new(['D']);
+    let mut ix = Index::new();
+    let root = ix.add_root("D:").unwrap();
+    let mut add = |parent, name: &str, is_dir| {
+        ix.add(NewEntry { parent: Some(parent), name: name.as_bytes(), is_dir, size: 1, mtime: 1 }).unwrap()
+    };
+    let (kho, kho2) = (add(root, "Kho", true), add(root, "Khổ", true));
+    let deep = add(kho, "Năm 2026", true);
+    for (folder, name) in [
+        (kho, "Hóa đơn 1.pdf"),
+        (deep, "don hang hoa.txt"),
+        (kho, "Hóa học.pdf"),
+        (kho2, "Hóa đơn 2.pdf"),
+        (root, "Hóa đơn 3.pdf"),
+        (root, "a|b!c*d.txt"),
+        (root, "a b c d.txt"),
+        (root, "abcd.txt"),
+        (root, "a|b!cxd.txt"),
+    ] {
+        add(folder, name, false);
+    }
+    for i in 0..250 {
+        add(root, &format!("nhieu {i}.txt"), false);
+    }
+    c.drives[0].publish(Arc::new(Mutex::new(VolumeIndex::new(ix, FileMap::default()))));
+    let (a, b) = UnixStream::pair().unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| serve(&Socket(b), &c));
+        client(&Socket(a));
+    });
+}
+
+fn ask_like_qcfile(c: &Socket, text: &str) -> (u64, Vec<String>) {
+    let body = Ask::Search { limit: 200, utc_offset: 25200, text: text.into() };
+    c.write_all(&Request { id: 1, body }.encode(), Duration::ZERO).unwrap();
+    let Response { id: 1, body: Answer::Files { total, updating: false, hits } } = receive(c) else { panic!() };
+    (total, hits.into_iter().map(|h| String::from_utf8(h.path).unwrap()).collect())
+}
+
+#[test]
+fn qcfile_gets_an_answer_to_each_of_three_questions_sent_at_once() {
+    with_session(|c| {
+        let search = Ask::Search { limit: 200, utc_offset: 25200, text: "hoa".into() };
+        let asks = [(9, Ask::Scope(None)), (8, Ask::Status), (7, search)];
+        let together: Vec<u8> = asks.into_iter().flat_map(|(id, body)| Request { id, body }.encode()).collect();
+        c.write_all(&together, Duration::ZERO).unwrap();
+        assert!(matches!(receive(c), Response { id: 9, body: Answer::Scope { .. } }));
+        assert!(matches!(receive(c), Response { id: 8, body: Answer::Status(_) }));
+        assert!(matches!(receive(c), Response { id: 7, body: Answer::Files { total: 2, .. } }));
+    });
+}
+
+#[test]
+fn qcfile_misses_no_file_in_a_folder() {
+    with_qcfile_drive(|c| {
+        let (total, paths) = ask_like_qcfile(c, r#""hoa" "don" path:"D:\Kho""#);
+        // Kèm cả `D:\Khổ` vì tìm không dấu; QCfile tự bỏ phần thừa.
+        for want in [r"D:\Kho\Hóa đơn 1.pdf", r"D:\Kho\Năm 2026\don hang hoa.txt"] {
+            assert!(paths.iter().any(|p| p == want), "thiếu {want}: {paths:?}");
+        }
+        assert!(paths.iter().all(|p| p.starts_with(r"D:\Kho\") || p.starts_with(r"D:\Khổ\")), "{paths:?}");
+        assert_eq!(total, paths.len() as u64);
+        // Trong ngoặc kép không có ký tự nào mang nghĩa riêng.
+        assert_eq!(ask_like_qcfile(c, r#""a|b!c*d""#), (1, vec![r"D:\a|b!c*d.txt".to_owned()]));
+    });
+}
+
+#[test]
+fn qcfile_is_told_the_real_total_when_there_are_too_many() {
+    with_qcfile_drive(|c| {
+        let (total, paths) = ask_like_qcfile(c, r#""nhieu""#);
+        assert_eq!((total, paths.len()), (250, 200));
     });
 }

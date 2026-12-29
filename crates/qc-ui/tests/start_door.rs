@@ -441,3 +441,95 @@ fn a_cover_gives_the_button_to_the_menu() {
 fn a_mouse_hook_gives_the_button_to_the_menu() {
     the_button_works("chuot");
 }
+
+const WINDOWS_MENU: &str = "Windows.UI.Core.CoreWindow";
+
+unsafe extern "system" fn closes_slowly(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT {
+    // SAFETY: cửa sổ và hẹn giờ của chính bài thử; tham số được chuyển nguyên.
+    unsafe {
+        match m {
+            WM_KEYDOWN if a == VK_ESCAPE as usize => _ = SetTimer(w, 1, 120, None),
+            WM_TIMER => _ = DestroyWindow(w),
+            WM_DESTROY => PostQuitMessage(0),
+            _ => return DefWindowProcW(w, m, a, b),
+        }
+    }
+    0
+}
+
+/// Không phải bài thử: menu Start giả của Windows, đóng 120 ms sau khi nhận Esc như menu thật đóng từ từ.
+#[test]
+#[ignore = "chỉ do bài khác gọi"]
+fn the_windows_menu() {
+    if std::env::var("QC_THU_MENU").is_err() {
+        return;
+    }
+    let class = wide(WINDOWS_MENU);
+    // SAFETY: tên lớp sống hết lời gọi; vòng nhận tin thường.
+    unsafe {
+        let instance = GetModuleHandleW(null());
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(closes_slowly),
+            hInstance: instance,
+            lpszClassName: class.as_ptr(),
+            hbrBackground: 13 as _,
+            ..Default::default()
+        });
+        let style = WS_POPUP | WS_VISIBLE;
+        let w = CreateWindowExW(
+            WS_EX_TOPMOST,
+            class.as_ptr(),
+            null(),
+            style,
+            0,
+            100,
+            300,
+            300,
+            null_mut(),
+            null_mut(),
+            instance,
+            null(),
+        );
+        SetForegroundWindow(w);
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+            DispatchMessageW(&m);
+        }
+    }
+}
+
+#[test]
+#[ignore = "cần màn hình riêng (Wine)"]
+fn the_windows_menu_closes_before_ours_opens() {
+    taskbar();
+    let (p, w) = Program::start("menu-windows", "chuot", 3);
+    // QCsearch nhận ra menu của Windows theo tên tiến trình.
+    let host = p.folder.join("StartMenuExperienceHost.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &host).unwrap();
+    for by_key in [true, false] {
+        let mut menu = Command::new(&host)
+            .args(["--ignored", "--exact", "the_windows_menu"])
+            .env("QC_THU_MENU", "1")
+            .spawn()
+            .unwrap();
+        // SAFETY: không nhận con trỏ.
+        let in_front = || unsafe { GetForegroundWindow() } == find(WINDOWS_MENU) && !find(WINDOWS_MENU).is_null();
+        assert!(w.eventually(in_front), "menu giả của Windows không hiện");
+        std::thread::sleep(Duration::from_millis(200));
+        let clicking = std::thread::spawn(move || if by_key { press(&[VK_LWIN]) } else { click_start() });
+        assert!(
+            w.eventually(|| {
+                // SAFETY: handle rỗng thì trả về 0.
+                let both = w.is_visible() && unsafe { IsWindowVisible(find(WINDOWS_MENU)) } != 0;
+                assert!(!both, "menu của QCsearch hiện khi menu của Windows chưa đóng");
+                w.is_visible()
+            }),
+            "menu của QCsearch không hiện"
+        );
+        clicking.join().unwrap();
+        w.wait_focus();
+        menu.wait().unwrap();
+        press(&[VK_ESCAPE]);
+        w.wait_visible(false);
+    }
+}

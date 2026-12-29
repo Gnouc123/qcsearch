@@ -137,7 +137,7 @@ impl Default for Choices {
             win: true,
             win_s: true,
             start_button: true,
-            start_way: Way::Cover,
+            start_way: Way::default(),
         }
     }
 }

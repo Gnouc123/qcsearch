@@ -79,6 +79,13 @@ const INSIDE_MS: u32 = 700;
 const PAINT_TIMER: usize = 5;
 /// Kết quả thường về sớm hơn thế này, nên chờ để chỉ phải vẽ một lần cho mỗi phím.
 const PAINT_MS: u32 = 30;
+const START_TIMER: usize = 6;
+/// Nhịp xem menu của Windows đã đóng chưa. Thường đóng sau 7 đến 21 ms; quá số lần này thì thôi.
+const START_MS: u32 = 10;
+const START_TRIES: u32 = 40;
+const FRONT_TIMER: usize = 7;
+/// Chờ chừng này rồi xin lên trước thêm một lần, nếu lần đầu Windows chưa cho.
+const FRONT_MS: u32 = 30;
 const ICONS: usize = 128;
 
 const MENU_OPEN: usize = 1;
@@ -257,6 +264,8 @@ struct App {
     /// Lời báo về file ghim, hiện ở lần mở menu Start kế tiếp.
     pin_problem: Cell<Option<&'static str>>,
     start_button: RefCell<Option<Catcher>>,
+    /// Nút vừa bấm và số lần xem lại còn được, khi đang đợi menu của Windows đóng.
+    waiting: Cell<Option<(HWND, u32)>>,
     choices: Cell<Choices>,
     save: Save,
     dialog: Dialog,
@@ -360,6 +369,7 @@ pub fn run(options: Options) -> io::Result<()> {
         pin_saver,
         pin_problem: Cell::new(pin_problem),
         start_button: RefCell::new(None),
+        waiting: Cell::new(None),
         choices: Cell::new(options.choices),
         save: options.save,
         dialog: Dialog::default(),
@@ -616,6 +626,9 @@ impl App {
                 SetForegroundWindow(self.window);
             }
             SetFocus(self.edit);
+            if door == Door::Start && GetForegroundWindow() != self.window {
+                SetTimer(self.window, FRONT_TIMER, FRONT_MS, None);
+            }
         }
         self.look.borrow().shape(self.window, width, height);
         self.update();
@@ -633,6 +646,7 @@ impl App {
             KillTimer(self.window, SUGGEST_TIMER);
             KillTimer(self.window, INSIDE_TIMER);
             KillTimer(self.window, PAINT_TIMER);
+            KillTimer(self.window, FRONT_TIMER);
             ShowWindow(self.window, SW_HIDE);
         }
         self.hot.set(None);
@@ -644,6 +658,44 @@ impl App {
             self.hide();
         } else {
             self.show(true, door, button);
+        }
+    }
+
+    /// Phím Windows hoặc nút Start vừa được bấm.
+    fn open_start(&self, button: HWND) {
+        if self.waiting.get().is_some() {
+            return;
+        }
+        if self.is_visible() || !taskbar::windows_menu_is_open() {
+            return self.toggle(Door::Start, button);
+        }
+        taskbar::press(&[VK_ESCAPE]);
+        self.waiting.set(Some((button, START_TRIES)));
+        // SAFETY: hẹn giờ của chính cửa sổ này.
+        unsafe { SetTimer(self.window, START_TIMER, START_MS, None) };
+    }
+
+    fn wait_for_windows_menu(&self) {
+        let open = taskbar::windows_menu_is_open();
+        match self.waiting.get() {
+            Some((button, left)) if open && left > 0 => return self.waiting.set(Some((button, left - 1))),
+            // Menu của Windows không chịu đóng thì để yên: hiện phía sau nó chỉ gây rối.
+            Some((button, _)) if !open => self.toggle(Door::Start, button),
+            _ => {}
+        }
+        self.waiting.set(None);
+        // SAFETY: hẹn giờ của chính cửa sổ này.
+        unsafe { KillTimer(self.window, START_TIMER) };
+    }
+
+    fn come_to_front(&self) {
+        // SAFETY: các handle còn sống cùng `self`.
+        unsafe {
+            KillTimer(self.window, FRONT_TIMER);
+            if self.is_visible() && GetForegroundWindow() != self.window {
+                SetForegroundWindow(self.window);
+                SetFocus(self.edit);
+            }
         }
     }
 
@@ -1583,7 +1635,7 @@ impl App {
         match message {
             WM_HOTKEY if w == START_ID as usize => {
                 start_button::answered();
-                self.toggle(Door::Start, l as HWND);
+                self.open_start(l as HWND);
             }
             WM_HOTKEY => self.toggle(Door::Search, null_mut()),
             WM_POWERBROADCAST if w == RESUMED => {
@@ -1596,6 +1648,8 @@ impl App {
             WM_TIMER if w == SUGGEST_TIMER => self.ask_suggestions(),
             WM_TIMER if w == INSIDE_TIMER => self.start_inside(),
             WM_TIMER if w == PAINT_TIMER => self.update(),
+            WM_TIMER if w == START_TIMER => self.wait_for_windows_menu(),
+            WM_TIMER if w == FRONT_TIMER => self.come_to_front(),
             WM_TIMER => self.tick(),
             WM_PAINT => self.paint(),
             WM_ERASEBKGND => return Some(1),

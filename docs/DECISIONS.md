@@ -182,8 +182,15 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 
 - **Hai cửa, một cửa sổ.** Win+Space, Win+S mở cửa tìm, giữ nguyên bản 1.4.0. Phím Windows và nút Start mở menu Start: cùng cửa sổ, cùng mã tìm, chỉ khác chỗ đứng, chiều cao cố định và bảng ghim khi chưa gõ.
 - **Không đụng Explorer:** không nạp DLL, không đổi file hay registry của Windows. Nút Start được bắt từ bên ngoài, tắt là trở về ngay.
-- **Hai cách bắt nút Start đều có sẵn.** Mặc định là ô đè. Đổi sang nghe chuột: đặt `StartButtonWay` = 1 (DWORD) trong `HKCU\Software\QCsearch` rồi mở lại QCsearch. Không đưa vào Cài đặt vì người dùng không cần biết; chọn theo kết quả của `thu-nut-start.exe`.
+- **Hai cách bắt nút Start đều có sẵn.** Mặc định là nghe chuột. Đổi sang ô đè: đặt `StartButtonWay` = 0 (DWORD) trong `HKCU\Software\QCsearch` rồi mở lại QCsearch. Không đưa vào Cài đặt vì người dùng không cần biết. Chọn theo kết quả thử ngày 29/12/2026 trên Windows 10 LTSC 2021: ô đè có lúc tụt dưới taskbar, tụt hẳn khi menu Start của Windows đang mở, và một lần bắt nhầm cú bấm ngay sau khi có cửa sổ toàn màn hình; nghe chuột không gặp các lỗi đó.
+- **Menu Start của Windows đang mở** thì nó giữ quyền nhận phím, menu của QCsearch hiện ra sẽ nằm phía sau. Nên QCsearch gửi Esc, xem mỗi 10 ms (tối đa 0,4 giây) đến khi nó đóng rồi mới hiện. Không đóng được thì thôi, không hiện.
+- **Cú bấm bị hàm nghe chuột giữ lại** không được Windows tính là vừa dùng QCsearch, nên phải bấm một phím vô nghĩa để được lên trước.
 - **Bắt trên luồng riêng.** Cú bấm chưa được trả lời sau 1 giây thì ẩn ô đè và thả phím Windows.
 - **File ghim** có dòng `het` ở cuối (thêm so với kế hoạch) để nhận ra file bị cắt giữa chừng. File hỏng được cất thành `ghim-hong.txt`, không bị ghi đè. Loại `thu-muc` cũng là thêm mới, để thư mục đã ghim có đúng icon.
 - **Mục đã ghim không nêu lại** ở phần mở gần đây của menu Start.
 - Chưa thử trên Windows thật: nút Start, chuột phải (Win+X), hai màn hình, Explorer khởi động lại, ngủ dậy và mở khóa.
+
+## Đường hỏi cho QCfile
+
+- QCfile (từ 1.8.0) hỏi file qua `\\.\pipe\QCsearch`, chỉ dùng gói hỏi loại 1, 2, 5 (byte 0) và gói trả lời loại 1, 2, 3, 5. Không đổi tên pipe, số chỗ nối, quyền nối, `VERSION`, các byte của những gói đó, cú pháp trong ngoặc kép, `path:"..."`, cách bỏ dấu, và nghĩa của `total`. Thêm loại gói mới thì được.
+- Bài `the_messages_qcfile_relies_on_keep_every_byte` và các bài `qcfile_...` canh việc này. Bài trượt thì sửa mã, không sửa bài.

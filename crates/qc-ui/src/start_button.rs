@@ -23,6 +23,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT
 use windows_sys::Win32::UI::Shell::{ABM_NEW, ABM_REMOVE, APPBARDATA, SHAppBarMessage};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::hook::tap_nothing;
 use crate::hotkey::START_ID;
 use crate::place::{is_full_screen, is_reachable};
 use crate::settings::taskbar_is_light;
@@ -36,8 +37,8 @@ const CONTROL_CLASS: &str = "QCsearch.NutStart.DieuKhien";
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Way {
-    #[default]
     Cover = 0,
+    #[default]
     Mouse = 1,
 }
 
@@ -85,6 +86,8 @@ pub(crate) fn is_stuck() -> bool {
 
 const REFRESH: u32 = WM_APP + 2;
 const APPBAR: u32 = WM_APP + 3;
+/// Hàm nghe chuột đã giữ lại một cú bấm; `lParam` là nút.
+const CAUGHT: u32 = WM_APP + 4;
 /// Xem lại một lần sau khi có thay đổi, vì Windows báo trước khi taskbar đổi xong. Không lặp.
 const CHECK_AGAIN: usize = 1;
 const CHECK_AGAIN_MS: u32 = 300;
@@ -440,6 +443,12 @@ unsafe extern "system" fn control_proc(window: HWND, message: u32, wparam: WPARA
             unsafe { KillTimer(window, wparam) };
             refresh();
         }
+        CAUGHT => {
+            // Cú bấm đã bị giữ lại nên Windows không tính là QCsearch vừa được dùng, và không cho nó lên trước.
+            // Gửi ở đây chứ không đợi lúc hiện: quyền lên trước chỉ có sau khi Windows xử lý xong phím này.
+            tap_nothing();
+            call(PANEL.get(), lparam as HWND);
+        }
         APPBAR | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => ask_refresh(),
         WM_DESTROY => {
             let mut data = appbar(window);
@@ -516,7 +525,8 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
             // SAFETY: với `HC_ACTION`, Windows đưa con trỏ tới `MSLLHOOKSTRUCT` sống hết lời gọi.
             let at = unsafe { (*(lparam as *const MSLLHOOKSTRUCT)).pt };
             if let Some(button) = button_at(at).filter(|_| !is_stuck()) {
-                call(PANEL.get(), button);
+                // SAFETY: tin nhắn chỉ mang handle.
+                unsafe { PostMessageW(CONTROL.get(), CAUGHT, 0, button as isize) };
                 HOLDING.set(true);
                 return 1;
             }

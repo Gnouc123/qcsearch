@@ -117,3 +117,50 @@ fn a_huge_usage_list_is_cut_to_fit_one_frame() {
     let Ok(Request { body: Ask::Usage(list), .. }) = Request::decode(&frame[4..]) else { panic!() };
     assert!((10..20).contains(&list.len()));
 }
+
+fn bytes(hex: &str) -> Vec<u8> {
+    hex.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect()
+}
+
+/// QCfile hỏi QCsearch bằng đúng các gói này. Bài này trượt nghĩa là QCfile đang dùng ngoài kia không hỏi được nữa:
+/// đừng sửa các byte ở đây cho qua.
+#[test]
+fn the_messages_qcfile_relies_on_keep_every_byte() {
+    let search = Ask::Search { limit: 200, utc_offset: 25200, text: r#""hoa" "don" path:"D:\Kho""#.into() };
+    let asks = [
+        (
+            Request { id: 7, body: search },
+            "29 00 00 00 01 01 07 00 00 00 C8 00 70 62 00 00 19 00 00 00 22 68 6F 61 22 20 22 64 6F 6E 22 20 70 61 74 68
+             3A 22 44 3A 5C 4B 68 6F 22",
+        ),
+        (Request { id: 8, body: Ask::Status }, "06 00 00 00 01 02 08 00 00 00"),
+        (Request { id: 9, body: Ask::Scope(None) }, "07 00 00 00 01 05 09 00 00 00 00"),
+    ];
+    for (ask, hex) in asks {
+        assert_eq!(ask.encode(), bytes(hex), "{ask:?}");
+        assert_eq!(Request::decode(&bytes(hex)[4..]), Ok(ask));
+    }
+    let hit = FileHit { path: r"D:\Kho\Hóa đơn.pdf".into(), is_dir: false, size: 1234, mtime: 1_766_700_000 };
+    let drive = DriveStatus { letter: 'D', state: DriveState::Ready, entries: 5, problem: String::new() };
+    let scope = Scope { off: vec!['E'], excluded: vec![r"D:\Tam".into()] };
+    let answers = [
+        (
+            Response { id: 7, body: Answer::Files { total: 1, updating: false, hits: vec![hit] } },
+            "36 00 00 00 01 01 07 00 00 00 01 00 00 00 00 00 00 00 00 00 D2 04 00 00 00 00 00 00 E0 B3 4D 69 15 00 00 00
+             44 3A 5C 4B 68 6F 5C 48 C3 B3 61 20 C4 91 C6 A1 6E 2E 70 64 66 FF",
+        ),
+        (
+            Response { id: 8, body: Answer::Status(vec![drive]) },
+            "11 00 00 00 01 03 08 00 00 00 01 44 01 05 00 00 00 00 00 00 00",
+        ),
+        (
+            Response { id: 9, body: Answer::Scope { scope, problem: String::new() } },
+            "17 00 00 00 01 05 09 00 00 00 01 45 01 06 00 00 00 44 3A 5C 54 61 6D 00 00 00 00",
+        ),
+        (Response { id: 7, body: Answer::BadQuery("x".into()) }, "0B 00 00 00 01 02 07 00 00 00 01 00 00 00 78"),
+    ];
+    for (answer, hex) in answers {
+        assert_eq!(answer.encode(), bytes(hex), "{answer:?}");
+        assert_eq!(Response::decode(&bytes(hex)[4..]), Ok(answer));
+    }
+}
