@@ -18,7 +18,7 @@ pub struct Picture {
 }
 
 /// Vùng chữ nhật, tính `left`, `top`, không tính `right`, `bottom`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Area {
     pub left: i32,
     pub top: i32,

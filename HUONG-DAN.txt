@@ -36,10 +36,18 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
 
   Gõ sai mà không thấy gì, dòng đầu tiên sẽ gợi ý chữ gần giống: bấm Enter để tìm chữ đó.
 
-  Win+Space            mở hoặc ẩn cửa sổ
-  Phím Windows, Win+S  cũng mở hoặc ẩn cửa sổ (tắt được trong Cài đặt)
-  Ctrl+Esc             mở menu Start của Windows; bấm chuột vào nút Start cũng được
+  Menu Start của QCsearch: bấm phím Windows hoặc nút Start.
+  - Ghim: tìm ứng dụng, file hay thư mục, bấm chuột phải vào nó, chọn "Ghim vào menu Start".
+  - Sắp xếp: bấm chuột phải vào ô đã ghim để chuyển nhóm, đưa lên trước, ra sau, hoặc bỏ ghim.
+    Bấm chuột phải vào tên nhóm để đổi tên hoặc xóa nhóm.
+  - Ô có dấu hỏi là ứng dụng không còn trong máy.
+  - Bảng ghim nằm ở %LOCALAPPDATA%\QCsearch\ghim.txt, bản trước đó ở ghim.bak.
+
+  Win+Space, Win+S     mở hoặc ẩn cửa sổ tìm (tắt riêng Win+S được trong Cài đặt)
+  Phím Windows         mở hoặc ẩn menu Start của QCsearch (tắt được trong Cài đặt)
+  Ctrl+Esc             mở menu Start của Windows
   Tab, Shift+Tab       đổi nút đang chọn
+  Bốn mũi tên          đi trong bảng ghim khi chưa gõ gì
   Mũi tên lên, xuống   chọn dòng; khi ô trống, mũi tên lên ở dòng đầu để xem lịch sử
   Enter                mở file, hoặc chép kết quả phép tính
   Ctrl+Enter           mở thư mục chứa file
@@ -93,6 +101,10 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
       Bấm ra màn hình nền rồi thử lại.
       Phím Windows và Win+S cũng vậy: lúc đó chúng mở menu Start và ô tìm kiếm như cũ.
     - Phím bị phần mềm khác chiếm: đổi phím trong "Cài đặt...".
+
+  Nút Start không mở, hoặc mở nhầm menu
+    - Bấm Win+Space, bấm nút bánh răng, chọn "Cài đặt...", bỏ chọn "Nút Start mở menu Start của
+      QCsearch", bấm Lưu. Nút Start lập tức trở về của Windows.
 
   Có dòng "Khởi động dịch vụ tìm file"
     - Chọn dòng đó, bấm Enter, rồi bấm Yes. Trong lúc chờ, máy tính và từ điển vẫn dùng được.

@@ -169,3 +169,29 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Tắt một ổ** thì xóa chỉ mục trong RAM và bản lưu của ổ đó.
 - Dùng các ô có sẵn của Windows trên một cửa sổ thường, tạo lại khi đổi độ phóng hoặc khi biết danh sách ổ. Không thêm crate.
 - Ctrl+Shift+C giữ cửa sổ mở và hiện đường dẫn đã chép, để còn chép tiếp mục khác.
+
+## File thử nút Start (chưa vào bộ cài)
+
+- `crates/thu-nut-start` là file riêng để biết có bắt được cú bấm nút Start trên Windows 10 mà không nạp gì vào Explorer. Không cài, không ghi registry, không giữ phím. `qcsearch.exe` không dùng mã này.
+- **Hai cách, chuyển bằng một nút:** ô gần như trong suốt (độ đậm 1) đè lên nút; hoặc nghe chuột cả máy bằng `WH_MOUSE_LL`. Kết quả thử trên máy của người dùng quyết định cách nào vào bản 1.5.0.
+- **Toàn màn hình** nhận ra bằng cách xem cửa sổ đang dùng và các cửa sổ nằm trên taskbar có che hết màn hình không. Chỉ xem lúc đổi cửa sổ thì không đủ, vì video phóng to bằng F11 không đổi cửa sổ; nên nhận thêm tin `ABN_FULLSCREENAPP`.
+- **Taskbar tự ẩn** thì ẩn ô: đè lên vạch còn lại ở mép là taskbar không hiện ra được nữa.
+- Chỉ thử được trên Wine với taskbar giả. Wine 9 không báo khi taskbar đổi chỗ hay đổi thứ tự nên bài thử tự báo thay; Windows thật có báo hay không phải xem ở máy của người dùng.
+
+## Menu Start (1.5.0)
+
+- **Hai cửa, một cửa sổ.** Win+Space, Win+S mở cửa tìm, giữ nguyên bản 1.4.0. Phím Windows và nút Start mở menu Start: cùng cửa sổ, cùng mã tìm, chỉ khác chỗ đứng, chiều cao cố định và bảng ghim khi chưa gõ.
+- **Không đụng Explorer:** không nạp DLL, không đổi file hay registry của Windows. Nút Start được bắt từ bên ngoài, tắt là trở về ngay.
+- **Hai cách bắt nút Start đều có sẵn.** Mặc định là nghe chuột. Đổi sang ô đè: đặt `StartButtonWay` = 0 (DWORD) trong `HKCU\Software\QCsearch` rồi mở lại QCsearch. Không đưa vào Cài đặt vì người dùng không cần biết. Chọn theo kết quả thử ngày 29/12/2026 trên Windows 10 LTSC 2021: ô đè có lúc tụt dưới taskbar, tụt hẳn khi menu Start của Windows đang mở, và một lần bắt nhầm cú bấm ngay sau khi có cửa sổ toàn màn hình; nghe chuột không gặp các lỗi đó.
+- **Menu Start của Windows đang mở** thì nó giữ quyền nhận phím, menu của QCsearch hiện ra sẽ nằm phía sau. Nên QCsearch gửi Esc, xem mỗi 10 ms (tối đa 0,4 giây) đến khi nó đóng rồi mới hiện. Không đóng được thì thôi, không hiện.
+- **Cú bấm bị hàm nghe chuột giữ lại** không được Windows tính là vừa dùng QCsearch, nên phải bấm một phím vô nghĩa để được lên trước.
+- **Taskbar đang ở trước và vừa đóng menu Start của Windows** thì phím vô nghĩa không đủ (bản 1.4.0 cũng vậy với Win+Space). Thử 5 cách trên Windows 10 LTSC, chỉ `AttachThreadInput` được 5/5. Chỉ dùng khi mọi cách khác đã không được và cửa sổ ở trước là taskbar không treo; áp dụng cho cả hai cửa.
+- **Bắt trên luồng riêng.** Cú bấm chưa được trả lời sau 1 giây thì ẩn ô đè và thả phím Windows.
+- **File ghim** có dòng `het` ở cuối (thêm so với kế hoạch) để nhận ra file bị cắt giữa chừng. File hỏng được cất thành `ghim-hong.txt`, không bị ghi đè. Loại `thu-muc` cũng là thêm mới, để thư mục đã ghim có đúng icon.
+- **Mục đã ghim không nêu lại** ở phần mở gần đây của menu Start.
+- Đã thử trên Windows 10 LTSC 2021 (29/12/2026): nút Start, chuột phải (Win+X), menu của Windows đang mở, toàn màn hình. Chưa thử trên Windows thật: hai màn hình, taskbar tự ẩn, Explorer khởi động lại với cách nghe chuột (cách ô đè thì đạt), ngủ dậy, mở khóa, lúc cửa sổ quyền quản trị đang ở trước.
+
+## Đường hỏi cho QCfile
+
+- QCfile (từ 1.8.0) hỏi file qua `\\.\pipe\QCsearch`, chỉ dùng gói hỏi loại 1, 2, 5 (byte 0) và gói trả lời loại 1, 2, 3, 5. Không đổi tên pipe, số chỗ nối, quyền nối, `VERSION`, các byte của những gói đó, cú pháp trong ngoặc kép, `path:"..."`, cách bỏ dấu, và nghĩa của `total`. Thêm loại gói mới thì được.
+- Bài `the_messages_qcfile_relies_on_keep_every_byte` và các bài `qcfile_...` canh việc này. Bài trượt thì sửa mã, không sửa bài.

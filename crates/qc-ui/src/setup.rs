@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::app::{QUIT, SHOW};
 use crate::open::{SERVICE_PROGRAM, is_code, run};
-use crate::settings;
+use crate::{pins, settings};
 
 pub const CLASS: &str = "QCsearch.Window";
 const PROGRAM: &str = "qcsearch.exe";
@@ -159,13 +159,20 @@ pub fn uninstall() -> io::Result<bool> {
         _ = std::fs::remove_file(file);
         settings::remove_empty_folder();
     }
-    if let Some(file) = settings::history_file().filter(|f| f.exists())
-        && ask("Xóa luôn lịch sử tìm kiếm của QCsearch?\n\nChọn No nếu bạn định cài lại và muốn giữ lịch sử.")
-    {
-        std::fs::remove_file(&file)?;
-        if let Some(folder) = file.parent() {
-            // Thư mục còn thứ khác thì để nguyên.
-            _ = std::fs::remove_dir(folder);
+    if let Some(file) = settings::history_file() {
+        let mut kept = vec![file.clone()];
+        kept.extend(pins::files(&settings::pin_file(&file)));
+        kept.retain(|f| f.exists());
+        let question = "Xóa luôn lịch sử tìm kiếm và bảng ghim của QCsearch?\n\n\
+                        Chọn No nếu bạn định cài lại và muốn giữ chúng.";
+        if !kept.is_empty() && ask(question) {
+            for f in &kept {
+                std::fs::remove_file(f)?;
+            }
+            if let Some(folder) = file.parent() {
+                // Thư mục còn thứ khác thì để nguyên.
+                _ = std::fs::remove_dir(folder);
+            }
         }
     }
     dialog("Đã gỡ QCsearch. Vài file còn lại sẽ tự mất khi khởi động lại máy.", MB_ICONINFORMATION);

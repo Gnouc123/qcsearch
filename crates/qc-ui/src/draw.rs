@@ -13,6 +13,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, GetClie
 use crate::content::needle::Snippet;
 use crate::format::{date, size, split_path};
 use crate::history::Past;
+pub use crate::home::scale;
+use crate::home::{Layout, ROW};
 use crate::shapes::{Area, Picture};
 use crate::view::{Line, ROWS, Scope, Symbol};
 
@@ -22,8 +24,7 @@ pub const INPUT: i32 = 60;
 /// Hàng nút chọn mục, ngay dưới ô nhập.
 const CHIPS: i32 = 38;
 /// Phần trên cùng, luôn có.
-const HEAD: i32 = INPUT + CHIPS;
-pub const ROW: i32 = 48;
+pub const HEAD: i32 = INPUT + CHIPS;
 pub const FOOTER: i32 = 28;
 pub const EDIT_LEFT: i32 = 54;
 pub const EDIT_HEIGHT: i32 = 30;
@@ -42,15 +43,13 @@ pub fn height(rows: usize) -> i32 {
     HEAD + rows.min(ROWS) as i32 * ROW + FOOTER
 }
 
-pub fn scale(n: i32, dpi: u32) -> i32 {
-    (n * dpi as i32 + 48) / 96
-}
-
 /// Thứ nằm dưới con trỏ chuột.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spot {
     /// Dòng thứ mấy; có thể lớn hơn số dòng đang có.
     Row(usize),
+    /// Tên của nhóm ghim thứ mấy.
+    Group(usize),
     Scope(Scope),
     Filter,
     Menu,
@@ -301,7 +300,27 @@ pub struct Row<'a> {
     pub selected: bool,
 }
 
+pub struct Tile<'a> {
+    pub name: &'a str,
+    pub icon: Option<HICON>,
+    /// Ứng dụng không còn trong máy.
+    pub missing: bool,
+}
+
+/// Bảng ghim. Các dòng mở gần đây nằm trong [`Frame::rows`].
+pub struct Home<'a> {
+    pub layout: Layout,
+    pub offset: i32,
+    /// Chiều cao phần nhìn thấy, ở 96 DPI.
+    pub room: i32,
+    pub titles: Vec<&'a str>,
+    pub tiles: Vec<Tile<'a>>,
+    /// Ô đang chọn.
+    pub selected: Option<usize>,
+}
+
 pub struct Frame<'a> {
+    pub home: Option<Home<'a>>,
     pub rows: Vec<Row<'a>>,
     pub footer: String,
     pub utc_offset: i32,
@@ -385,16 +404,80 @@ impl Canvas<'_> {
             }
         }
         if let Some(i) = frame.rows.iter().position(|r| r.selected) {
-            let top = px(HEAD) + i as i32 * px(ROW);
+            let top = self.row_top(frame, i);
             let inner = Area { left: px(8), top: top + px(1), right: client.right - px(8), bottom: top + px(ROW - 1) };
             p.cover(inner, px(8), color, alpha);
         }
-        if !frame.rows.is_empty() {
+        if let Some(h) = &frame.home
+            && let Some(tile) = h.selected.and_then(|i| h.layout.tiles.get(i))
+        {
+            let r = self.on_home(h, tile);
+            let (top, bottom) = ((r.top + px(1)).max(px(HEAD)), (r.bottom - px(1)).min(px(HEAD + h.room)));
+            if top < bottom {
+                p.cover(Area { left: r.left + px(1), top, right: r.right - px(1), bottom }, px(8), color, alpha);
+            }
+        }
+        if !frame.rows.is_empty() || frame.home.is_some() {
             let line = Area { left: px(MARGIN), top: px(HEAD) - px(5), right: client.right - px(MARGIN), bottom: 0 };
             p.cover(Area { bottom: line.top + 1, ..line }, 0, colors.line.0, colors.line.1 / 2);
         }
         p.outline(px(CORNER), colors.rim.0, colors.rim.1);
         p
+    }
+
+    /// Mép trên của dòng thứ `i`.
+    fn row_top(&self, frame: &Frame, i: usize) -> i32 {
+        match &frame.home {
+            Some(h) => self.on_home(h, &h.layout.recents[i]).top,
+            None => self.look.px(HEAD) + i as i32 * self.look.px(ROW),
+        }
+    }
+
+    /// Chỗ trên cửa sổ của một phần bảng ghim.
+    fn on_home(&self, h: &Home, a: &Area) -> RECT {
+        let px = |n| self.look.px(n);
+        let y = |n| px(HEAD) + px(n - h.offset);
+        RECT { left: px(a.left), top: y(a.top), right: px(a.right), bottom: y(a.bottom) }
+    }
+
+    fn home(&self, h: &Home) {
+        let (look, colors) = (self.look, &self.look.colors);
+        let px = |n| look.px(n);
+        let title = |a: &Area, text: &str| {
+            let r = self.on_home(h, a);
+            let r = RECT { left: px(MARGIN), right: r.right - px(MARGIN), ..r };
+            self.text(&utf16(text), r, &look.small, colors.dim, DT_LEFT | DT_END_ELLIPSIS);
+        };
+        for (a, name) in h.layout.titles.iter().zip(&h.titles) {
+            title(a, name);
+        }
+        if let Some(a) = &h.layout.recent_title {
+            title(a, "Mở gần đây");
+        }
+        for (a, tile) in h.layout.tiles.iter().zip(&h.tiles) {
+            let r = self.on_home(h, a);
+            if r.bottom <= px(HEAD) || r.top >= px(HEAD + h.room) {
+                continue;
+            }
+            let side = px(ICON);
+            let (x, y) = ((r.left + r.right - side) / 2, r.top + px(9));
+            match tile.icon {
+                // SAFETY: icon còn nằm trong bộ nhớ đệm suốt lời gọi.
+                Some(icon) if !tile.missing => unsafe {
+                    DrawIconEx(self.dc, x, y, icon, side, side, 0, null_mut(), DI_NORMAL);
+                },
+                // Vòng tròn có dấu hỏi.
+                _ if tile.missing => {
+                    let area = RECT { left: x, top: y, right: x + side, bottom: y + side };
+                    self.text(&[0xE9CE], area, &look.symbol, colors.dim, DT_CENTER);
+                }
+                _ => {}
+            }
+            let below =
+                RECT { left: r.left + px(4), top: y + side + px(3), right: r.right - px(4), bottom: r.bottom - px(6) };
+            let color = if tile.missing { colors.dim } else { colors.text };
+            self.text(&utf16(tile.name), below, &look.small, color, DT_CENTER | DT_END_ELLIPSIS);
+        }
     }
 
     fn text(&self, text: &[u16], mut area: RECT, font: &Font, color: COLORREF, style: DRAW_TEXT_FORMAT) {
@@ -422,8 +505,16 @@ impl Canvas<'_> {
             let color = if *scope == frame.scope { colors.text } else { colors.dim };
             self.text(&utf16(scope.name()), area, &look.small, color, DT_CENTER);
         }
+        if let Some(h) = &frame.home {
+            // Bảng dài hơn chỗ trống không được vẽ lên các nút và dòng chữ dưới cùng.
+            // SAFETY: DC còn sống.
+            unsafe { IntersectClipRect(self.dc, 0, px(HEAD), client.right, px(HEAD + h.room)) };
+            self.home(h);
+            // SAFETY: như trên; vùng rỗng nghĩa là bỏ giới hạn.
+            unsafe { SelectClipRgn(self.dc, null_mut()) };
+        }
         for (i, row) in frame.rows.iter().enumerate() {
-            let top = px(HEAD) + i as i32 * px(ROW);
+            let top = self.row_top(frame, i);
             self.row(RECT { top, bottom: top + px(ROW), ..client }, row, frame.utc_offset);
         }
         let foot =

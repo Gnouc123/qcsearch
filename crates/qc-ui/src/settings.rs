@@ -20,6 +20,7 @@ use windows_sys::core::GUID;
 
 use crate::com::take_text;
 use crate::hotkey::{Hotkey, Keys};
+use crate::start_button::Way;
 use crate::web::Engine;
 
 const KEY: &str = r"Software\QCsearch";
@@ -35,6 +36,9 @@ const INSIDE: &str = "SearchInsideAll";
 const PICTURES: &str = "ReadPictures";
 const WIN: &str = "WinKey";
 const WIN_S: &str = "WinS";
+const START_BUTTON: &str = "StartButton";
+/// Không có trong cửa sổ Cài đặt: 0 là ô đè, 1 là nghe chuột.
+const START_BUTTON_WAY: &str = "StartButtonWay";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const NAME: &str = "QCsearch";
 
@@ -71,6 +75,11 @@ pub fn is_dark() -> bool {
     read_number(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0)
 }
 
+/// Taskbar sáng hay tối; chọn riêng được với giao diện của ứng dụng.
+pub(crate) fn taskbar_is_light() -> bool {
+    read_number(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme") == Some(1)
+}
+
 /// Dấu thập phân đang chọn trong Windows, để số được chép dán đúng vào Excel.
 pub fn decimal_mark() -> char {
     let mut text = [0u16; 4];
@@ -98,10 +107,13 @@ pub struct Choices {
     pub inside: bool,
     /// Nhận dạng chữ trong ảnh và PDF quét.
     pub pictures: bool,
-    /// Phím Win bấm riêng mở QCsearch thay cho menu Start.
+    /// Phím Win bấm riêng mở menu Start của QCsearch.
     pub win: bool,
     /// Win+S mở QCsearch thay cho ô tìm kiếm của Windows.
     pub win_s: bool,
+    /// Nút Start mở menu của QCsearch.
+    pub start_button: bool,
+    pub start_way: Way,
 }
 
 impl Choices {
@@ -124,6 +136,8 @@ impl Default for Choices {
             pictures: true,
             win: true,
             win_s: true,
+            start_button: true,
+            start_way: Way::default(),
         }
     }
 }
@@ -143,6 +157,8 @@ pub fn load() -> Choices {
         pictures: number(PICTURES).map_or(or.pictures, |n| n != 0),
         win: number(WIN).map_or(or.win, |n| n != 0),
         win_s: number(WIN_S).map_or(or.win_s, |n| n != 0),
+        start_button: number(START_BUTTON).map_or(or.start_button, |n| n != 0),
+        start_way: number(START_BUTTON_WAY).and_then(Way::from_u32).unwrap_or(or.start_way),
     }
 }
 
@@ -157,6 +173,7 @@ pub fn save(c: &Choices) -> io::Result<()> {
     write_number(PICTURES, u32::from(c.pictures))?;
     write_number(WIN, u32::from(c.win))?;
     write_number(WIN_S, u32::from(c.win_s))?;
+    write_number(START_BUTTON, u32::from(c.start_button))?;
     if c.startup == starts_with_windows() {
         return Ok(());
     }
@@ -242,6 +259,11 @@ pub fn usual_folders() -> Vec<String> {
 
 pub fn history_file() -> Option<PathBuf> {
     Some(known_folder(&FOLDERID_LocalAppData)?.join(NAME).join("history.txt"))
+}
+
+/// Bảng ghim nằm cạnh file lịch sử.
+pub fn pin_file(history: &Path) -> PathBuf {
+    history.with_file_name("ghim.txt")
 }
 
 /// Nơi giữ chữ đã nhận dạng từ ảnh.
