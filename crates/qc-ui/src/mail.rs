@@ -32,6 +32,8 @@ pub enum Event {
     /// Danh sách ứng dụng mới.
     Apps(Vec<App>),
     Icon(IconKey, Option<Icon>),
+    /// Không ghi được bảng ghim.
+    PinsNotSaved(io::Error),
     /// Đã làm xong, hoặc không làm được.
     Done(Action, io::Result<()>),
 }

@@ -1,5 +1,14 @@
 # Nhật ký thay đổi
 
+## 1.5.0 (chưa phát hành)
+
+- Menu Start mới: bấm phím Windows hoặc nút Start thì QCsearch hiện sát nút Start, có bảng ghim xếp theo nhóm, bên dưới là các mục mở gần đây. Gõ là tìm ngay; xóa hết chữ thì bảng ghim trở lại.
+- Ghim: bấm chuột phải vào một kết quả, chọn "Ghim vào menu Start". Bấm chuột phải vào ô ghim để chuyển nhóm, đổi thứ tự, bỏ ghim; bấm chuột phải vào tên nhóm để đổi tên hoặc xóa.
+- Win+Space và Win+S vẫn mở cửa sổ tìm như bản 1.4.0.
+- Menu Start của Windows: bấm Ctrl+Esc, hoặc bấm nút bánh răng rồi chọn "Mở menu Start của Windows". Tắt riêng được phím Windows và nút Start trong Cài đặt.
+- Khi QCsearch treo quá 1 giây, phím Windows và nút Start tự trở về của Windows. Phím mở được nghe lại sau khi máy ngủ dậy hoặc mở khóa.
+- Nút Start chưa được thử trên Windows thật, mới thử với taskbar giả. Nếu bấm nút mà không đúng, tắt "Nút Start mở menu Start của QCsearch" trong Cài đặt.
+
 ## 1.4.0 (27/12/2026)
 
 - Chưa gõ gì thì hiện tối đa 8 file, thư mục, ứng dụng mở gần đây nhất từ QCsearch; ở mục Ứng dụng thì chỉ hiện ứng dụng. Chọn một dòng rồi bấm Delete để xóa dòng đó. Tắt được trong Cài đặt, và cũng không hiện khi tắt "Ghi lịch sử". File mở từ nơi khác (File Explorer, Word...) không có trong danh sách này.

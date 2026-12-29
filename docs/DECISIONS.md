@@ -177,3 +177,13 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Toàn màn hình** nhận ra bằng cách xem cửa sổ đang dùng và các cửa sổ nằm trên taskbar có che hết màn hình không. Chỉ xem lúc đổi cửa sổ thì không đủ, vì video phóng to bằng F11 không đổi cửa sổ; nên nhận thêm tin `ABN_FULLSCREENAPP`.
 - **Taskbar tự ẩn** thì ẩn ô: đè lên vạch còn lại ở mép là taskbar không hiện ra được nữa.
 - Chỉ thử được trên Wine với taskbar giả. Wine 9 không báo khi taskbar đổi chỗ hay đổi thứ tự nên bài thử tự báo thay; Windows thật có báo hay không phải xem ở máy của người dùng.
+
+## Menu Start (1.5.0)
+
+- **Hai cửa, một cửa sổ.** Win+Space, Win+S mở cửa tìm, giữ nguyên bản 1.4.0. Phím Windows và nút Start mở menu Start: cùng cửa sổ, cùng mã tìm, chỉ khác chỗ đứng, chiều cao cố định và bảng ghim khi chưa gõ.
+- **Không đụng Explorer:** không nạp DLL, không đổi file hay registry của Windows. Nút Start được bắt từ bên ngoài, tắt là trở về ngay.
+- **Hai cách bắt nút Start đều có sẵn.** Mặc định là ô đè. Đổi sang nghe chuột: đặt `StartButtonWay` = 1 (DWORD) trong `HKCU\Software\QCsearch` rồi mở lại QCsearch. Không đưa vào Cài đặt vì người dùng không cần biết; chọn theo kết quả của `thu-nut-start.exe`.
+- **Bắt trên luồng riêng.** Cú bấm chưa được trả lời sau 1 giây thì ẩn ô đè và thả phím Windows.
+- **File ghim** có dòng `het` ở cuối (thêm so với kế hoạch) để nhận ra file bị cắt giữa chừng. File hỏng được cất thành `ghim-hong.txt`, không bị ghi đè. Loại `thu-muc` cũng là thêm mới, để thư mục đã ghim có đúng icon.
+- **Mục đã ghim không nêu lại** ở phần mở gần đây của menu Start.
+- Chưa thử trên Windows thật: nút Start, chuột phải (Win+X), hai màn hình, Explorer khởi động lại, ngủ dậy và mở khóa.

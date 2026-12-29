@@ -14,6 +14,8 @@ use crate::content::needle::{Needle, Snippet};
 use crate::content::scan::{MAX_FOUND, Progress, Skipped};
 use crate::format::count;
 use crate::history::{History, Item, Past};
+use crate::home::{self, Arrow, Layout, Place};
+use crate::pins::{Pin, Pins};
 use crate::web::Engine;
 
 /// Số dòng nhìn thấy cùng lúc.
@@ -42,6 +44,16 @@ pub enum Action {
     Copy(String),
     /// Mở địa chỉ này bằng trình duyệt mặc định.
     Browse(String),
+}
+
+/// Cửa sổ được mở bằng đường nào.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Door {
+    /// Để tìm: Win+Space, Win+S.
+    #[default]
+    Search,
+    /// Thay menu Start: phím Windows, nút Start. Khi chưa gõ thì hiện bảng ghim.
+    Start,
 }
 
 /// Mục đang chọn ở hàng nút dưới ô nhập, thay cho việc phải nhớ các từ khóa.
@@ -187,6 +199,15 @@ pub enum Line<'a> {
     Card(&'a Card),
     /// Một mục trong lịch sử.
     Past(&'a Past),
+}
+
+/// Thứ nằm ở một điểm trên bảng ghim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeSpot {
+    /// Các ô ghim được đếm trước, rồi đến các dòng.
+    Line(usize),
+    /// Tên của nhóm thứ mấy.
+    Group(usize),
 }
 
 /// Các file cần đọc cho một lượt tìm nội dung.
@@ -386,6 +407,17 @@ pub struct View {
     recent: Vec<Past>,
     /// Đã yêu cầu mở nhưng chưa biết có được không, kèm chữ đã gõ.
     opening: Vec<(Action, String, Item)>,
+    door: Door,
+    /// Số dòng nhìn thấy cùng lúc.
+    rows: usize,
+    /// Chiều cao dành cho bảng ghim, ở 96 DPI.
+    room: i32,
+    pins: Pins,
+    pins_changed: bool,
+    /// Bảng ghim đã cuộn chừng nào, ở 96 DPI.
+    offset: i32,
+    /// Đã có danh sách ứng dụng của máy.
+    knows_apps: bool,
 }
 
 impl View {
@@ -435,6 +467,13 @@ impl View {
             shows_recent: false,
             recent: Vec::new(),
             opening: Vec::new(),
+            door: Door::Search,
+            rows: ROWS,
+            room: ROWS as i32 * home::ROW,
+            pins: Pins::default(),
+            pins_changed: false,
+            offset: 0,
+            knows_apps: false,
         }
     }
 
@@ -442,6 +481,7 @@ impl View {
         &self.hits
     }
 
+    /// Danh sách dưới ô nhập, chưa kể các ô ghim đứng trước nó.
     pub fn lines(&self) -> impl Iterator<Item = Line<'_>> {
         let snippets = self.content.as_ref().map_or(&[][..], |c| &c.snippets);
         let files = self.hits.iter().enumerate().map(|(i, h)| Line::File(h, snippets.get(i)));
@@ -453,9 +493,19 @@ impl View {
         self.past_lines().iter().map(Line::Past).chain(cards).chain(apps).chain(files).chain(inside).chain(offers)
     }
 
-    /// Số dòng trong danh sách.
+    /// Dòng đang chọn; `None` nếu đang chọn một ô ghim.
+    fn line(&self) -> Option<Line<'_>> {
+        self.lines().nth(self.selected.checked_sub(self.pinned())?)
+    }
+
+    /// Số ô ghim đang hiện và số dòng trong danh sách.
     pub fn len(&self) -> usize {
-        self.past_lines().len() + self.lead() + self.hits.len() + self.found_inside() + self.offers.len()
+        self.pinned()
+            + self.past_lines().len()
+            + self.lead()
+            + self.hits.len()
+            + self.found_inside()
+            + self.offers.len()
     }
 
     /// Lịch sử đang xem, hoặc các mục mở gần đây khi chưa gõ gì.
@@ -593,6 +643,7 @@ impl View {
 
     /// Danh sách ứng dụng mới. Dòng đang chọn không đổi.
     pub fn set_apps(&mut self, apps: Vec<App>) {
+        self.knows_apps = !apps.is_empty();
         let (cards, before) = (self.cards.len(), self.found_apps.len());
         let chosen = self.selected.checked_sub(cards).and_then(|i| self.found_apps.get(i));
         let chosen = chosen.map(|i| self.apps[*i].path.clone());
@@ -645,7 +696,7 @@ impl View {
         self.renumber();
         self.find_apps();
         self.find_recent();
-        (self.selected, self.top) = (0, 0);
+        (self.selected, self.top, self.offset) = (0, 0, 0);
         self.lookup = None;
         self.meaning = None;
         self.inside = None;
@@ -914,7 +965,10 @@ impl View {
 
     /// Ứng dụng, file hoặc thư mục đang chọn.
     pub fn item(&self) -> Option<Item> {
-        match self.lines().nth(self.selected)? {
+        if self.selected < self.pinned() {
+            return self.pins.all().nth(self.selected).map(|p| p.item.clone());
+        }
+        match self.line()? {
             Line::App(a) => Some(Item { path: a.path.clone(), app: Some(a.name.clone()), is_dir: false }),
             Line::File(h, _) => Some(Item { path: h.path.clone(), app: None, is_dir: h.is_dir }),
             Line::Past(Past::Opened(item, _)) => Some(item.clone()),
@@ -1136,7 +1190,7 @@ impl View {
         if let Some(item) = self.item() {
             return self.open(item, how);
         }
-        match self.lines().nth(self.selected) {
+        match self.line() {
             Some(Line::Past(Past::Query(text))) => Action::Look(Scope::All, text.clone()),
             Some(Line::Offer(c) | Line::Card(c)) => c.action.clone(),
             _ => Action::None,
@@ -1194,7 +1248,18 @@ impl View {
     fn find_recent(&mut self) {
         let fits = matches!(self.scope, Scope::All | Scope::Apps) && self.is_blank();
         self.recent = if self.shows_recent && self.remembers && fits {
-            self.history.opened(self.scope == Scope::Apps, ROWS)
+            let at_home = self.door == Door::Start && self.scope == Scope::All;
+            let (most, pinned) = if at_home {
+                (home::recent_room(&self.pins.sizes(), self.room), self.pins.len())
+            } else {
+                (self.rows, 0)
+            };
+            let mut found = self.history.opened(self.scope == Scope::Apps, most + pinned);
+            // Mục đã ghim thì đang thấy ngay ở trên.
+            found
+                .retain(|p| !matches!(p, Past::Opened(item, _) if at_home && self.pins.position(&item.path).is_some()));
+            found.truncate(most);
+            found
         } else {
             Vec::new()
         };
@@ -1215,7 +1280,7 @@ impl View {
 
     /// Phím ↑ khi ô nhập trống và đang ở dòng đầu: xem lại lịch sử. `false` nếu phím này chỉ để di chuyển.
     pub fn recall(&mut self) -> bool {
-        if self.scope != Scope::All || !self.query.trim().is_empty() || self.past.is_some() || self.selected > 0 {
+        if self.scope != Scope::All || !self.query.trim().is_empty() || self.past.is_some() || !self.is_on_top() {
             return false;
         }
         if self.history.is_empty() {
@@ -1242,7 +1307,8 @@ impl View {
     pub fn delete(&mut self) -> bool {
         let Some(past) = &mut self.past else {
             // Phải tự chọn dòng trước: giữ Delete để xóa chữ thì không được xóa lan sang danh sách này.
-            let Some(past) = self.recent.get(self.selected).filter(|_| self.chose) else { return false };
+            let recent = self.selected.checked_sub(self.pinned()).and_then(|i| self.recent.get(i));
+            let Some(past) = recent.filter(|_| self.chose) else { return false };
             self.history.remove(past);
             self.history_changed = true;
             self.find_recent();
@@ -1268,7 +1334,13 @@ impl View {
     }
 
     fn follow_selection(&mut self) {
-        self.top = self.top.clamp((self.selected + 1).saturating_sub(ROWS), self.selected);
+        if self.is_home() {
+            if let Some(area) = self.selected_area() {
+                self.offset = home::follow(self.offset, area, self.room).max(0);
+            }
+            return;
+        }
+        self.top = self.top.clamp((self.selected + 1).saturating_sub(self.rows), self.selected);
     }
 
     pub fn step(&mut self, by: isize) {
@@ -1279,18 +1351,155 @@ impl View {
 
     pub fn scroll(&mut self, by: isize) {
         self.chose = true;
-        self.top = self.top.saturating_add_signed(by).min(self.len().saturating_sub(ROWS));
-        self.selected = self.selected.clamp(self.top, self.top + ROWS - 1).min(self.len().saturating_sub(1));
+        if self.is_home() {
+            return self.scroll_home(by);
+        }
+        self.top = self.top.saturating_add_signed(by).min(self.len().saturating_sub(self.rows));
+        self.selected = self.selected.clamp(self.top, self.top + self.rows - 1).min(self.len().saturating_sub(1));
     }
 
     /// Chuột ở dòng thứ `row` trên màn hình. `false` nếu ở đó không có kết quả.
     pub fn point(&mut self, row: usize) -> bool {
-        let inside = row < ROWS && self.top + row < self.len();
+        // Ở bảng ghim, `row` là thứ tự trong cả bảng.
+        let inside = (row < self.rows || self.is_home()) && self.top + row < self.len();
         if inside {
             self.chose = true;
             self.selected = self.top + row;
         }
         inside
+    }
+
+    // ----- Bảng ghim -----
+
+    /// Mở bằng đường nào, và có chỗ cho mấy dòng.
+    pub fn enter_by(&mut self, door: Door, rows: usize) {
+        (self.door, self.rows, self.room) = (door, rows, rows as i32 * home::ROW);
+        self.find_recent();
+    }
+
+    pub fn door(&self) -> Door {
+        self.door
+    }
+
+    /// Số dòng có chỗ để hiện.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// Đang hiện bảng ghim thay cho danh sách.
+    pub fn is_home(&self) -> bool {
+        self.door == Door::Start && self.scope == Scope::All && self.is_blank() && self.past.is_none()
+    }
+
+    pub fn pins(&self) -> &Pins {
+        &self.pins
+    }
+
+    pub fn set_pins(&mut self, pins: Pins) {
+        self.pins = pins;
+        self.find_recent();
+    }
+
+    /// Sửa bảng ghim rồi giữ nguyên lựa chọn, hoặc chọn mục mà `edit` trả về.
+    pub fn change_pins(&mut self, edit: impl FnOnce(&mut Pins) -> Option<usize>) {
+        let chosen = edit(&mut self.pins);
+        self.pins_changed = true;
+        self.find_recent();
+        if self.is_home() {
+            self.selected = chosen.unwrap_or(self.selected).min(self.len().saturating_sub(1));
+            self.scroll_home(0);
+            self.follow_selection();
+        }
+    }
+
+    /// Nội dung file ghim cần ghi, nếu có thay đổi từ lần gọi trước.
+    pub fn take_changed_pins(&mut self) -> Option<Vec<u8>> {
+        std::mem::take(&mut self.pins_changed).then(|| self.pins.encode())
+    }
+
+    /// Ứng dụng đã ghim nhưng không còn trong máy.
+    pub fn is_missing(&self, pin: &Pin) -> bool {
+        self.knows_apps && pin.item.app.is_some() && self.apps.iter().all(|a| a.path != pin.item.path)
+    }
+
+    /// Số ô ghim đang hiện.
+    fn pinned(&self) -> usize {
+        if self.is_home() { self.pins.len() } else { 0 }
+    }
+
+    pub fn layout(&self) -> Layout {
+        home::layout(&self.pins.sizes(), self.recent.len())
+    }
+
+    /// Bảng ghim đã cuộn chừng nào, ở 96 DPI.
+    pub fn offset(&self) -> i32 {
+        self.offset
+    }
+
+    fn selected_area(&self) -> Option<crate::shapes::Area> {
+        let l = self.layout();
+        l.tiles.iter().chain(&l.recents).nth(self.selected).copied()
+    }
+
+    fn scroll_home(&mut self, by: isize) {
+        let l = self.layout();
+        let most = (l.height - self.room).max(0);
+        self.offset = (self.offset + by as i32 * home::ROW).clamp(0, most);
+        let seen = |a: &crate::shapes::Area| a.top >= self.offset && a.bottom <= self.offset + self.room;
+        let mut all = l.tiles.iter().chain(&l.recents);
+        if all.clone().nth(self.selected).is_some_and(|a| !seen(a)) {
+            self.selected = all.position(seen).unwrap_or(self.selected);
+        }
+    }
+
+    /// Thứ nằm ở điểm này của bảng ghim; `y` tính từ mép trên của phần đang nhìn thấy, ở 96 DPI.
+    pub fn home_spot(&self, x: i32, y: i32) -> Option<HomeSpot> {
+        if !(0..self.room).contains(&y) {
+            return None;
+        }
+        let l = self.layout();
+        let hit = |a: &crate::shapes::Area| a.contains(x, y + self.offset);
+        let line = l.tiles.iter().chain(&l.recents).position(hit).map(HomeSpot::Line);
+        line.or_else(|| l.titles.iter().take(self.pins.groups.len()).position(hit).map(HomeSpot::Group))
+    }
+
+    fn beside(&self, arrow: Arrow) -> Option<usize> {
+        let pinned = self.pinned();
+        let from = self.selected.checked_sub(pinned).map_or(Place::Tile(self.selected), Place::Recent);
+        home::go(&self.pins.sizes(), self.recent.len(), from, arrow).map(|to| match to {
+            Place::Tile(i) => i,
+            Place::Recent(i) => pinned + i,
+        })
+    }
+
+    /// Đang ở dòng đầu, hoặc hàng đầu của bảng ghim.
+    fn is_on_top(&self) -> bool {
+        if self.is_home() { self.beside(Arrow::Up).is_none() } else { self.selected == 0 }
+    }
+
+    /// Đi trong bảng ghim. `false` nếu phím này của ô nhập hoặc của danh sách.
+    pub fn arrow(&mut self, arrow: Arrow) -> bool {
+        if !self.is_home() || !self.text.is_empty() {
+            return false;
+        }
+        if let Some(to) = self.beside(arrow) {
+            self.chose = true;
+            self.selected = to;
+            self.follow_selection();
+        }
+        true
+    }
+
+    /// Phím Page Up, Page Down.
+    pub fn page(&mut self, down: bool) {
+        if self.is_home() {
+            for _ in 0..4 {
+                self.arrow(if down { Arrow::Down } else { Arrow::Up });
+            }
+            return;
+        }
+        let rows = self.rows as isize;
+        self.step(if down { rows } else { -rows });
     }
 
     /// Hiện một thông báo cho đến khi gõ tiếp.
@@ -1311,6 +1520,17 @@ impl View {
         if self.past.is_some() {
             let off = if self.remembers { "" } else { "   (đang tắt ghi thêm)" };
             return format!("Lịch sử   Enter: mở hoặc tìm lại   Delete: xóa mục này   Esc: thoát{off}");
+        }
+        if self.is_home() && self.connected {
+            let up = if self.is_on_top() { "   ↑: lịch sử" } else { "" };
+            let delete = if self.chose && self.selected >= self.pinned() && !self.recent.is_empty() {
+                "   Delete: xóa mục này"
+            } else if self.pins.is_empty() {
+                ""
+            } else {
+                "   Chuột phải: sắp xếp, bỏ ghim"
+            };
+            return format!("Gõ để tìm   Enter: mở{delete}{up}   Ctrl+dấu phẩy: Cài đặt");
         }
         if !self.recent.is_empty() && self.connected {
             let up = if self.scope == Scope::All && self.selected == 0 { "   ↑: lịch sử" } else { "" };
@@ -1337,7 +1557,7 @@ impl View {
                 return "Enter: chép nghĩa   Dữ liệu: FVDP, OVDP (Hồ Ngọc Đức và cộng sự), GPL".into();
             }
         }
-        if !self.connected && self.lead() + self.recent.len() > 0 {
+        if !self.connected && self.pinned() + self.lead() + self.recent.len() > 0 {
             return "Dịch vụ tìm file chưa chạy nên chưa tìm được file.".into();
         }
         if !self.connected {

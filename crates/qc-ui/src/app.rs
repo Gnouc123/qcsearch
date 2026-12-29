@@ -13,10 +13,13 @@ use qc_core::protocol::{Answer, Ask, Request, Response};
 use qc_service::security::wide;
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, HDC, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, RDW_ALLCHILDREN,
-    RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, SetBkColor, SetTextColor,
+    HDC, HMONITOR, InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromPoint, RDW_ALLCHILDREN, RDW_INVALIDATE,
+    RDW_UPDATENOW, RedrawWindow, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::RemoteDesktop::{
+    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
+};
 use windows_sys::Win32::System::SystemServices::MK_LBUTTON;
 use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
 use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_SETLIMITTEXT, EM_SETSEL, EM_UNDO, WM_MOUSELEAVE};
@@ -37,17 +40,22 @@ use crate::content::texts::Texts;
 use crate::dialog::{Command, Dialog, pick_folder};
 use crate::draw::{self, EDIT_HEIGHT, EDIT_LEFT, EDIT_RIGHT, Frame, INPUT, Look, Row, Spot, WIDTH, scale};
 use crate::history::{self, Item, Past, Saver};
+use crate::home::{Arrow, ROW};
 use crate::hook;
-use crate::hotkey::Keys;
+use crate::hotkey::{Keys, START_ID};
 use crate::icon::IconKey;
 use crate::icon_loader::{self, Icon};
 use crate::link::Link;
 use crate::lru::Lru;
 use crate::mail::{Event, Mailbox, WM_MAIL};
+use crate::pins::{self, FIRST_GROUP, Pin};
+use crate::place::{menu_corner, search_corner};
 use crate::settings::Choices;
-use crate::view::{Action, How, Line, ROWS, Scope, View, can_be_admin};
+use crate::shapes::Area;
+use crate::start_button::{self, Catcher, Way};
+use crate::view::{Action, Door, HomeSpot, How, Line, ROWS, Scope, View, can_be_admin};
 use crate::web::Engine;
-use crate::{clipboard, lookup, settings, setup, start_menu};
+use crate::{clipboard, lookup, prompt, settings, setup, start_menu, taskbar};
 
 /// Tên tin nhắn để tiến trình khác yêu cầu QCsearch hiện cửa sổ hoặc thoát.
 pub const SHOW: &str = "QCsearch.Show";
@@ -82,8 +90,22 @@ const MENU_CLEAR: usize = 6;
 const MENU_ADMIN: usize = 7;
 const MENU_REVEAL: usize = 8;
 const MENU_COPY: usize = 9;
+const MENU_WINDOWS_START: usize = 10;
+const MENU_PIN: usize = 11;
+const MENU_NEW_GROUP: usize = 12;
+const MENU_UNPIN: usize = 13;
+const MENU_FORWARD: usize = 14;
+const MENU_BACK: usize = 15;
+const MENU_RENAME: usize = 16;
+const MENU_DELETE: usize = 17;
 /// Mục đầu tiên của [`FILTERS`].
 const MENU_FILTERS: usize = 100;
+/// Nhóm ghim đầu tiên.
+const MENU_GROUPS: usize = 1000;
+
+/// Máy vừa ngủ dậy, và vừa mở khóa màn hình.
+const RESUMED: usize = PBT_APMRESUMEAUTOMATIC as usize;
+const UNLOCKED: usize = WTS_SESSION_UNLOCK as usize;
 
 /// Menu của nút lọc: tên nhóm, rồi tên và bộ lọc của từng mục.
 type Group = (&'static str, &'static [(&'static str, &'static str)]);
@@ -165,6 +187,9 @@ struct Reading {
 struct Icons {
     /// `None`: Windows không có icon cho mục này.
     known: Lru<IconKey, Option<Icon>>,
+    /// Icon của các mục đã ghim, giữ riêng để danh sách kết quả dài không đẩy chúng ra.
+    pinned: Vec<(IconKey, Option<Icon>)>,
+    pins: Vec<IconKey>,
     wanted: Vec<IconKey>,
     ask: mpsc::Sender<IconKey>,
 }
@@ -172,6 +197,9 @@ struct Icons {
 impl Icons {
     /// Icon đã có, hoặc icon chung trong lúc chờ.
     fn get(&mut self, key: IconKey) -> Option<HICON> {
+        if let Some((_, Some(icon))) = self.pinned.iter().find(|(k, _)| *k == key) {
+            return Some(icon.raw());
+        }
         if let Some(icon) = self.known.get(&key) {
             if let Some(icon) = icon {
                 return Some(icon.raw());
@@ -181,6 +209,28 @@ impl Icons {
             self.wanted.push(key);
         }
         self.known.get(&IconKey::Type(String::new()))?.as_ref().map(Icon::raw)
+    }
+
+    /// Các icon cần giữ lâu dài. Lấy trước những icon chưa có, ở luồng nền.
+    fn pin(&mut self, keys: Vec<IconKey>) {
+        self.pinned.retain(|(k, _)| keys.contains(k));
+        for key in &keys {
+            if self.pinned.iter().all(|(k, _)| k != key) && !self.wanted.contains(key) {
+                _ = self.ask.send(key.clone());
+                self.wanted.push(key.clone());
+            }
+        }
+        self.pins = keys;
+    }
+
+    fn put(&mut self, key: IconKey, icon: Option<Icon>) {
+        self.wanted.retain(|k| *k != key);
+        if self.pins.contains(&key) {
+            self.pinned.retain(|(k, _)| *k != key);
+            self.pinned.push((key, icon));
+        } else {
+            self.known.put(key, icon);
+        }
     }
 }
 
@@ -203,6 +253,10 @@ struct App {
     act: Act,
     /// Hủy cùng `App` khi thoát, lúc đó chờ ghi xong.
     saver: Option<Saver>,
+    pin_saver: Option<Saver>,
+    /// Lời báo về file ghim, hiện ở lần mở menu Start kế tiếp.
+    pin_problem: Cell<Option<&'static str>>,
+    start_button: RefCell<Option<Catcher>>,
     choices: Cell<Choices>,
     save: Save,
     dialog: Dialog,
@@ -255,6 +309,21 @@ pub fn run(options: Options) -> io::Result<()> {
     if let Some(path) = &options.history {
         view.set_history(history::load(path));
     }
+    let pin_file = options.history.as_deref().map(settings::pin_file);
+    let mut pin_problem = None;
+    if let Some(path) = &pin_file {
+        let (pins, problem) = pins::load(path);
+        view.set_pins(pins);
+        pin_problem = problem;
+    }
+    let pin_saver = pin_file.map(|path| {
+        let mail = Arc::clone(&mail);
+        Saver::with(path, move |path, data| {
+            if let Err(e) = pins::write_patiently(path, data) {
+                mail.post(Event::PinsNotSaved(e));
+            }
+        })
+    });
     let message = |name: &str| {
         // SAFETY: tên kết thúc bằng 0.
         unsafe { RegisterWindowMessageW(wide(name).as_ptr()) }
@@ -272,7 +341,13 @@ pub fn run(options: Options) -> io::Result<()> {
         },
         view: RefCell::new(view),
         look: RefCell::new(Look::new(96, settings::is_dark())),
-        icons: RefCell::new(Icons { known: Lru::new(ICONS), wanted: Vec::new(), ask }),
+        icons: RefCell::new(Icons {
+            known: Lru::new(ICONS),
+            pinned: Vec::new(),
+            pins: Vec::new(),
+            wanted: Vec::new(),
+            ask,
+        }),
         link: Link::new(options.pipe, Arc::clone(&mail)),
         lookup: lookup::start(options.dictionary, Arc::clone(&mail)),
         suggest: options.suggest,
@@ -282,6 +357,9 @@ pub fn run(options: Options) -> io::Result<()> {
         reading,
         act: options.act,
         saver: options.history.map(Saver::new),
+        pin_saver,
+        pin_problem: Cell::new(pin_problem),
+        start_button: RefCell::new(None),
         choices: Cell::new(options.choices),
         save: options.save,
         dialog: Dialog::default(),
@@ -400,6 +478,18 @@ fn use_choices(view: &mut View, c: &Choices) {
     view.read_pictures(c.pictures);
 }
 
+/// Nút Start để đặt menu: `button` nếu còn, không thì nút trên màn hình này, không nữa thì trên màn hình chính.
+fn start_button_on(monitor: HMONITOR, button: HWND) -> Option<HWND> {
+    let all = taskbar::start_buttons();
+    let on = |b: &&HWND| taskbar::monitor_of(taskbar::taskbar_of(**b)) == monitor;
+    all.iter().find(|b| **b == button).or_else(|| all.iter().find(on)).or(all.first()).copied()
+}
+
+fn tile<'a>(pin: &'a Pin, view: &View, icons: &mut Icons) -> draw::Tile<'a> {
+    let icon = icons.get(IconKey::of_path(&pin.item.path, pin.item.is_dir));
+    draw::Tile { name: &pin.name, icon, missing: view.is_missing(pin) }
+}
+
 /// Các phím đang giữ cho biết muốn mở kiểu nào.
 fn how() -> How {
     match (is_down(VK_CONTROL), is_down(VK_SHIFT)) {
@@ -428,8 +518,13 @@ impl App {
         let taken = self.choices.get().keys().register(self.window).is_err();
         // Phím mở không dùng được thì biểu tượng là đường vào duy nhất còn lại.
         self.set_tray(self.choices.get().tray || taken);
+        // Không bắt được nút Start thì nút vẫn mở menu của Windows, không cần làm phiền.
+        _ = self.watch_start_button();
+        self.load_pin_icons();
+        // SAFETY: cửa sổ còn sống cùng `self`. Để biết lúc mở khóa màn hình.
+        unsafe { WTSRegisterSessionNotification(self.window, NOTIFY_FOR_THIS_SESSION) };
         if show || taken {
-            self.show(true);
+            self.show(true, Door::Search, null_mut());
         }
         if taken {
             let name = self.choices.get().hotkey.name();
@@ -447,12 +542,39 @@ impl App {
         unsafe { IsWindowVisible(self.window) != 0 }
     }
 
-    /// Hiện ở màn hình đang có con trỏ. `fresh`: xóa chữ của lần trước.
-    fn show(&self, fresh: bool) {
+    /// Hiện lại như trước khi bị ẩn, giữ nguyên chữ.
+    fn show_again(&self) {
+        let door = self.view.borrow().door();
+        self.show(false, door, null_mut());
+    }
+
+    /// Cửa sổ tìm hiện giữa màn hình đang có con trỏ; menu Start hiện sát `button`, hoặc nút Start của
+    /// màn hình đó nếu `button` rỗng. `fresh`: xóa chữ của lần trước.
+    fn show(&self, fresh: bool, door: Door, button: HWND) {
+        let at = cursor();
+        // SAFETY: không nhận con trỏ.
+        let mut monitor = unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) };
+        let button = if door == Door::Start { start_button_on(monitor, button) } else { None };
+        if let Some(b) = button {
+            monitor = taskbar::monitor_of(taskbar::taskbar_of(b));
+        }
+        let (mut dpi, mut same) = (96, 0);
+        // SAFETY: các biến là nơi nhận.
+        unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
+        let (screen, work) = taskbar::monitor_areas(monitor);
+        let width = scale(WIDTH, dpi).min(work.width());
+        // Menu Start luôn cao bằng nhau để ô nhập không nhảy, chỉ bớt dòng khi màn hình thấp.
+        let room = (work.height() * 96 / dpi as i32 - draw::height(0)) / ROW;
+        let rows = if door == Door::Start { room.clamp(1, ROWS as i32) as usize } else { ROWS };
+        self.view.borrow_mut().enter_by(door, rows);
         if fresh {
             // SAFETY: chuỗi rỗng kết thúc bằng 0.
             unsafe { SetWindowTextW(self.edit, wide("").as_ptr()) };
             self.look(Scope::All, "");
+            let problem = if door == Door::Start { self.pin_problem.take() } else { None };
+            if let Some(problem) = problem {
+                self.view.borrow_mut().notice(problem.into());
+            }
         }
         self.view.borrow_mut().forget_drives();
         self.view.borrow_mut().set_decimal(settings::decimal_mark());
@@ -461,22 +583,17 @@ impl App {
         if !self.view.borrow().is_connected() {
             self.link.connect();
         }
-        let at = cursor();
         self.mouse.set((at.x, at.y));
-        let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let (mut dpi, mut same) = (96, 0);
-        // SAFETY: các biến là nơi nhận, `monitor` khai đúng cỡ.
-        unsafe {
-            let handle = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
-            GetMonitorInfoW(handle, &mut monitor);
-            GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
-        }
-        let work = monitor.rcWork;
-        let width = scale(WIDTH, dpi).min(work.right - work.left);
-        let tallest = scale(draw::height(ROWS), dpi);
-        let x = work.left + (work.right - work.left - width) / 2;
-        let y = (work.top + (work.bottom - work.top) / 4).min(work.bottom - tallest).max(work.top);
-        let height = scale(draw::height(self.view.borrow().len()), dpi);
+        let height = scale(self.wanted_height(), dpi);
+        let (x, y) = match door {
+            Door::Search => search_corner(&work, width, scale(draw::height(ROWS), dpi)),
+            Door::Start => {
+                // Không thấy nút Start thì đứng ở góc dưới bên trái, trên chỗ của taskbar.
+                let corner = Area::new(work.left, work.bottom, work.right, work.bottom);
+                let bar = button.map_or(corner, |b| taskbar::area_of(taskbar::taskbar_of(b)));
+                menu_corner(&button.map_or(corner, taskbar::area_of), &bar, &screen, width, height)
+            }
+        };
         // Tạo lại font và đo chữ tốn vài ms nên chỉ làm khi đổi màn hình hoặc đổi sáng tối.
         let styled = {
             let look = self.look.borrow();
@@ -521,8 +638,38 @@ impl App {
         self.hot.set(None);
     }
 
-    fn toggle(&self) {
-        if self.is_visible() { self.hide() } else { self.show(true) }
+    /// Mở bằng `door`, hoặc ẩn nếu đang mở bằng chính nó.
+    fn toggle(&self, door: Door, button: HWND) {
+        if self.is_visible() && self.view.borrow().door() == door {
+            self.hide();
+        } else {
+            self.show(true, door, button);
+        }
+    }
+
+    /// Ở 96 DPI.
+    fn wanted_height(&self) -> i32 {
+        let v = self.view.borrow();
+        draw::height(if v.door() == Door::Start { v.rows() } else { v.len() })
+    }
+
+    /// Bắt đầu hoặc thôi bắt nút Start, theo lựa chọn hiện tại.
+    fn watch_start_button(&self) -> io::Result<()> {
+        // Phải thôi hẳn cách cũ rồi mới bắt đầu cách mới.
+        drop(self.start_button.take());
+        let c = self.choices.get();
+        if c.start_button {
+            self.start_button.replace(Some(Catcher::start(self.window, c.start_way)?));
+        }
+        Ok(())
+    }
+
+    /// Windows có thể đã bỏ việc nghe phím và chuột mà không báo.
+    fn listen_again(&self) {
+        hook::restart();
+        if self.choices.get().start_way == Way::Mouse {
+            _ = self.watch_start_button();
+        }
     }
 
     /// Tạo lại font và màu cho `dpi`, đặt lại ô nhập.
@@ -558,15 +705,15 @@ impl App {
             return;
         }
         let dpi = self.look.borrow().dpi;
-        let (rows, retry) = {
+        let retry = {
             let v = self.view.borrow();
-            (v.len(), !v.is_connected() || v.needs_refresh())
+            !v.is_connected() || v.needs_refresh()
         };
         let mut r = RECT::default();
         // SAFETY: cửa sổ còn sống cùng `self`; `r` là nơi nhận.
         unsafe {
             GetWindowRect(self.window, &mut r);
-            let height = scale(draw::height(rows), dpi);
+            let height = scale(self.wanted_height(), dpi);
             if height != r.bottom - r.top {
                 let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
                 self.look.borrow().shape(self.window, r.right - r.left, height);
@@ -585,17 +732,31 @@ impl App {
     fn paint(&self) {
         let view = self.view.borrow();
         let mut icons = self.icons.borrow_mut();
-        let rows = view.lines().enumerate().skip(view.top()).take(ROWS).map(|(i, line)| {
+        let home = view.is_home().then(|| draw::Home {
+            layout: view.layout(),
+            offset: view.offset(),
+            room: view.rows() as i32 * ROW,
+            titles: match &view.pins().groups[..] {
+                [] => vec!["Chưa ghim gì. Tìm ứng dụng hoặc file, bấm chuột phải vào nó, chọn Ghim vào menu Start."],
+                groups => groups.iter().map(|g| g.name.as_str()).collect(),
+            },
+            tiles: view.pins().all().map(|p| tile(p, &view, &mut icons)).collect(),
+            selected: Some(view.selected()),
+        });
+        // Các ô ghim được đếm trước các dòng.
+        let first = home.as_ref().map_or(0, |h| h.tiles.len());
+        let rows = view.lines().enumerate().skip(view.top()).take(view.rows()).map(|(i, line)| {
             let key = match &line {
                 Line::App(a) => Some(IconKey::of_path(&a.path, false)),
                 Line::File(hit, _) => Some(IconKey::of(hit)),
                 Line::Past(Past::Opened(item, _)) => Some(IconKey::of_path(&item.path, item.is_dir)),
                 Line::Past(Past::Query(_)) | Line::Offer(_) | Line::Card(_) => None,
             };
-            Row { icon: key.and_then(|k| icons.get(k)), line, selected: i == view.selected() }
+            Row { icon: key.and_then(|k| icons.get(k)), line, selected: first + i == view.selected() }
         });
         let frame = Frame {
             rows: rows.collect(),
+            home,
             footer: view.footer(),
             utc_offset: view.utc_offset(),
             scope: view.scope(),
@@ -713,6 +874,22 @@ impl App {
         }
     }
 
+    /// Sửa bảng ghim, ghi lại và vẽ lại.
+    fn change_pins(&self, edit: impl FnOnce(&mut pins::Pins) -> Option<usize>) {
+        self.view.borrow_mut().change_pins(edit);
+        let changed = self.view.borrow_mut().take_changed_pins();
+        if let (Some(data), Some(saver)) = (changed, &self.pin_saver) {
+            saver.save(data);
+        }
+        self.load_pin_icons();
+        self.update();
+    }
+
+    fn load_pin_icons(&self) {
+        let view = self.view.borrow();
+        self.icons.borrow_mut().pin(view.pins().all().map(|p| IconKey::of_path(&p.item.path, p.item.is_dir)).collect());
+    }
+
     fn read_mail(&self) {
         for event in self.mail.take() {
             if let Event::Done(action, result) = &event {
@@ -755,13 +932,11 @@ impl App {
                     self.read_files();
                 }
                 Event::Icon(key, icon) => {
-                    let mut icons = self.icons.borrow_mut();
-                    icons.wanted.retain(|k| *k != key);
-                    icons.known.put(key, icon);
+                    self.icons.borrow_mut().put(key, icon);
                 }
                 Event::Done(Action::StartService, Ok(())) => {
                     self.link.connect();
-                    self.show(false);
+                    self.show_again();
                 }
                 Event::Done(_, Ok(())) => {}
                 Event::Done(action, Err(e)) => {
@@ -771,7 +946,10 @@ impl App {
                         "Không mở được"
                     };
                     self.view.borrow_mut().notice(format!("{what}: {e}"));
-                    self.show(false);
+                    self.show_again();
+                }
+                Event::PinsNotSaved(e) => {
+                    self.view.borrow_mut().notice(format!("Chưa ghi lại được bảng ghim: {e}"));
                 }
             }
         }
@@ -876,6 +1054,13 @@ impl App {
             self.open_settings();
             return true;
         }
+        // Chỉ khi chưa gõ gì; có chữ thì hai phím này để đi trong ô nhập.
+        let sideways = [VK_LEFT, VK_RIGHT].contains(&key) && how() == How::Open && !is_down(VK_SHIFT);
+        if sideways && self.input_text().is_empty() && self.view.borrow().is_home() {
+            self.view.borrow_mut().arrow(if key == VK_LEFT { Arrow::Left } else { Arrow::Right });
+            self.update();
+            return true;
+        }
         let known = [VK_RETURN, VK_ESCAPE, VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT, VK_DELETE, VK_TAB];
         if !known.contains(&key) {
             return false;
@@ -884,12 +1069,17 @@ impl App {
         if self.dirty.get() {
             self.read_text();
         }
-        let step = |by| self.view.borrow_mut().step(by);
+        let go = |arrow, by| {
+            let mut v = self.view.borrow_mut();
+            if !v.arrow(arrow) {
+                v.step(by);
+            }
+        };
         match key {
             VK_UP => {
                 let recalled = self.view.borrow_mut().recall();
                 if !recalled {
-                    step(-1);
+                    go(Arrow::Up, -1);
                 }
             }
             VK_DELETE => {
@@ -902,9 +1092,9 @@ impl App {
                 let next = self.view.borrow().next_scope(if is_down(VK_SHIFT) { -1 } else { 1 });
                 self.look(next, &self.input_text());
             }
-            VK_DOWN => step(1),
-            VK_PRIOR => step(-(ROWS as isize)),
-            VK_NEXT => step(ROWS as isize),
+            VK_DOWN => go(Arrow::Down, 1),
+            VK_PRIOR => self.view.borrow_mut().page(false),
+            VK_NEXT => self.view.borrow_mut().page(true),
             VK_RETURN => {
                 let action = self.view.borrow_mut().enter(how());
                 return {
@@ -939,7 +1129,17 @@ impl App {
         let mut r = RECT::default();
         // SAFETY: cửa sổ còn sống cùng `self`; `r` là nơi nhận.
         unsafe { GetClientRect(self.window, &mut r) };
-        self.look.borrow().spot(x, y, r.right)
+        let look = self.look.borrow();
+        let view = self.view.borrow();
+        let top = scale(draw::HEAD, look.dpi);
+        if view.is_home() && y >= top {
+            let plain = |n: i32| n * 96 / look.dpi as i32;
+            return view.home_spot(plain(x), plain(y - top)).map(|s| match s {
+                HomeSpot::Line(i) => Spot::Row(i),
+                HomeSpot::Group(i) => Spot::Group(i),
+            });
+        }
+        look.spot(x, y, r.right)
     }
 
     fn mouse_move(&self, at: (i32, i32)) {
@@ -948,7 +1148,7 @@ impl App {
             return;
         }
         let spot = self.spot(at);
-        let hot = spot.filter(|s| !matches!(s, Spot::Row(_)));
+        let hot = spot.filter(|s| !matches!(s, Spot::Row(_) | Spot::Group(_)));
         if self.hot.replace(hot) != hot {
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -973,7 +1173,7 @@ impl App {
 
     fn click(&self, at: (i32, i32)) {
         match self.spot(at) {
-            None => {}
+            None | Some(Spot::Group(_)) => {}
             Some(Spot::Row(row)) => {
                 let action = self.view.borrow_mut().click(row, how());
                 self.act(action);
@@ -986,18 +1186,32 @@ impl App {
 
     /// Bấm chuột phải vào một kết quả thì hiện các cách mở nó; chỗ khác thì hiện menu chung.
     fn right_click(&self, at: (i32, i32)) {
-        let Some(Spot::Row(row)) = self.spot(at) else { return self.menu() };
+        let row = match self.spot(at) {
+            Some(Spot::Row(row)) => row,
+            Some(Spot::Group(group)) => return self.group_menu(group),
+            _ => return self.menu(),
+        };
         let item = {
             let mut v = self.view.borrow_mut();
             if v.point(row) { v.item() } else { None }
         };
         let Some(item) = item else { return self.menu() };
         self.update();
-        self.item_menu(item);
+        let pin = {
+            let v = self.view.borrow();
+            Some(row).filter(|i| v.is_home() && *i < v.pins().len())
+        };
+        self.item_menu(item, pin);
     }
 
-    fn item_menu(&self, item: Item) {
+    /// `pin`: thứ tự của ô ghim, nếu bấm vào bảng ghim.
+    fn item_menu(&self, item: Item, pin: Option<usize>) {
         let at = cursor();
+        let (pinned, groups, own) = {
+            let v = self.view.borrow();
+            let groups: Vec<String> = v.pins().groups.iter().map(|g| g.name.clone()).collect();
+            (v.pins().position(&item.path), groups, pin.and_then(|i| v.pins().find(i)).map(|(g, _)| g))
+        };
         // SAFETY: menu được tạo và hủy trong khối này; chuỗi kết thúc bằng 0.
         let chosen = unsafe {
             let menu = CreatePopupMenu();
@@ -1011,6 +1225,28 @@ impl App {
                 add(MENU_REVEAL, "Mở thư mục chứa\tCtrl+Enter");
                 add(MENU_COPY, "Chép đường dẫn\tCtrl+Shift+C");
             }
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            let choose_group = |title: &str| {
+                let sub = CreatePopupMenu();
+                for (i, name) in groups.iter().enumerate().filter(|(i, _)| Some(*i) != own) {
+                    // Dấu & trong menu nghĩa là gạch chân chữ sau nó, viết đôi mới ra chính nó.
+                    AppendMenuW(sub, MF_STRING, MENU_GROUPS + i, wide(&name.replace('&', "&&")).as_ptr());
+                }
+                AppendMenuW(sub, MF_STRING, MENU_NEW_GROUP, wide("Nhóm mới...").as_ptr());
+                AppendMenuW(menu, MF_POPUP, sub as usize, wide(title).as_ptr());
+            };
+            if pin.is_some() {
+                choose_group("Chuyển sang nhóm");
+                add(MENU_FORWARD, "Lên trước");
+                add(MENU_BACK, "Ra sau");
+                add(MENU_UNPIN, "Bỏ ghim");
+            } else if pinned.is_some() {
+                add(MENU_UNPIN, "Bỏ ghim khỏi menu Start");
+            } else if groups.is_empty() {
+                add(MENU_PIN, "Ghim vào menu Start");
+            } else {
+                choose_group("Ghim vào menu Start");
+            }
             let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
             let chosen = TrackPopupMenu(menu, flags, at.x, at.y, 0, self.window, null());
             DestroyMenu(menu);
@@ -1021,10 +1257,90 @@ impl App {
             MENU_ADMIN => How::Admin,
             MENU_REVEAL => How::Folder,
             MENU_COPY => return self.copy_path(&String::from_utf8_lossy(&item.path)),
+            MENU_PIN => return self.pin(item, FIRST_GROUP),
+            MENU_NEW_GROUP => {
+                // Hộp hỏi tên làm cửa sổ này ẩn đi, nên phải hiện lại sau đó.
+                let name = prompt::ask("Tên nhóm mới", "");
+                self.show_again();
+                return name.map_or((), |name| self.pin(item, &name));
+            }
+            MENU_UNPIN => {
+                return self.change_pins(|p| {
+                    p.position(&item.path).and_then(|i| p.remove(i));
+                    None
+                });
+            }
+            MENU_FORWARD | MENU_BACK => {
+                return self.change_pins(|p| p.position(&item.path).map(|i| p.shift(i, chosen == MENU_BACK)));
+            }
+            id if id >= MENU_GROUPS => {
+                return groups.get(id - MENU_GROUPS).map_or((), |name| self.pin(item, name));
+            }
             _ => return,
         };
         let action = self.view.borrow_mut().open(item, how);
         self.act(action);
+    }
+
+    /// Ghim vào nhóm có tên này, tạo nhóm nếu chưa có.
+    fn pin(&self, item: Item, group: &str) {
+        let said = format!("Đã ghim {} vào nhóm {group}", Pin::new(item.clone()).name);
+        self.view.borrow_mut().notice(said);
+        self.change_pins(|p| {
+            let group = p.group(group);
+            let path = item.path.clone();
+            p.add(group, item);
+            p.position(&path)
+        });
+    }
+
+    fn group_menu(&self, group: usize) {
+        let at = cursor();
+        // SAFETY: menu được tạo và hủy trong khối này; chuỗi kết thúc bằng 0.
+        let chosen = unsafe {
+            let menu = CreatePopupMenu();
+            AppendMenuW(menu, MF_STRING, MENU_RENAME, wide("Đổi tên nhóm...").as_ptr());
+            AppendMenuW(menu, MF_STRING, MENU_DELETE, wide("Xóa nhóm").as_ptr());
+            let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
+            let chosen = TrackPopupMenu(menu, flags, at.x, at.y, 0, self.window, null());
+            DestroyMenu(menu);
+            chosen as usize
+        };
+        let known = self.view.borrow().pins().groups.get(group).map(|g| (g.name.clone(), g.pins.len()));
+        let Some((name, count)) = known else { return };
+        match chosen {
+            MENU_RENAME => {
+                let new = prompt::ask("Đổi tên nhóm", &name);
+                self.show_again();
+                if let Some(new) = new {
+                    self.change_pins(|p| {
+                        if let Some(g) = p.groups.get_mut(group) {
+                            g.name = new;
+                        }
+                        None
+                    });
+                }
+            }
+            MENU_DELETE => {
+                if count > 0 {
+                    let question = format!(
+                        "Xóa nhóm {name} và bỏ ghim {count} mục trong đó?\n\nFile và ứng dụng không bị đụng tới."
+                    );
+                    let agreed = setup::ask(&question);
+                    self.show_again();
+                    if !agreed {
+                        return;
+                    }
+                }
+                self.change_pins(|p| {
+                    if group < p.groups.len() {
+                        p.groups.remove(group);
+                    }
+                    None
+                });
+            }
+            _ => {}
+        }
     }
 
     /// Chọn bộ lọc bằng chuột; chữ của bộ lọc được viết vào ô nhập để thấy và sửa được.
@@ -1056,7 +1372,7 @@ impl App {
             MENU_FOLDER => {
                 // Hộp chọn thư mục làm cửa sổ này ẩn đi, nên phải hiện lại sau đó.
                 let folder = pick_folder(null_mut(), "Chỉ tìm trong thư mục nào?");
-                self.show(false);
+                self.show_again();
                 let Some(folder) = folder else { return };
                 Some(format!("path:\"{folder}\""))
             }
@@ -1136,6 +1452,7 @@ impl App {
             add(MF_GRAYED, 0, about);
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             add(0, MENU_OPEN, "Mở");
+            add(0, MENU_WINDOWS_START, "Mở menu Start của Windows\tCtrl+Esc");
             add(0, MENU_SETTINGS, "Cài đặt...");
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             add(0, MENU_UNINSTALL, "Gỡ QCsearch...");
@@ -1148,7 +1465,11 @@ impl App {
             chosen as usize
         };
         match chosen {
-            MENU_OPEN => self.show(true),
+            MENU_OPEN => self.show(true, Door::Search, null_mut()),
+            MENU_WINDOWS_START => {
+                self.hide();
+                taskbar::press(&[VK_CONTROL, VK_ESCAPE]);
+            }
             MENU_SETTINGS => self.open_settings(),
             MENU_UNINSTALL => match setup::uninstall() {
                 Ok(true) => {
@@ -1229,6 +1550,11 @@ impl App {
             }
         }
         self.choices.set(new);
+        if (new.start_button, new.start_way) != (old.start_button, old.start_way)
+            && let Err(e) = self.watch_start_button()
+        {
+            problem = Err(format!("Không bắt được nút Start: {e}"));
+        }
         if let Some(r) = self.reading.as_ref().filter(|_| new.pictures != old.pictures) {
             if new.pictures {
                 r.background.start();
@@ -1255,7 +1581,16 @@ impl App {
     fn handle(&self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         let at = (i32::from(l as i16), i32::from((l >> 16) as i16));
         match message {
-            WM_HOTKEY => self.toggle(),
+            WM_HOTKEY if w == START_ID as usize => {
+                start_button::answered();
+                self.toggle(Door::Start, l as HWND);
+            }
+            WM_HOTKEY => self.toggle(Door::Search, null_mut()),
+            WM_POWERBROADCAST if w == RESUMED => {
+                self.listen_again();
+                return Some(1);
+            }
+            WM_WTSSESSION_CHANGE if w == UNLOCKED => self.listen_again(),
             WM_MAIL => self.read_mail(),
             WM_TIMER if w == CONTENT_TIMER => self.start_content(),
             WM_TIMER if w == SUGGEST_TIMER => self.ask_suggestions(),
@@ -1303,12 +1638,13 @@ impl App {
                 self.update();
             }
             WM_TRAY => match l as u32 {
-                WM_LBUTTONUP => self.show(true),
+                WM_LBUTTONUP => self.show(true, Door::Search, null_mut()),
                 WM_RBUTTONUP => self.menu(),
                 _ => {}
             },
             WM_DESTROY => {
                 Keys::unregister(self.window);
+                drop(self.start_button.take());
                 self.scans.begin();
                 if let Some(r) = &self.reading {
                     r.background.stop();
@@ -1319,15 +1655,21 @@ impl App {
                     if self.tray.get() {
                         Shell_NotifyIconW(NIM_DELETE, &self.tray_data());
                     }
+                    WTSUnRegisterSessionNotification(self.window);
                     SetWindowLongPtrW(self.window, GWLP_USERDATA, 0);
                     PostQuitMessage(0);
                 }
             }
-            m if m == self.show_message => self.show(true),
+            m if m == self.show_message => self.show(true, Door::Search, null_mut()),
             m if m == self.quit_message => self.quit(),
             m if m == self.settings_message => self.open_settings(),
             // Explorer vừa khởi động lại nên biểu tượng đã mất.
-            m if m == self.taskbar_message && self.tray.get() => self.add_tray_icon(),
+            m if m == self.taskbar_message => {
+                self.listen_again();
+                if self.tray.get() {
+                    self.add_tray_icon();
+                }
+            }
             _ => return None,
         }
         Some(0)

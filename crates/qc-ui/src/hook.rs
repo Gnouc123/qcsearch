@@ -24,13 +24,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::chord::{Alone, Chord, Verdict};
 use crate::hotkey::HOTKEY_ID;
+use crate::start_button;
 
 /// Mã phím không gắn với chức năng nào.
 const NOTHING: u16 = 0xE8;
 
 /// Cửa sổ nhận tin, giữ dạng số để dùng được từ luồng nghe phím.
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
-static LISTENER: Mutex<Option<(u32, JoinHandle<()>)>> = Mutex::new(None);
+static LISTENER: Mutex<Option<(u32, JoinHandle<()>, Watch)>> = Mutex::new(None);
 
 /// Các phím cần nghe.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -96,12 +97,20 @@ pub fn start(window: HWND, watch: Watch) -> io::Result<()> {
         }
     });
     let id = ready.recv().map_err(|_| io::Error::other("luồng nghe phím không chạy"))??;
-    *LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, thread));
+    *LISTENER.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, thread, watch));
     Ok(())
 }
 
+/// Gắn lại nếu đang nghe. Windows âm thầm bỏ hook khi máy ngủ dậy hoặc bận quá lâu, không báo gì.
+pub fn restart() {
+    let watch = LISTENER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(.., watch)| *watch);
+    if let Some(watch) = watch {
+        _ = start(WINDOW.load(Ordering::Relaxed) as HWND, watch);
+    }
+}
+
 pub fn stop() {
-    if let Some((id, thread)) = LISTENER.lock().unwrap_or_else(|e| e.into_inner()).take() {
+    if let Some((id, thread, _)) = LISTENER.lock().unwrap_or_else(|e| e.into_inner()).take() {
         // SAFETY: tin nhắn không mang con trỏ. Luồng đã gọi hàm của user32 nên có hàng đợi.
         unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) };
         _ = thread.join();
@@ -149,8 +158,9 @@ fn handle(key: u16, down: bool) -> bool {
         let alone = ALONE.with_borrow_mut(|a| a.release(vk));
         // Giấu lần nhả thật, thay bằng phím vô nghĩa rồi lần nhả tự gửi: Windows nhận đúng thứ tự đó
         // nên không mở menu Start. Không gửi được thì để nguyên, nếu không phím Win sẽ kẹt.
-        if watch.win && alone && mouse() == [0; 3] && send(&[tap(0), tap(KEYEVENTF_KEYUP), win_up(key)]) {
-            open_window();
+        let able = watch.win && !start_button::is_stuck();
+        if able && alone && mouse() == [0; 3] && send(&[tap(0), tap(KEYEVENTF_KEYUP), win_up(key)]) {
+            start_button::call(WINDOW.load(Ordering::Relaxed) as HWND, null_mut());
             return true;
         }
         return false;

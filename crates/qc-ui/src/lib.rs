@@ -5,8 +5,11 @@ pub mod chord;
 pub mod content;
 pub mod format;
 pub mod history;
+pub mod home;
 pub mod icon;
 pub mod lru;
+pub mod pins;
+pub mod place;
 pub mod shapes;
 pub mod view;
 pub mod web;
@@ -40,8 +43,14 @@ mod map;
 #[cfg(windows)]
 pub mod open;
 #[cfg(windows)]
+pub mod prompt;
+#[cfg(windows)]
 pub mod settings;
 #[cfg(windows)]
 pub mod setup;
 #[cfg(windows)]
+pub mod start_button;
+#[cfg(windows)]
 pub mod start_menu;
+#[cfg(windows)]
+mod taskbar;

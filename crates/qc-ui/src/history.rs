@@ -166,7 +166,7 @@ fn number<T: std::str::FromStr>(text: &[u8]) -> Option<T> {
     std::str::from_utf8(text).ok()?.parse().ok()
 }
 
-fn line(out: &mut Vec<u8>, fields: &[&[u8]]) {
+pub(crate) fn line(out: &mut Vec<u8>, fields: &[&[u8]]) {
     for (i, field) in fields.iter().enumerate() {
         if i > 0 {
             out.push(b'\t');
@@ -183,7 +183,7 @@ fn line(out: &mut Vec<u8>, fields: &[&[u8]]) {
     out.push(b'\n');
 }
 
-fn unescape(field: &[u8]) -> Vec<u8> {
+pub(crate) fn unescape(field: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(field.len());
     let mut bytes = field.iter();
     while let Some(b) = bytes.next() {
@@ -212,12 +212,17 @@ pub struct Saver {
 
 impl Saver {
     pub fn new(path: PathBuf) -> Self {
+        // Không ghi được (đầy ổ đĩa...) thì lịch sử vẫn dùng được đến khi thoát.
+        Self::with(path, |path, data| _ = write(path, data))
+    }
+
+    /// Như [`Self::new`], ghi bằng `write`.
+    pub fn with(path: PathBuf, write: impl Fn(&Path, &[u8]) + Send + 'static) -> Self {
         let (sender, wanted) = mpsc::channel::<Vec<u8>>();
         let thread = std::thread::spawn(move || {
             while let Ok(first) = wanted.recv() {
                 let newest = wanted.try_iter().last().unwrap_or(first);
-                // Không ghi được (đầy ổ đĩa...) thì lịch sử vẫn dùng được đến khi thoát.
-                _ = write(&path, &newest);
+                write(&path, &newest);
             }
         });
         Self { sender: Some(sender), thread: Some(thread) }
@@ -240,7 +245,7 @@ impl Drop for Saver {
 }
 
 /// Ghi ra file tạm rồi đổi tên, để mất điện giữa chừng không làm hỏng bản cũ.
-fn write(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write(path: &Path, data: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }

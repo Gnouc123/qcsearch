@@ -131,6 +131,18 @@ impl Window {
         unsafe { PostMessageW(self.0, RegisterWindowMessageW(wide(name).as_ptr()), 0, 0) };
     }
 
+    /// Gửi tin nhắn không mang con trỏ.
+    pub fn post(&self, message: u32, w: usize) {
+        // SAFETY: như trên.
+        unsafe { PostMessageW(self.0, message, w, 0) };
+    }
+
+    /// Chờ cửa sổ làm xong mọi việc đang làm, kể cả vẽ.
+    pub fn settle(&self) {
+        // SAFETY: tin nhắn không mang con trỏ.
+        unsafe { SendMessageW(self.0, WM_NULL, 0, 0) };
+    }
+
     pub fn exists(&self) -> bool {
         // SAFETY: handle sai cũng chỉ trả về 0.
         unsafe { IsWindow(self.0) != 0 }

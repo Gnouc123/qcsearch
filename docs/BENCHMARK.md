@@ -1,5 +1,15 @@
 # Số đo hiệu năng
 
+## Mở cửa sổ ở bản 1.5.0 (29/12/2026)
+
+Trong Wine trên máy ảo Linux, **chưa đo trên Windows thật**. Từ lúc cửa sổ nhận lệnh mở đến lúc vẽ xong, 200 lần, hai lượt xen kẽ hai bản. Đo lại: `cargo test --release -p qc-ui --test speed -- --ignored --nocapture`.
+
+| | p50 lượt 1 (ms) | p50 lượt 2 (ms) |
+|---|---:|---:|
+| 1.4.0, cửa tìm | 10,1 | 10,2 |
+| 1.5.0, cửa tìm | 10,1 | 10,9 |
+| 1.5.0, menu Start có 21 mục ghim | 12,2 | 13,0 |
+
 ## Rà lại lõi tìm kiếm (1.2.0)
 
 **Chưa đo trên Windows và trên máy của người dùng.** Máy ảo Linux 4 nhân, `qc-bench`, 1 triệu mục giả lập, p50 tính bằng ms, trước và sau khi sửa trên cùng một máy. Mỗi lần đo lệch nhau khoảng 10 đến 20%, nên chênh lệch nhỏ hơn thế không có ý nghĩa.

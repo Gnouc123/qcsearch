@@ -10,7 +10,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 
 use crate::hook::{self, Watch};
 
+/// Mở cửa sổ tìm.
 pub const HOTKEY_ID: i32 = 1;
+/// Mở menu Start của QCsearch. Không đăng ký với Windows, chỉ dùng để phân biệt.
+pub const START_ID: i32 = 2;
 
 /// Không có Ctrl+Space vì đó là phím bật/tắt của VNIME.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

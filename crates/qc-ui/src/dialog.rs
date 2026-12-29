@@ -45,6 +45,7 @@ pub const INSIDE: i32 = 111;
 pub const WIN: i32 = 113;
 pub const WIN_S: i32 = 114;
 pub const PICTURES: i32 = 115;
+pub const START_BUTTON: i32 = 117;
 /// Ô của ổ `C` là `DRIVE + 'C'`.
 pub const DRIVE: i32 = 200;
 
@@ -248,7 +249,10 @@ impl Dialog {
         name("Phím mở QCsearch", y);
         choose(HOTKEY, &Hotkey::ALL.map(Hotkey::name), position(&Hotkey::ALL, &c.hotkey), y);
         y += 32;
-        check("Phím Windows cũng mở QCsearch (menu Start: Ctrl+Esc)", WIN, c.win, [MARGIN, y, inner, 20]);
+        let win = "Phím Windows mở menu Start của QCsearch (menu của Windows: Ctrl+Esc)";
+        check(win, WIN, c.win, [MARGIN, y, inner, 20]);
+        y += 24;
+        check("Nút Start mở menu Start của QCsearch", START_BUTTON, c.start_button, [MARGIN, y, inner, 20]);
         y += 24;
         check("Win+S cũng mở QCsearch", WIN_S, c.win_s, [MARGIN, y, inner, 20]);
         y += 32;
@@ -344,6 +348,8 @@ impl Dialog {
             pictures: on(PICTURES),
             win: on(WIN),
             win_s: on(WIN_S),
+            start_button: on(START_BUTTON),
+            start_way: form.choices.start_way,
         };
         if !form.drives.is_empty() {
             let known = form.drives.clone();
