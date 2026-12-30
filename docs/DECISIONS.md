@@ -81,7 +81,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Luồng nền** chỉ báo "có thư" cho cửa sổ; nội dung nằm trong hàng đợi riêng, vì chương trình khác cũng gửi được tin nhắn cho cửa sổ.
 - **Hỏi lại mỗi giây** chỉ khi cửa sổ đang hiện và dịch vụ chưa chạy hoặc còn đang đọc ổ.
 
-## Nền, góc bo, các nút chọn mục (v0.9.0, sửa ở 1.2.2 và sau 1.7.0)
+## Nền, góc bo, các nút chọn mục (v0.9.0, sửa ở 1.2.2 và 1.8.0)
 
 - **Nền trắng hoặc xám than** theo chế độ sáng tối của Windows, đọc lại mỗi lần cửa sổ hiện. Bản 0.9.0 đến 1.2.1 có nền mờ tự làm: chụp màn hình rồi làm mờ. Đã bỏ theo yêu cầu của người dùng, vì tốc độ mở là quan trọng nhất: trên máy ảo của GitHub, cửa sổ nhận phím sau 12 ms nhưng 66 ms mới lộ ra (p50).
 - **Nền tối đổi từ đen sang xám than** (#282C31), theo mẫu "Sáng thoáng" chủ dự án chọn ngày 29/12/2026. Mọi màu là màu đặc, không phủ theo độ đậm. Không dùng bo góc, màu tiêu đề hay Mica của DWM vì cần Windows 11.
@@ -186,7 +186,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Mục đã ghim không nêu lại** ở phần mở gần đây của menu Start.
 - Đã thử trên Windows 10 LTSC 2021 (29/12/2026): nút Start, chuột phải (Win+X), menu của Windows đang mở, toàn màn hình. Chưa thử trên Windows thật: hai màn hình, taskbar tự ẩn, Explorer khởi động lại với cách nghe chuột (cách ô đè thì đạt), ngủ dậy, mở khóa, lúc cửa sổ quyền quản trị đang ở trước.
 
-## Mọi ứng dụng, Ngủ, Khởi động lại, Tắt máy (1.6.0, sửa sau 1.7.0)
+## Mọi ứng dụng, Ngủ, Khởi động lại, Tắt máy (1.6.0, sửa ở 1.8.0)
 
 - **Hàng nút cao 40 thay cho dòng chữ 28**, nên menu Start cao thêm 12 (510 thành 522 ở 96 DPI). Dòng chữ nhắc phím và báo lỗi vẫn còn, nằm giữa hàng nút. Cửa tìm không đổi.
 - **Ba nút nguồn chỉ có ký hiệu** (theo yêu cầu của người dùng), thay cho Khóa, Ngủ và trang Nguồn của 1.6.0. Chuột chỉ vào thì tên hiện ở dòng chữ bên cạnh. Không dùng menu bật lên vì nó đóng ngay sau khi chọn, không có chỗ hỏi lại lần hai.

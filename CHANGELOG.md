@@ -1,6 +1,6 @@
 # Nhật ký thay đổi
 
-## Chưa phát hành
+## 1.8.0 (30/12/2026)
 
 - Giao diện mới "Sáng thoáng" cho cửa sổ tìm và menu Start: mục đang mở là viên tròn xanh đậm, dòng đang chọn có nền xanh nhạt, chế độ tối dùng nền xám than thay cho đen.
 - Dải dưới cùng có màu riêng, tên phím nằm trong ô nhỏ, số kết quả ở bên phải.
