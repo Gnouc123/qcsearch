@@ -50,3 +50,16 @@ fn the_cache_forgets_the_least_recently_used() {
     c.put("a", 9);
     assert_eq!((c.get(&"a").copied(), c.get(&"c").copied()), (Some(9), Some(3)));
 }
+
+#[test]
+fn footer_keys_and_notes_are_told_apart() {
+    use qc_ui::format::footer_parts;
+    let (keys, notes) = footer_parts("3 kết quả   Enter: mở   Ctrl+Enter: mở thư mục chứa   (đang đọc ổ D:)");
+    assert_eq!(keys, [("Enter", "mở"), ("Ctrl+Enter", "mở thư mục chứa")]);
+    assert_eq!(notes, ["3 kết quả", "(đang đọc ổ D:)"]);
+    let (keys, notes) = footer_parts("Gõ để tìm   Chuột phải: sắp xếp, bỏ ghim   ↑: lịch sử   Ctrl+dấu phẩy: Cài đặt");
+    assert_eq!(keys, [("Chuột phải", "sắp xếp, bỏ ghim"), ("↑", "lịch sử"), ("Ctrl+dấu phẩy", "Cài đặt")]);
+    assert_eq!(notes, ["Gõ để tìm"]);
+    assert_eq!(footer_parts("Enter: chép nghĩa   Dữ liệu: FVDP, OVDP").1, ["Dữ liệu: FVDP, OVDP"]);
+    assert_eq!(footer_parts("(không đọc được ổ D: ổ bị khóa)").1, ["(không đọc được ổ D: ổ bị khóa)"]);
+}

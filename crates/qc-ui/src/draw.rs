@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::Controls::EM_GETRECT;
 use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, GetClientRect, HICON, SendMessageW};
 
 use crate::content::needle::Snippet;
-use crate::format::{date, size, split_path};
+use crate::format::{date, footer_parts, size, split_path};
 use crate::history::Past;
 pub use crate::home::scale;
 use crate::home::{Layout, ROW};
@@ -23,9 +23,11 @@ pub const WIDTH: i32 = 680;
 pub const INPUT: i32 = 60;
 /// Hàng nút chọn mục, ngay dưới ô nhập.
 const CHIPS: i32 = 38;
-/// Phần trên cùng, luôn có.
-pub const HEAD: i32 = INPUT + CHIPS;
-pub const FOOTER: i32 = 28;
+/// Khoảng trống trên dòng đầu và dưới dòng cuối.
+const AIR: i32 = 6;
+/// Phần trên cùng, luôn có. Vạch ngăn nằm ngay trên khoảng trống.
+pub const HEAD: i32 = INPUT + CHIPS + AIR;
+pub const FOOTER: i32 = 34;
 /// Hàng nút của menu Start, thay cho dòng chữ dưới cùng của cửa sổ tìm.
 const BAR: i32 = 40;
 pub const EDIT_LEFT: i32 = 54;
@@ -45,12 +47,12 @@ const CORNER: i32 = 14;
 const PLACEHOLDER: &str = "Tìm file, ứng dụng, chữ trong file, nghĩa của từ...";
 /// Chiều cao cửa sổ khi có `rows` dòng, ở 96 DPI.
 pub fn height(rows: usize) -> i32 {
-    HEAD + rows.min(ROWS) as i32 * ROW + FOOTER
+    HEAD + rows.min(ROWS) as i32 * ROW + AIR + FOOTER
 }
 
 /// Chiều cao của menu Start.
 pub fn start_height(rows: usize) -> i32 {
-    HEAD + rows as i32 * ROW + BAR
+    HEAD + rows as i32 * ROW + AIR + BAR
 }
 
 /// Nút ở hàng dưới cùng của menu Start.
@@ -102,32 +104,45 @@ const fn rgb(hex: u32) -> COLORREF {
     (hex & 0xFF) << 16 | hex & 0xFF00 | hex >> 16
 }
 
+/// Màu viết `0xRRGGBB`, trừ màu chữ.
 pub struct Colors {
     pub back: u32,
+    /// Dải dưới cùng.
+    band: u32,
     pub text: COLORREF,
     dim: COLORREF,
-    /// Màu phủ và độ đậm của dòng, của nút đang chọn.
-    selected: (u32, u32),
-    line: (u32, u32),
+    line: u32,
     /// Viền quanh cửa sổ.
-    rim: (u32, u32),
+    rim: u32,
+    hover: u32,
+    selected: u32,
+    accent: u32,
+    on_accent: COLORREF,
 }
 
 const LIGHT: Colors = Colors {
     back: 0xFFFFFF,
-    text: rgb(0x1B1B1B),
-    dim: rgb(0x4F4F4F),
-    selected: (0x2F6FE0, 45),
-    line: (0x000000, 45),
-    rim: (0x000000, 70),
+    band: 0xF1F3F6,
+    text: rgb(0x1C2024),
+    dim: rgb(0x5C646E),
+    line: 0xE1E5EA,
+    rim: 0xAEB6C0,
+    hover: 0xE6EBF1,
+    selected: 0xDCE9F8,
+    accent: 0x1763B6,
+    on_accent: rgb(0xFFFFFF),
 };
 const DARK: Colors = Colors {
-    back: 0x000000,
-    text: rgb(0xF5F5F5),
-    dim: rgb(0xC6C6C6),
-    selected: (0xFFFFFF, 38),
-    line: (0xFFFFFF, 50),
-    rim: (0xFFFFFF, 80),
+    back: 0x282C31,
+    band: 0x1E2125,
+    text: rgb(0xF1F3F5),
+    dim: rgb(0xA9B1BB),
+    line: 0x383D44,
+    rim: 0x454B53,
+    hover: 0x343A41,
+    selected: 0x2B4562,
+    accent: 0x6FB2F5,
+    on_accent: rgb(0x0C1A28),
 };
 
 pub struct Font(HFONT);
@@ -138,12 +153,14 @@ impl Font {
     }
 
     pub fn new(name: &str, height: i32, dpi: u32) -> Self {
+        Self::with_weight(name, height, FW_NORMAL, dpi)
+    }
+
+    fn with_weight(name: &str, height: i32, weight: u32, dpi: u32) -> Self {
         let (height, name) = (-scale(height, dpi), wide(name));
         let (charset, quality) = (u32::from(DEFAULT_CHARSET), u32::from(CLEARTYPE_QUALITY));
         // SAFETY: tên font kết thúc bằng 0.
-        Self(unsafe {
-            CreateFontW(height, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, charset, 0, 0, quality, 0, name.as_ptr())
-        })
+        Self(unsafe { CreateFontW(height, 0, 0, 0, weight as i32, 0, 0, 0, charset, 0, 0, quality, 0, name.as_ptr()) })
     }
 }
 
@@ -240,6 +257,8 @@ pub struct Look {
     input: Font,
     name: Font,
     small: Font,
+    /// Nút chọn mục đang mở, và tên phím ở dải dưới cùng.
+    strong: Font,
     symbol: Font,
     /// Ký hiệu nhỏ, đứng cạnh chữ nhỏ.
     mark: Font,
@@ -249,16 +268,18 @@ impl Look {
     pub fn new(dpi: u32, dark: bool) -> Self {
         let colors = if dark { DARK } else { LIGHT };
         let small = Font::new("Segoe UI", 12, dpi);
+        let strong = Font::with_weight("Segoe UI", 12, FW_SEMIBOLD, dpi);
         Self {
             dpi,
             dark,
             back: Brush::new(colors.back),
-            chips: chips(&small, dpi),
+            chips: chips(&strong, dpi),
             bar: bar(&small, dpi),
             colors,
             input: Font::new("Segoe UI", 21, dpi),
             name: Font::new("Segoe UI", 15, dpi),
             small,
+            strong,
             // Có sẵn trên Windows 10 và 11.
             symbol: Font::new("Segoe MDL2 Assets", 18, dpi),
             mark: Font::new("Segoe MDL2 Assets", 14, dpi),
@@ -479,23 +500,23 @@ impl Canvas<'_> {
         let (look, colors) = (self.look, &self.look.colors);
         let px = |n| look.px(n);
         let mut p = Picture::new(client.right as usize, client.bottom as usize, colors.back);
-        let (color, alpha) = colors.selected;
         for (scope, left, right) in &look.chips {
-            let hot = frame.hot == Some(Spot::Scope(*scope));
-            if *scope == frame.scope || hot {
-                let area = Area { left: *left, top: px(INPUT), right: *right, bottom: px(INPUT + 26) };
-                p.cover(area, px(13), color, if *scope == frame.scope { alpha * 3 / 2 } else { alpha / 2 });
+            let area = Area { left: *left, top: px(INPUT), right: *right, bottom: px(INPUT + 26) };
+            if *scope == frame.scope {
+                p.cover(area, px(13), colors.accent, 255);
+            } else if frame.hot == Some(Spot::Scope(*scope)) {
+                p.cover(area, px(13), colors.hover, 255);
             }
         }
         for (i, spot) in [Spot::Menu, Spot::Filter].into_iter().enumerate() {
             if frame.hot == Some(spot) {
-                p.cover(area(buttons(look, client.right, i as i32)), px(8), color, alpha);
+                p.cover(area(buttons(look, client.right, i as i32)), px(8), colors.hover, 255);
             }
         }
         if let Some(i) = frame.rows.iter().position(|r| r.selected) {
             let top = self.row_top(frame, i);
-            let inner = Area { left: px(8), top: top + px(1), right: client.right - px(8), bottom: top + px(ROW - 1) };
-            p.cover(inner, px(8), color, alpha);
+            let inner = Area { left: px(8), top, right: client.right - px(8), bottom: top + px(ROW) };
+            p.cover(inner, px(8), colors.selected, 255);
         }
         if let Some(h) = &frame.home
             && let Some(tile) = h.selected.and_then(|i| h.layout.tiles.get(i))
@@ -503,7 +524,12 @@ impl Canvas<'_> {
             let r = self.on_home(h, tile);
             let (top, bottom) = ((r.top + px(1)).max(px(HEAD)), (r.bottom - px(1)).min(px(HEAD + h.room)));
             if top < bottom {
-                p.cover(Area { left: r.left + px(1), top, right: r.right - px(1), bottom }, px(8), color, alpha);
+                p.cover(
+                    Area { left: r.left + px(1), top, right: r.right - px(1), bottom },
+                    px(8),
+                    colors.selected,
+                    255,
+                );
             }
         }
         if let Some(h) = &frame.home
@@ -512,25 +538,32 @@ impl Canvas<'_> {
             let r = self.on_home(h, &mark);
             let (top, bottom) = (r.top.max(px(HEAD)), r.bottom.min(px(HEAD + h.room)));
             if top < bottom {
-                p.cover(Area { left: r.left, top, right: r.right, bottom }, 0, color, 230);
+                p.cover(Area { left: r.left, top, right: r.right, bottom }, 0, colors.accent, 255);
             }
         }
-        if !frame.rows.is_empty() || frame.home.is_some() {
-            let line = Area { left: px(MARGIN), top: px(HEAD) - px(5), right: client.right - px(MARGIN), bottom: 0 };
-            p.cover(Area { bottom: line.top + 1, ..line }, 0, colors.line.0, colors.line.1 / 2);
-        }
+        let line = |top: i32| Area { left: 0, top, right: client.right, bottom: top + px(1) };
+        p.cover(line(px(HEAD - AIR - 1)), 0, colors.line, 255);
+        let band = client.bottom - px(if frame.bar.is_some() { BAR } else { FOOTER });
+        p.cover(Area { bottom: client.bottom, ..line(band) }, 0, colors.band, 255);
+        p.cover(line(band), 0, colors.line, 255);
         if let Some(open) = frame.bar {
             for (button, a) in look.buttons(client.right, client.bottom) {
-                let (open, hot) = (open == Some(button), frame.hot == Some(Spot::Button(button)));
-                if open || hot {
-                    p.cover(a, px(8), color, if open { alpha * 3 / 2 } else { alpha });
+                if open == Some(button) {
+                    p.cover(a, px(8), colors.selected, 255);
+                } else if frame.hot == Some(Spot::Button(button)) {
+                    p.cover(a, px(8), colors.hover, 255);
                 }
             }
-            let top = look.bar_top(client.bottom);
-            let line = Area { left: px(MARGIN), top, right: client.right - px(MARGIN), bottom: top + 1 };
-            p.cover(line, 0, colors.line.0, colors.line.1 / 2);
+        } else {
+            for key in self.foot(client, &frame.footer).keys {
+                let (a, one) = (key.cap, px(1));
+                p.cover(a, px(4), colors.line, 255);
+                let inside =
+                    Area { left: a.left + one, top: a.top + one, right: a.right - one, bottom: a.bottom - one };
+                p.cover(inside, px(3), colors.back, 255);
+            }
         }
-        p.outline(px(CORNER), colors.rim.0, colors.rim.1);
+        p.outline(px(CORNER), colors.rim, 255);
         p
     }
 
@@ -611,8 +644,11 @@ impl Canvas<'_> {
         self.text(&[0xE71C], buttons(look, client.right, 1), &look.symbol, colors.dim, DT_CENTER);
         for (scope, left, right) in &look.chips {
             let area = RECT { left: *left, top: px(INPUT), right: *right, bottom: px(INPUT + 26) };
-            let color = if *scope == frame.scope { colors.text } else { colors.dim };
-            self.text(&utf16(scope.name()), area, &look.small, color, DT_CENTER);
+            let (font, color) = match *scope == frame.scope {
+                true => (&look.strong, colors.on_accent),
+                false => (&look.small, colors.dim),
+            };
+            self.text(&utf16(scope.name()), area, font, color, DT_CENTER);
         }
         if let Some(h) = &frame.home {
             // Bảng dài hơn chỗ trống không được vẽ lên các nút và dòng chữ dưới cùng.
@@ -633,8 +669,6 @@ impl Canvas<'_> {
             let top = self.row_top(frame, i);
             self.row(RECT { top, bottom: top + px(ROW), ..client }, row, frame.utc_offset);
         }
-        let mut foot =
-            RECT { left: px(MARGIN), top: client.bottom - px(FOOTER), right: client.right - px(MARGIN), ..client };
         if frame.bar.is_some() {
             let buttons = look.buttons(client.right, client.bottom);
             for (button, a) in &buttons {
@@ -645,14 +679,49 @@ impl Canvas<'_> {
                 self.text(&utf16(button.name()), name, &look.small, colors.text, DT_LEFT);
             }
             // Dòng chữ nằm giữa hai bên.
-            foot = RECT {
+            let foot = RECT {
                 left: buttons[0].1.right + px(10),
                 top: look.bar_top(client.bottom),
                 right: buttons[1].1.left - px(10),
                 ..client
             };
+            return self.text(&utf16(&frame.footer), foot, &look.small, colors.dim, DT_LEFT | DT_END_ELLIPSIS);
         }
-        self.text(&utf16(&frame.footer), foot, &look.small, colors.dim, DT_LEFT | DT_END_ELLIPSIS);
+        let foot = self.foot(client, &frame.footer);
+        for key in &foot.keys {
+            let cap = RECT { left: key.cap.left, top: key.cap.top, right: key.cap.right, bottom: key.cap.bottom };
+            self.text(&utf16(key.name), cap, &look.strong, colors.text, DT_CENTER);
+            self.text(&utf16(key.action), key.words, &look.small, colors.dim, DT_LEFT);
+        }
+        let side = if foot.keys.is_empty() { DT_LEFT } else { DT_RIGHT };
+        self.text(&utf16(&foot.note), foot.place, &look.small, colors.dim, side | DT_END_ELLIPSIS);
+    }
+
+    /// Xếp dòng chữ dưới cùng: phím bên trái, phần còn lại bên phải. Không có phím thì cả câu nằm bên
+    /// trái. Phím nào không đủ chỗ thì bỏ.
+    fn foot<'a>(&self, client: RECT, text: &'a str) -> Foot<'a> {
+        let px = |n| self.look.px(n);
+        let (small, strong) = (&self.look.small, &self.look.strong);
+        let (keys, notes) = footer_parts(text);
+        let note = notes.join("   ");
+        let (top, bottom) = (client.bottom - px(FOOTER - 1), client.bottom);
+        let mut place = RECT { left: px(MARGIN), top, right: client.right - px(MARGIN), bottom };
+        let room = place.right - if note.is_empty() { 0 } else { self.width(&utf16(&note), small) + px(14) };
+        let (mut out, mut left) = (Vec::new(), place.left);
+        for (name, action) in keys {
+            let right = left + self.width(&utf16(name), strong) + px(12);
+            let start = right + px(6);
+            let end = start + self.width(&utf16(action), small);
+            if end > room {
+                continue;
+            }
+            let middle = (top + bottom) / 2;
+            let cap = Area { left, top: middle - px(9), right, bottom: middle + px(10) };
+            out.push(Key { name, action, cap, words: RECT { left: start, right: end, ..place } });
+            left = end + px(14);
+        }
+        place.left = left;
+        Foot { keys: out, note, place }
     }
 
     fn width(&self, text: &[u16], font: &Font) -> i32 {
@@ -772,4 +841,19 @@ fn area(r: RECT) -> Area {
 
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
+}
+
+/// Dòng chữ dưới cùng, đã xếp chỗ.
+struct Foot<'a> {
+    keys: Vec<Key<'a>>,
+    note: String,
+    place: RECT,
+}
+
+struct Key<'a> {
+    name: &'a str,
+    action: &'a str,
+    /// Ô bo góc quanh tên phím.
+    cap: Area,
+    words: RECT,
 }

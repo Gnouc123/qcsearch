@@ -1,5 +1,11 @@
 # Nhật ký thay đổi
 
+## Chưa phát hành
+
+- Giao diện mới "Sáng thoáng" cho cửa sổ tìm và menu Start: mục đang mở là viên tròn xanh đậm, dòng đang chọn có nền xanh nhạt, chế độ tối dùng nền xám than thay cho đen.
+- Dải dưới cùng có màu riêng, tên phím nằm trong ô nhỏ, số kết quả ở bên phải.
+- Tính năng, phím tắt và cài đặt không đổi. Chưa thử trên Windows thật.
+
 ## 1.7.0 (29/12/2026)
 
 - Kéo ô ghim bằng chuột để đổi chỗ hoặc sang nhóm khác; vạch màu cho thấy ô sẽ nằm ở đâu. Esc để bỏ, lăn chuột để cuộn khi đang kéo.

@@ -81,9 +81,12 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Luồng nền** chỉ báo "có thư" cho cửa sổ; nội dung nằm trong hàng đợi riêng, vì chương trình khác cũng gửi được tin nhắn cho cửa sổ.
 - **Hỏi lại mỗi giây** chỉ khi cửa sổ đang hiện và dịch vụ chưa chạy hoặc còn đang đọc ổ.
 
-## Nền, góc bo, các nút chọn mục (v0.9.0, sửa ở 1.2.2)
+## Nền, góc bo, các nút chọn mục (v0.9.0, sửa ở 1.2.2 và sau 1.7.0)
 
-- **Nền trắng hoặc đen** theo chế độ sáng tối của Windows, đọc lại mỗi lần cửa sổ hiện. Bản 0.9.0 đến 1.2.1 có nền mờ tự làm: chụp màn hình rồi làm mờ. Đã bỏ theo yêu cầu của người dùng, vì tốc độ mở là quan trọng nhất: trên máy ảo của GitHub, cửa sổ nhận phím sau 12 ms nhưng 66 ms mới lộ ra (p50).
+- **Nền trắng hoặc xám than** theo chế độ sáng tối của Windows, đọc lại mỗi lần cửa sổ hiện. Bản 0.9.0 đến 1.2.1 có nền mờ tự làm: chụp màn hình rồi làm mờ. Đã bỏ theo yêu cầu của người dùng, vì tốc độ mở là quan trọng nhất: trên máy ảo của GitHub, cửa sổ nhận phím sau 12 ms nhưng 66 ms mới lộ ra (p50).
+- **Nền tối đổi từ đen sang xám than** (#282C31), theo mẫu "Sáng thoáng" chủ dự án chọn ngày 29/12/2026. Mọi màu là màu đặc, không phủ theo độ đậm. Không dùng bo góc, màu tiêu đề hay Mica của DWM vì cần Windows 11.
+- **Dải dưới cùng** tách câu của `view.rs::footer()` lúc vẽ (`format::footer_parts`): phím nằm trong ô bên trái, phần còn lại bên phải và được ưu tiên chỗ. Menu Start giữ chữ thường vì chỗ giữa hai cụm nút hẹp.
+- **Bề rộng nút chọn mục đo bằng chữ đậm**, để đổi mục không làm các nút xê dịch.
 - **Nhận phím trước rồi mới lộ ra và vẽ:** không mất chữ gõ nhanh, và cửa sổ chưa vẽ không nháy lên.
 - **Góc bo** do Windows cắt nên mép cong hơi có răng cưa trên Windows 10. Trước đây mép mịn nhờ ảnh chụp màn hình.
 - **Các nút chọn mục** chỉ thêm bộ lọc có sẵn vào câu tìm, nên dịch vụ không phải đổi. Chữ trong ô nhập giữ nguyên.

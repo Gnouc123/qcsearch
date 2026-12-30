@@ -59,3 +59,16 @@ pub fn split_path(path: &[u8]) -> (&[u8], &[u8]) {
         None => (path, b""),
     }
 }
+
+/// Tách "3 kết quả   Enter: mở" thành các cặp phím, việc và phần chữ còn lại.
+pub fn footer_parts(text: &str) -> (Vec<(&str, &str)>, Vec<&str>) {
+    const KEYS: [&str; 9] = ["Enter", "Tab", "Esc", "Delete", "Ctrl", "Shift", "↑", "dấu phẩy", "Chuột phải"];
+    let (mut keys, mut notes) = (Vec::new(), Vec::new());
+    for part in text.split("   ").map(str::trim).filter(|part| !part.is_empty()) {
+        match part.split_once(": ") {
+            Some((name, action)) if name.split('+').all(|key| KEYS.contains(&key)) => keys.push((name, action)),
+            _ => notes.push(part),
+        }
+    }
+    (keys, notes)
+}
