@@ -15,7 +15,7 @@ use crate::format::{date, footer_parts, size, split_path};
 use crate::history::Past;
 pub use crate::home::scale;
 use crate::home::{Layout, ROW, WIDTH as START_WIDTH};
-use crate::shapes::{Area, Picture};
+use crate::shapes::{Area, Mark, Picture, mix};
 use crate::view::{Line, Power, ROWS, Scope, Symbol};
 
 /// Kích thước ở 96 DPI. Bề rộng của cửa sổ tìm; menu Start là [`home::WIDTH`](crate::home::WIDTH).
@@ -74,15 +74,6 @@ impl Button {
             Self::Power(p) => p.name(),
         }
     }
-
-    fn symbol(self) -> u16 {
-        match self {
-            Self::Apps => 0xE71D,
-            Self::Power(Power::Sleep) => 0xE708,
-            Self::Power(Power::Restart) => 0xE777,
-            Self::Power(Power::ShutDown) => 0xE7E8,
-        }
-    }
 }
 
 /// Thứ nằm dưới con trỏ chuột.
@@ -116,6 +107,11 @@ pub struct Colors {
     selected: u32,
     accent: u32,
     on_accent: COLORREF,
+    sleep: u32,
+    restart: u32,
+    shut_down: u32,
+    /// Độ đậm nền của ba nút nguồn, từ 0 đến 255.
+    tint: u32,
 }
 
 const LIGHT: Colors = Colors {
@@ -129,6 +125,10 @@ const LIGHT: Colors = Colors {
     selected: 0xDCE9F8,
     accent: 0x1763B6,
     on_accent: rgb(0xFFFFFF),
+    sleep: 0x6B4FBB,
+    restart: 0x1F7A4D,
+    shut_down: 0xC4362B,
+    tint: 30,
 };
 const DARK: Colors = Colors {
     back: 0x282C31,
@@ -141,6 +141,10 @@ const DARK: Colors = Colors {
     selected: 0x2B4562,
     accent: 0x6FB2F5,
     on_accent: rgb(0x0C1A28),
+    sleep: 0xB9A6F7,
+    restart: 0x7AD3A3,
+    shut_down: 0xFF8F85,
+    tint: 44,
 };
 
 pub struct Font(HFONT);
@@ -557,11 +561,12 @@ impl Canvas<'_> {
         p.cover(line(band), 0, colors.line, 255);
         if let Some(open) = frame.bar {
             for (button, a) in look.buttons(client.right, client.bottom) {
-                if frame.armed.map(Button::Power) == Some(button) {
-                    p.cover(a, px(8), colors.accent, 255);
+                let hot = frame.hot == Some(Spot::Button(button));
+                if let Button::Power(power) = button {
+                    self.power(&mut p, power, a, hot, frame.armed == Some(power));
                 } else if open == Some(button) {
                     p.cover(a, px(8), colors.selected, 255);
-                } else if frame.hot == Some(Spot::Button(button)) {
+                } else if hot {
                     p.cover(a, px(8), colors.hover, 255);
                 }
             }
@@ -576,6 +581,25 @@ impl Canvas<'_> {
         }
         p.outline(px(CORNER), colors.rim, 255);
         p
+    }
+
+    /// Nút nguồn: ký hiệu màu trên nền tròn nhạt. Đang chờ bấm lần nữa thì nền đậm.
+    fn power(&self, p: &mut Picture, power: Power, a: Area, hot: bool, armed: bool) {
+        let (px, colors) = (|n| self.look.px(n), &self.look.colors);
+        let (mark, color) = match power {
+            Power::Sleep => (Mark::Moon, colors.sleep),
+            Power::Restart => (Mark::Turn, colors.restart),
+            Power::ShutDown => (Mark::Power, colors.shut_down),
+        };
+        let (radius, x, y) = (px(14), (a.left + a.right) / 2, (a.top + a.bottom) / 2);
+        let disc = Area { left: x - radius, top: y - radius, right: x + radius, bottom: y + radius };
+        let (back, front) = match (armed, hot) {
+            (true, _) => (color, colors.back),
+            (_, true) => (mix(colors.band, color, 2 * colors.tint), color),
+            _ => (mix(colors.band, color, colors.tint), color),
+        };
+        p.cover(disc, radius, back, 255);
+        p.mark(mark, disc, px(18), 1.9, front);
     }
 
     /// Mép trên của dòng thứ `i`.
@@ -682,18 +706,12 @@ impl Canvas<'_> {
         }
         if frame.bar.is_some() {
             let buttons = look.buttons(client.right, client.bottom);
-            for (button, a) in &buttons {
-                let place = RECT { left: a.left, top: a.top, right: a.right, bottom: a.bottom };
-                if let Button::Power(p) = button {
-                    let color = if frame.armed == Some(*p) { colors.on_accent } else { colors.dim };
-                    self.text(&[button.symbol()], place, &look.symbol, color, DT_CENTER);
-                    continue;
-                }
-                let mark = RECT { left: a.left + px(PAD), right: a.left + px(PAD + MARK), ..place };
-                self.text(&[button.symbol()], mark, &look.mark, colors.dim, DT_LEFT);
-                let name = RECT { left: mark.right, ..place };
-                self.text(&utf16(button.name()), name, &look.small, colors.text, DT_LEFT);
-            }
+            let (button, a) = buttons[0];
+            let place = RECT { left: a.left, top: a.top, right: a.right, bottom: a.bottom };
+            let mark = RECT { left: a.left + px(PAD), right: a.left + px(PAD + MARK), ..place };
+            self.text(&[0xE71D], mark, &look.mark, colors.dim, DT_LEFT);
+            let name = RECT { left: mark.right, ..place };
+            self.text(&utf16(button.name()), name, &look.small, colors.text, DT_LEFT);
             // Dòng chữ nằm giữa hai bên.
             let foot = RECT {
                 left: buttons[0].1.right + px(10),
