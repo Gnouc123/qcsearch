@@ -9,7 +9,8 @@
 - Ba nút nguồn có ký hiệu nét mảnh, một màu. QCsearch tự vẽ nên máy nào cũng như nhau.
 - Bỏ nút Khóa và trang Nguồn (Đăng xuất, Hộp tắt máy của Windows). Khóa máy: Win+L. Đăng xuất: Ctrl+Alt+Delete. Muốn cập nhật rồi tắt máy: dùng menu Start của Windows (Ctrl+Esc).
 - Bỏ từ điển (`td `) và tìm trên web (`g `, dòng "Tìm trên web", gợi ý web, hai mục trong Cài đặt). QCsearch không còn gửi gì ra mạng. Bộ cài nhỏ đi vì không còn file từ điển khoảng 19 MB; cài bản mới sẽ xóa file cũ trong máy.
-- Phím tắt không đổi. Chưa thử trên Windows thật.
+- Phím tắt không đổi.
+- Đã thử trên Windows 10 LTSC, một màn hình; tốc độ mở ngang 1.7.0. Chưa bấm thử thật ba nút nguồn. Bấm nút Start khi menu của Windows đang mở (Ctrl+Esc) có 1 trên 25 lần QCsearch không hiện.
 
 ## 1.7.0 (29/12/2026)
 

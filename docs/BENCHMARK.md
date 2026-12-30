@@ -1,5 +1,20 @@
 # Số đo hiệu năng
 
+## Bản 1.8.0 trên máy của người dùng (30/12/2026)
+
+i3-7020U, RAM 8 GB, Windows 10 LTSC. Bản dựng MSVC. p50, hai lượt xen kẽ hai bản với bài `speed`:
+
+| | 1.7.0 | 1.8.0 |
+|---|---:|---:|
+| Cửa tìm (ms) | 14,0 và 13,9 | 13,8 và 14,3 |
+| Menu Start (ms) | 18,8 và 19,1 | 18,7 và 19,0 |
+| Win+Space, bản đã cài (ms) | 51,0 | 50,5 và 53,4 |
+| Phím Windows, bản đã cài (ms) | 49,5 | 46,5 và 48,6 |
+| RAM riêng trong cùng một bài đo (MB) | 2,4 | 2,1 |
+| RAM riêng lúc ẩn, bản đã cài (MB) | 3,3 | 4,4 đến 5,1 |
+
+Dòng cuối không cùng điều kiện: 1.8.0 vừa mở lại hoặc vừa chạy nhiều lượt tìm. CPU lúc ẩn: 0 ms trong 30 giây.
+
 ## Mở cửa sổ ở bản 1.5.0 (29/12/2026)
 
 Trong Wine trên máy ảo Linux, **chưa đo trên Windows thật**. Từ lúc cửa sổ nhận lệnh mở đến lúc vẽ xong, 200 lần, hai lượt xen kẽ hai bản. Đo lại: `cargo test --release -p qc-ui --test speed -- --ignored --nocapture`.
