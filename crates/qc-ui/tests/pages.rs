@@ -128,6 +128,39 @@ fn shutting_down_takes_two_choices_in_a_row() {
 }
 
 #[test]
+fn the_shut_down_button_also_takes_two_choices() {
+    for page in [Page::Pins, Page::Apps, Page::Power] {
+        let mut v = view(Door::Start);
+        v.open_page(page);
+        assert_eq!(v.press_power(Power::ShutDown), Action::None, "lần đầu chỉ hỏi lại");
+        assert_eq!((v.current_page(), v.armed()), (page, Some(Power::ShutDown)));
+        if page != Page::Power {
+            assert_eq!(v.footer(), "Bấm lần nữa để tắt máy");
+        }
+        assert_eq!(v.press_power(Power::ShutDown), Action::Power(Power::ShutDown));
+        // Gõ, đi bằng phím, hay cửa sổ ẩn đều hủy.
+        let ways: [fn(&mut View); 3] = [
+            |v| _ = v.typed("z"),
+            |v| {
+                if !v.arrow(Arrow::Down) {
+                    v.step(1)
+                }
+            },
+            |v| v.stop(),
+        ];
+        for go in ways {
+            let mut v = view(Door::Start);
+            v.open_page(page);
+            v.press_power(Power::ShutDown);
+            go(&mut v);
+            assert_eq!((v.armed(), v.press_power(Power::ShutDown)), (None, Action::None));
+        }
+    }
+    let mut v = view(Door::Start);
+    assert_eq!(v.press_power(Power::Lock), Action::Power(Power::Lock));
+}
+
+#[test]
 fn going_anywhere_else_cancels() {
     type Go = fn(&mut View);
     let ways: [(&str, Go); 9] = [

@@ -198,6 +198,8 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 
 - **Hàng nút cao 40 thay cho dòng chữ 28**, nên menu Start cao thêm 12 (510 thành 522 ở 96 DPI). Dòng chữ nhắc phím và báo lỗi vẫn còn, nằm giữa hàng nút. Cửa tìm không đổi.
 - **Nguồn là một trang trong cửa sổ,** không phải menu bật lên như kế hoạch: menu bật lên đóng ngay sau khi chọn nên không có chỗ để hỏi lại lần hai, và trang thì dùng được bằng phím.
+- **Nút Tắt máy ở hàng dưới cùng** (sau 1.7.0, theo yêu cầu của người dùng): đỡ phải vào trang Nguồn, vẫn hỏi lại lần hai ngay tại nút. Chuột rời nút là hủy. Trang Nguồn vẫn còn mục Tắt máy để dùng bằng phím.
+- **Menu Start rộng 620** (`home::WIDTH`), cửa sổ tìm vẫn 680. Vẫn 7 ô mỗi hàng nên chỗ của các ô ghim không đổi.
 - **Hỏi lại lần hai** nằm ở `View` để thử được trên Linux. Bấm đúp (trong thời gian bấm đúp của Windows) và giữ phím Enter không được tính là chọn lần hai.
 - **Không có cờ buộc tắt nào,** có bài thử quét mã nguồn (`tests/forbidden.rs`). Người khác đang đăng nhập cùng máy thì `InitiateShutdownW` từ chối và QCsearch hiện lời báo của Windows.
 - **Tắt máy** kèm `SHUTDOWN_HYBRID` khi `HiberbootEnabled` khác 0 và máy có file ngủ đông; không có cờ này thì Windows luôn tắt hẳn, lần bật sau chậm hơn. Khởi động lại thì không kèm.

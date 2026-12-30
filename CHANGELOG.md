@@ -4,7 +4,9 @@
 
 - Giao diện mới "Sáng thoáng" cho cửa sổ tìm và menu Start: mục đang mở là viên tròn xanh đậm, dòng đang chọn có nền xanh nhạt, chế độ tối dùng nền xám than thay cho đen.
 - Dải dưới cùng có màu riêng, tên phím nằm trong ô nhỏ, số kết quả ở bên phải.
-- Tính năng, phím tắt và cài đặt không đổi. Chưa thử trên Windows thật.
+- Menu Start hẹp hơn: rộng 620 thay cho 680. Cửa sổ tìm giữ nguyên.
+- Nút Tắt máy nằm ngay ở hàng dưới cùng của menu Start: bấm một lần thì nút sáng lên và hỏi lại, bấm lần nữa tại chỗ thì tắt máy. Đưa chuột đi chỗ khác, gõ phím hoặc Esc là hủy; bấm đúp chỉ tính là một lần. Khởi động lại, Đăng xuất vẫn ở nút Nguồn.
+- Phím tắt và cài đặt không đổi. Chưa thử trên Windows thật.
 
 ## 1.7.0 (29/12/2026)
 

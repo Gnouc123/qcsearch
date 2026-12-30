@@ -87,6 +87,10 @@ impl Power {
     }
 }
 
+fn again(p: Power) -> String {
+    format!("Bấm lần nữa để {}", p.name().to_lowercase())
+}
+
 /// Trang đang hiện ở menu Start khi chưa gõ gì.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Page {
@@ -1272,21 +1276,25 @@ impl View {
         match self.line() {
             Some(Line::Past(Past::Query(text))) => Action::Look(Scope::All, text.clone()),
             Some(Line::Offer(c) | Line::Card(c)) => match c.action.clone() {
-                Action::Power(p) if p.asks_twice() && self.armed != Some(p) => {
-                    self.disarm();
-                    self.armed = Some(p);
-                    let note = format!("Bấm lần nữa để {}", p.name().to_lowercase());
-                    self.cards
-                        .iter_mut()
-                        .filter(|c| c.action == Action::Power(p))
-                        .for_each(|c| c.note.clone_from(&note));
-                    self.notice = None;
-                    Action::None
-                }
+                Action::Power(p) => self.press_power(p),
                 action => action,
             },
             _ => Action::None,
         }
+    }
+
+    /// Chọn một việc về nguồn, từ trang Nguồn hoặc từ nút ở hàng dưới cùng. Việc đóng mọi ứng dụng thì
+    /// lần đầu chỉ hỏi lại.
+    pub fn press_power(&mut self, p: Power) -> Action {
+        if !p.asks_twice() || self.armed == Some(p) {
+            return Action::Power(p);
+        }
+        self.disarm();
+        self.armed = Some(p);
+        let note = again(p);
+        self.cards.iter_mut().filter(|c| c.action == Action::Power(p)).for_each(|c| c.note.clone_from(&note));
+        self.notice = None;
+        Action::None
     }
 
     /// Mở đúng `item`, kể cả khi danh sách đã đổi từ lúc người dùng chọn nó.
@@ -1735,6 +1743,7 @@ impl View {
         if !self.is_home() || !self.text.is_empty() {
             return false;
         }
+        self.disarm();
         if let Some(to) = self.beside(arrow) {
             self.chose = true;
             self.selected = to;
@@ -1769,6 +1778,11 @@ impl View {
     pub fn footer(&self) -> String {
         if let Some(n) = &self.notice {
             return n.clone();
+        }
+        if let Some(p) = self.armed
+            && self.page != Page::Power
+        {
+            return again(p);
         }
         if self.past.is_some() {
             let off = if self.remembers { "" } else { "   (đang tắt ghi thêm)" };

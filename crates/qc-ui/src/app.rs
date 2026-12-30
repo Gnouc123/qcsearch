@@ -40,7 +40,7 @@ use crate::content::texts::Texts;
 use crate::dialog::{Command, Dialog, pick_folder};
 use crate::draw::{self, Button, EDIT_HEIGHT, EDIT_LEFT, EDIT_RIGHT, Frame, INPUT, Look, Row, Spot, WIDTH, scale};
 use crate::history::{self, Item, Past, Saver};
-use crate::home::{Arrow, ROW};
+use crate::home::{self, Arrow, ROW};
 use crate::hook;
 use crate::hotkey::{Keys, START_ID};
 use crate::icon::IconKey;
@@ -63,6 +63,7 @@ pub const QUIT: &str = "QCsearch.Quit";
 /// Mở cửa sổ Cài đặt.
 pub const SETTINGS: &str = "QCsearch.Settings";
 
+const SHUT_DOWN: Spot = Spot::Button(Button::ShutDown);
 const WM_TRAY: u32 = WM_APP + 2;
 const TIMER: usize = 1;
 /// Nhịp hỏi lại khi dịch vụ chưa chạy hoặc đang đọc ổ. Chỉ chạy khi cửa sổ đang hiện.
@@ -586,7 +587,7 @@ impl App {
         // SAFETY: các biến là nơi nhận.
         unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
         let (screen, work) = taskbar::monitor_areas(monitor);
-        let width = scale(WIDTH, dpi).min(work.width());
+        let width = scale(if door == Door::Start { home::WIDTH } else { WIDTH }, dpi).min(work.width());
         // Menu Start luôn cao bằng nhau để ô nhập không nhảy, chỉ bớt dòng khi màn hình thấp.
         let room = (work.height() * 96 / dpi as i32 - draw::start_height(0)) / ROW;
         let rows = if door == Door::Start { room.clamp(1, ROWS as i32) as usize } else { ROWS };
@@ -838,6 +839,7 @@ impl App {
                 Page::Apps => Some(Button::Apps),
                 Page::Power => Some(Button::Power),
             }),
+            armed: view.armed() == Some(Power::ShutDown),
         };
         draw::paint(self.window, &self.look.borrow(), &frame);
     }
@@ -1299,6 +1301,7 @@ impl App {
                 };
             }
             _ if self.cancel_drag() => {}
+            _ if self.view.borrow().current_page() != Page::Power && self.view.borrow_mut().disarm() => {}
             _ if self.view.borrow_mut().leave_history() => {}
             _ if self.view.borrow_mut().leave_page() => {}
             // Lần lượt: xóa chữ, về mục Tất cả, rồi ẩn.
@@ -1350,7 +1353,11 @@ impl App {
         }
         let spot = self.spot(at);
         let hot = spot.filter(|s| !matches!(s, Spot::Row(_) | Spot::Group(_)));
-        if self.hot.replace(hot) != hot {
+        let was = self.hot.replace(hot);
+        if was == Some(SHUT_DOWN) && hot != was {
+            self.view.borrow_mut().disarm();
+        }
+        if was != hot {
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_LEAVE,
@@ -1362,7 +1369,7 @@ impl App {
             self.update();
         }
         let Some(Spot::Row(row)) = spot else {
-            if self.view.borrow_mut().disarm() {
+            if spot != Some(SHUT_DOWN) && self.view.borrow_mut().disarm() {
                 self.update();
             }
             return;
@@ -1382,11 +1389,7 @@ impl App {
         match self.spot(at) {
             None | Some(Spot::Group(_)) => {}
             Some(Spot::Row(row)) => {
-                // Bấm đúp là một lần chọn, không phải hai: không được tắt máy vì quen tay.
-                // SAFETY: hai hàm này không nhận con trỏ.
-                let (now, twice) = unsafe { (GetMessageTime() as u32, GetDoubleClickTime()) };
-                let last = self.clicked.replace(now);
-                if self.view.borrow().armed().is_some() && now.wrapping_sub(last) < twice {
+                if self.is_hasty() {
                     return;
                 }
                 let action = self.view.borrow_mut().click(row, how());
@@ -1395,11 +1398,20 @@ impl App {
                 }
                 self.act(action);
             }
+            Some(SHUT_DOWN) if self.is_hasty() => {}
             Some(Spot::Button(button)) => self.press_button(button),
             Some(Spot::Scope(scope)) => self.look(scope, &self.input_text()),
             Some(Spot::Menu) => self.menu(),
             Some(Spot::Filter) => self.filter_menu(),
         }
+    }
+
+    /// Bấm đúp là một lần chọn, không phải hai: không được tắt máy vì quen tay.
+    fn is_hasty(&self) -> bool {
+        // SAFETY: hai hàm này không nhận con trỏ.
+        let (now, twice) = unsafe { (GetMessageTime() as u32, GetDoubleClickTime()) };
+        let last = self.clicked.replace(now);
+        self.view.borrow().armed().is_some() && now.wrapping_sub(last) < twice
     }
 
     fn press_button(&self, button: Button) {
@@ -1408,6 +1420,11 @@ impl App {
             Button::Sleep => return self.act(Action::Power(Power::Sleep)),
             Button::Apps => Page::Apps,
             Button::Power => Page::Power,
+            Button::ShutDown => {
+                let action = self.view.borrow_mut().press_power(Power::ShutDown);
+                self.update();
+                return self.act(action);
+            }
         };
         // Bấm lại nút đang sáng thì về bảng ghim.
         let again = self.view.borrow().current_page() == page;
@@ -1872,7 +1889,9 @@ impl App {
             WM_CAPTURECHANGED if l != self.window as isize => _ = self.cancel_drag(),
             WM_LBUTTONUP if self.drop_tile(at) => {}
             WM_MOUSELEAVE => {
-                self.hot.set(None);
+                if self.hot.take() == Some(SHUT_DOWN) {
+                    self.view.borrow_mut().disarm();
+                }
                 self.update();
             }
             WM_LBUTTONUP => self.click(at),

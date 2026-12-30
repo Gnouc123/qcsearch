@@ -399,7 +399,7 @@ fn the_buttons_at_the_bottom_work() {
     w.wait_visible(false);
     assert!(w.eventually(|| p.opened() == r"shell:AppsFolder\Excel0"), "{}", p.opened());
     // Khóa, Ngủ: làm ngay.
-    for (x, want) in [(497, "Lock"), (563, "Sleep")] {
+    for (x, want) in [(350, "Lock"), (417, "Sleep")] {
         open();
         click(x, bar);
         w.wait_visible(false);
@@ -408,10 +408,10 @@ fn the_buttons_at_the_bottom_work() {
     // Đang gõ dở cũng mở được trang Nguồn. Bấm đúp hay giữ Enter không phải là chọn hai lần.
     open();
     write("excel");
-    click(650, bar);
+    click(488, bar);
     save_picture(&w, "nguon");
     assert!(w.text().is_empty());
-    let at = [&"640".to_owned(), &(top + row(0)).to_string()].map(String::from);
+    let at = [&"560".to_owned(), &(top + row(0)).to_string()].map(String::from);
     _ = Command::new(r"Z:\usr\bin\xdotool")
         .args(["mousemove", &at[0], &at[1], "sleep", "0.1", "click", "--repeat", "2", "--delay", "60", "1"])
         .status();
@@ -419,14 +419,36 @@ fn the_buttons_at_the_bottom_work() {
     save_picture(&w, "nguon-hoi-lai");
     assert!(w.is_visible() && p.opened() == "Sleep", "bấm đúp đã tắt máy: {}", p.opened());
     // Đi sang dòng khác thì phải hỏi lại từ đầu.
-    click(640, row(1));
+    click(560, row(1));
     std::thread::sleep(Duration::from_millis(600));
-    click(640, row(0));
+    click(560, row(0));
     std::thread::sleep(Duration::from_millis(600));
     assert!(w.is_visible() && p.opened() == "Sleep", "{}", p.opened());
-    click(640, row(0));
+    // Nút Tắt máy: bấm đúp chỉ là hỏi lại, chuột đi chỗ khác thì hủy, bấm hai lần tại chỗ thì tắt.
+    press(&[VK_ESCAPE]);
+    let at = ["570".to_owned(), (top + bar).to_string()];
+    _ = Command::new(r"Z:\usr\bin\xdotool")
+        .args(["mousemove", &at[0], &at[1], "sleep", "0.1", "click", "--repeat", "2", "--delay", "60", "1"])
+        .status();
+    std::thread::sleep(Duration::from_millis(900));
+    save_picture(&w, "tat-may-hoi-lai");
+    assert!(w.is_visible() && p.opened() == "Sleep", "bấm đúp đã tắt máy: {}", p.opened());
+    _ = Command::new(r"Z:\usr\bin\xdotool").args(["mousemove", "300", &(top + 300).to_string()]).status();
+    std::thread::sleep(Duration::from_millis(600));
+    click(570, bar);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(w.is_visible() && p.opened() == "Sleep", "{}", p.opened());
+    click(570, bar);
     w.wait_visible(false);
     assert!(w.eventually(|| p.opened() == "ShutDown"), "{}", p.opened());
+    // Trang Nguồn vẫn tắt được máy như trước.
+    open();
+    click(488, bar);
+    click(560, row(1));
+    std::thread::sleep(Duration::from_millis(600));
+    click(560, row(1));
+    w.wait_visible(false);
+    assert!(w.eventually(|| p.opened() == "Restart"), "{}", p.opened());
 }
 
 /// Kéo từ điểm này đến điểm kia bằng chuột của màn hình X, rồi thả hoặc bấm phím trước khi thả.
@@ -470,7 +492,7 @@ fn pins_are_taken_from_windows_and_dragged() {
     assert!(w.eventually(|| names() == [first]), "{:?}", names());
     save_picture(&w, "da-lay-ghim");
     let tile = move |column: i32, row: i32, right: bool| {
-        (12 + column * 93 + if right { 80 } else { 12 }, top + 104 + 26 + row * 72 + 36)
+        (12 + column * 85 + if right { 73 } else { 12 }, top + 104 + 26 + row * 72 + 36)
     };
     // Ô đầu đến sau ô thứ ba.
     let dragging = std::thread::spawn(move || drag(tile(0, 0, false), tile(2, 0, true), None));

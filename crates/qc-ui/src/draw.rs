@@ -14,11 +14,11 @@ use crate::content::needle::Snippet;
 use crate::format::{date, footer_parts, size, split_path};
 use crate::history::Past;
 pub use crate::home::scale;
-use crate::home::{Layout, ROW};
+use crate::home::{Layout, ROW, WIDTH as START_WIDTH};
 use crate::shapes::{Area, Picture};
 use crate::view::{Line, Power, ROWS, Scope, Symbol};
 
-/// Kích thước ở 96 DPI.
+/// Kích thước ở 96 DPI. Bề rộng của cửa sổ tìm; menu Start là [`home::WIDTH`](crate::home::WIDTH).
 pub const WIDTH: i32 = 680;
 pub const INPUT: i32 = 60;
 /// Hàng nút chọn mục, ngay dưới ô nhập.
@@ -62,11 +62,12 @@ pub enum Button {
     Lock,
     Sleep,
     Power,
+    ShutDown,
 }
 
 impl Button {
     /// Nút đầu nằm bên trái, các nút còn lại dồn sang phải.
-    const ALL: [Self; 4] = [Self::Apps, Self::Lock, Self::Sleep, Self::Power];
+    const ALL: [Self; 5] = [Self::Apps, Self::Lock, Self::Sleep, Self::Power, Self::ShutDown];
 
     fn name(self) -> &'static str {
         match self {
@@ -74,6 +75,7 @@ impl Button {
             Self::Lock => Power::Lock.name(),
             Self::Sleep => Power::Sleep.name(),
             Self::Power => "Nguồn",
+            Self::ShutDown => Power::ShutDown.name(),
         }
     }
 
@@ -82,7 +84,9 @@ impl Button {
             Self::Apps => 0xE71D,
             Self::Lock => 0xE72E,
             Self::Sleep => 0xE708,
-            Self::Power => 0xE7E8,
+            // Ba chấm.
+            Self::Power => 0xE712,
+            Self::ShutDown => 0xE7E8,
         }
     }
 }
@@ -253,7 +257,7 @@ pub struct Look {
     /// Mép trái, mép phải của từng nút chọn mục.
     chips: Vec<(Scope, i32, i32)>,
     /// Bề rộng các nút ở hàng dưới cùng, theo thứ tự trong [`Button::ALL`].
-    bar: [i32; 4],
+    bar: [i32; 5],
     input: Font,
     name: Font,
     small: Font,
@@ -326,7 +330,7 @@ impl Look {
 
 impl Look {
     /// Chỗ của các nút ở hàng dưới cùng, trong cửa sổ cỡ này.
-    fn buttons(&self, width: i32, height: i32) -> [(Button, Area); 4] {
+    fn buttons(&self, width: i32, height: i32) -> [(Button, Area); 5] {
         let px = |n| self.px(n);
         let (top, bottom) = (height - px(BAR - 5), height - px(5));
         let mut right = width - px(MARGIN - 6);
@@ -364,13 +368,19 @@ fn buttons(look: &Look, width: i32, i: i32) -> RECT {
     RECT { left: right - px(BUTTON), top, right, bottom: top + px(BUTTON) }
 }
 
-/// Xếp các nút chọn mục theo bề rộng thật của chữ.
+/// Xếp các nút chọn mục theo bề rộng thật của chữ, chung cho hai cửa. Font rộng hơn Segoe UI thì bớt
+/// khoảng trống hai đầu chữ để vẫn vừa menu Start.
 fn chips(font: &Font, dpi: u32) -> Vec<(Scope, i32, i32)> {
     let mut left = scale(MARGIN - 4, dpi);
     // SAFETY: DC tạo và hủy trong hàm này; font còn sống.
     let dc = unsafe { CreateCompatibleDC(null_mut()) };
-    let list = Scope::ALL.map(|scope| {
-        let right = left + width_of(dc, &utf16(scope.name()), font) + 2 * scale(9, dpi);
+    let widths = Scope::ALL.map(|scope| (scope, width_of(dc, &utf16(scope.name()), font)));
+    let count = widths.len() as i32;
+    let words: i32 = widths.iter().map(|w| w.1).sum();
+    let room = scale(START_WIDTH, dpi) - 2 * left - words - (count - 1) * scale(2, dpi);
+    let pad = (room / (2 * count)).clamp(scale(3, dpi), scale(9, dpi));
+    let list = widths.map(|(scope, width)| {
+        let right = left + width + 2 * pad;
         let chip = (scope, left, right);
         left = right + scale(2, dpi);
         chip
@@ -381,7 +391,7 @@ fn chips(font: &Font, dpi: u32) -> Vec<(Scope, i32, i32)> {
 }
 
 /// Bề rộng các nút ở hàng dưới cùng, theo bề rộng thật của chữ.
-fn bar(font: &Font, dpi: u32) -> [i32; 4] {
+fn bar(font: &Font, dpi: u32) -> [i32; 5] {
     // SAFETY: DC tạo và hủy trong hàm này; font còn sống.
     let dc = unsafe { CreateCompatibleDC(null_mut()) };
     let widths = Button::ALL.map(|b| width_of(dc, &utf16(b.name()), font) + scale(MARK + 2 * PAD, dpi));
@@ -437,6 +447,8 @@ pub struct Frame<'a> {
     pub hot: Option<Spot>,
     /// Hàng nút của menu Start, kèm nút của trang đang mở. `None` ở cửa sổ tìm.
     pub bar: Option<Option<Button>>,
+    /// Nút Tắt máy đang chờ bấm lần nữa.
+    pub armed: bool,
 }
 
 /// Vẽ ra bộ đệm rồi mới chép lên màn hình, để không nháy.
@@ -548,7 +560,9 @@ impl Canvas<'_> {
         p.cover(line(band), 0, colors.line, 255);
         if let Some(open) = frame.bar {
             for (button, a) in look.buttons(client.right, client.bottom) {
-                if open == Some(button) {
+                if frame.armed && button == Button::ShutDown {
+                    p.cover(a, px(8), colors.accent, 255);
+                } else if open == Some(button) {
                     p.cover(a, px(8), colors.selected, 255);
                 } else if frame.hot == Some(Spot::Button(button)) {
                     p.cover(a, px(8), colors.hover, 255);
@@ -674,9 +688,13 @@ impl Canvas<'_> {
             for (button, a) in &buttons {
                 let left = a.left + px(PAD);
                 let mark = RECT { left, top: a.top, right: left + px(MARK), bottom: a.bottom };
-                self.text(&[button.symbol()], mark, &look.mark, colors.dim, DT_LEFT);
+                let (dim, text) = match frame.armed && *button == Button::ShutDown {
+                    true => (colors.on_accent, colors.on_accent),
+                    false => (colors.dim, colors.text),
+                };
+                self.text(&[button.symbol()], mark, &look.mark, dim, DT_LEFT);
                 let name = RECT { left: mark.right, right: a.right, ..mark };
-                self.text(&utf16(button.name()), name, &look.small, colors.text, DT_LEFT);
+                self.text(&utf16(button.name()), name, &look.small, text, DT_LEFT);
             }
             // Dòng chữ nằm giữa hai bên.
             let foot = RECT {
@@ -685,7 +703,8 @@ impl Canvas<'_> {
                 right: buttons[1].1.left - px(10),
                 ..client
             };
-            return self.text(&utf16(&frame.footer), foot, &look.small, colors.dim, DT_LEFT | DT_END_ELLIPSIS);
+            let color = if frame.armed { colors.text } else { colors.dim };
+            return self.text(&utf16(&frame.footer), foot, &look.small, color, DT_LEFT | DT_END_ELLIPSIS);
         }
         let foot = self.foot(client, &frame.footer);
         for key in &foot.keys {
