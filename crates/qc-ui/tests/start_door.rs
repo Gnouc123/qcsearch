@@ -384,7 +384,6 @@ fn the_buttons_at_the_bottom_work() {
     let top = screen().1 - 40 - HEIGHT;
     let click = |x: i32, y: i32| mouse(x, top + y, "1");
     let bar = HEIGHT - 20;
-    let row = |i: i32| 104 + 48 * i + 24;
     // Mọi ứng dụng: từ A đến Z. Esc về bảng ghim, Esc nữa thì ẩn.
     open();
     save_picture(&w, "hang-nut");
@@ -398,57 +397,34 @@ fn the_buttons_at_the_bottom_work() {
     press(&[VK_RETURN]);
     w.wait_visible(false);
     assert!(w.eventually(|| p.opened() == r"shell:AppsFolder\Excel0"), "{}", p.opened());
-    // Khóa, Ngủ: làm ngay.
-    for (x, want) in [(350, "Lock"), (417, "Sleep")] {
+    // Ngủ: làm ngay.
+    let [sleep, restart, shut_down] = [513, 553, 593];
+    open();
+    click(sleep, bar);
+    w.wait_visible(false);
+    assert!(w.eventually(|| p.opened() == "Sleep"), "{}", p.opened());
+    // Khởi động lại, Tắt máy: bấm đúp chỉ là hỏi lại, chuột đi chỗ khác thì hủy, bấm hai lần tại chỗ thì làm.
+    for (x, want) in [(restart, "Restart"), (shut_down, "ShutDown")] {
+        let before = p.opened();
         open();
+        let at = [x.to_string(), (top + bar).to_string()];
+        _ = Command::new(r"Z:\usr\bin\xdotool")
+            .args(["mousemove", &at[0], &at[1], "sleep", "0.5", "click", "--repeat", "2", "--delay", "60", "1"])
+            .status();
+        std::thread::sleep(Duration::from_millis(400));
+        save_picture(&w, &format!("chi-vao-{want}"));
+        std::thread::sleep(Duration::from_millis(900));
+        save_picture(&w, &format!("hoi-lai-{want}"));
+        assert!(w.is_visible() && p.opened() == before, "bấm đúp đã làm luôn: {}", p.opened());
+        _ = Command::new(r"Z:\usr\bin\xdotool").args(["mousemove", "300", &(top + 300).to_string()]).status();
+        std::thread::sleep(Duration::from_millis(600));
+        click(x, bar);
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(w.is_visible() && p.opened() == before, "{}", p.opened());
         click(x, bar);
         w.wait_visible(false);
         assert!(w.eventually(|| p.opened() == want), "{}", p.opened());
     }
-    // Đang gõ dở cũng mở được trang Nguồn. Bấm đúp hay giữ Enter không phải là chọn hai lần.
-    open();
-    write("excel");
-    click(488, bar);
-    save_picture(&w, "nguon");
-    assert!(w.text().is_empty());
-    let at = [&"560".to_owned(), &(top + row(0)).to_string()].map(String::from);
-    _ = Command::new(r"Z:\usr\bin\xdotool")
-        .args(["mousemove", &at[0], &at[1], "sleep", "0.1", "click", "--repeat", "2", "--delay", "60", "1"])
-        .status();
-    std::thread::sleep(Duration::from_millis(900));
-    save_picture(&w, "nguon-hoi-lai");
-    assert!(w.is_visible() && p.opened() == "Sleep", "bấm đúp đã tắt máy: {}", p.opened());
-    // Đi sang dòng khác thì phải hỏi lại từ đầu.
-    click(560, row(1));
-    std::thread::sleep(Duration::from_millis(600));
-    click(560, row(0));
-    std::thread::sleep(Duration::from_millis(600));
-    assert!(w.is_visible() && p.opened() == "Sleep", "{}", p.opened());
-    // Nút Tắt máy: bấm đúp chỉ là hỏi lại, chuột đi chỗ khác thì hủy, bấm hai lần tại chỗ thì tắt.
-    press(&[VK_ESCAPE]);
-    let at = ["570".to_owned(), (top + bar).to_string()];
-    _ = Command::new(r"Z:\usr\bin\xdotool")
-        .args(["mousemove", &at[0], &at[1], "sleep", "0.1", "click", "--repeat", "2", "--delay", "60", "1"])
-        .status();
-    std::thread::sleep(Duration::from_millis(900));
-    save_picture(&w, "tat-may-hoi-lai");
-    assert!(w.is_visible() && p.opened() == "Sleep", "bấm đúp đã tắt máy: {}", p.opened());
-    _ = Command::new(r"Z:\usr\bin\xdotool").args(["mousemove", "300", &(top + 300).to_string()]).status();
-    std::thread::sleep(Duration::from_millis(600));
-    click(570, bar);
-    std::thread::sleep(Duration::from_millis(600));
-    assert!(w.is_visible() && p.opened() == "Sleep", "{}", p.opened());
-    click(570, bar);
-    w.wait_visible(false);
-    assert!(w.eventually(|| p.opened() == "ShutDown"), "{}", p.opened());
-    // Trang Nguồn vẫn tắt được máy như trước.
-    open();
-    click(488, bar);
-    click(560, row(1));
-    std::thread::sleep(Duration::from_millis(600));
-    click(560, row(1));
-    w.wait_visible(false);
-    assert!(w.eventually(|| p.opened() == "Restart"), "{}", p.opened());
 }
 
 /// Kéo từ điểm này đến điểm kia bằng chuột của màn hình X, rồi thả hoặc bấm phím trước khi thả.

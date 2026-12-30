@@ -53,7 +53,7 @@ use crate::place::{menu_corner, search_corner};
 use crate::settings::Choices;
 use crate::shapes::Area;
 use crate::start_button::{self, Catcher, Way};
-use crate::view::{Action, Door, HomeSpot, How, Line, Page, Power, ROWS, Scope, View, can_be_admin};
+use crate::view::{Action, Door, HomeSpot, How, Line, Page, ROWS, Scope, View, can_be_admin};
 use crate::web::Engine;
 use crate::{clipboard, lookup, prompt, settings, setup, start_menu, taskbar};
 
@@ -63,7 +63,6 @@ pub const QUIT: &str = "QCsearch.Quit";
 /// Mở cửa sổ Cài đặt.
 pub const SETTINGS: &str = "QCsearch.Settings";
 
-const SHUT_DOWN: Spot = Spot::Button(Button::ShutDown);
 const WM_TRAY: u32 = WM_APP + 2;
 const TIMER: usize = 1;
 /// Nhịp hỏi lại khi dịch vụ chưa chạy hoặc đang đọc ổ. Chỉ chạy khi cửa sổ đang hiện.
@@ -830,16 +829,19 @@ impl App {
         let frame = Frame {
             rows: rows.collect(),
             home,
-            footer: view.footer(),
+            // Nút chỉ có ký hiệu thì chuột chỉ vào sẽ hiện tên.
+            footer: match self.hot.get() {
+                Some(Spot::Button(b @ Button::Power(_))) if view.armed().is_none() => b.name().into(),
+                _ => view.footer(),
+            },
             utc_offset: view.utc_offset(),
             scope: view.scope(),
             hot: self.hot.get(),
             bar: (view.door() == Door::Start).then(|| match view.current_page() {
                 Page::Pins => None,
                 Page::Apps => Some(Button::Apps),
-                Page::Power => Some(Button::Power),
             }),
-            armed: view.armed() == Some(Power::ShutDown),
+            armed: view.armed(),
         };
         draw::paint(self.window, &self.look.borrow(), &frame);
     }
@@ -1301,7 +1303,7 @@ impl App {
                 };
             }
             _ if self.cancel_drag() => {}
-            _ if self.view.borrow().current_page() != Page::Power && self.view.borrow_mut().disarm() => {}
+            _ if self.view.borrow_mut().disarm() => {}
             _ if self.view.borrow_mut().leave_history() => {}
             _ if self.view.borrow_mut().leave_page() => {}
             // Lần lượt: xóa chữ, về mục Tất cả, rồi ẩn.
@@ -1354,10 +1356,9 @@ impl App {
         let spot = self.spot(at);
         let hot = spot.filter(|s| !matches!(s, Spot::Row(_) | Spot::Group(_)));
         let was = self.hot.replace(hot);
-        if was == Some(SHUT_DOWN) && hot != was {
-            self.view.borrow_mut().disarm();
-        }
         if was != hot {
+            // Chuột rời nút là hủy việc đang chờ bấm lần nữa.
+            self.view.borrow_mut().disarm();
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_LEAVE,
@@ -1369,16 +1370,13 @@ impl App {
             self.update();
         }
         let Some(Spot::Row(row)) = spot else {
-            if spot != Some(SHUT_DOWN) && self.view.borrow_mut().disarm() {
-                self.update();
-            }
             return;
         };
         let moved = {
             let mut v = self.view.borrow_mut();
-            let before = (v.selected(), v.armed());
+            let before = v.selected();
             v.point(row);
-            (v.selected(), v.armed()) != before
+            v.selected() != before
         };
         if moved {
             self.update();
@@ -1389,16 +1387,13 @@ impl App {
         match self.spot(at) {
             None | Some(Spot::Group(_)) => {}
             Some(Spot::Row(row)) => {
-                if self.is_hasty() {
-                    return;
-                }
                 let action = self.view.borrow_mut().click(row, how());
                 if action == Action::None {
                     self.update();
                 }
                 self.act(action);
             }
-            Some(SHUT_DOWN) if self.is_hasty() => {}
+            Some(Spot::Button(Button::Power(_))) if self.is_hasty() => {}
             Some(Spot::Button(button)) => self.press_button(button),
             Some(Spot::Scope(scope)) => self.look(scope, &self.input_text()),
             Some(Spot::Menu) => self.menu(),
@@ -1416,12 +1411,9 @@ impl App {
 
     fn press_button(&self, button: Button) {
         let page = match button {
-            Button::Lock => return self.act(Action::Power(Power::Lock)),
-            Button::Sleep => return self.act(Action::Power(Power::Sleep)),
             Button::Apps => Page::Apps,
-            Button::Power => Page::Power,
-            Button::ShutDown => {
-                let action = self.view.borrow_mut().press_power(Power::ShutDown);
+            Button::Power(p) => {
+                let action = self.view.borrow_mut().press_power(p);
                 self.update();
                 return self.act(action);
             }
@@ -1889,9 +1881,8 @@ impl App {
             WM_CAPTURECHANGED if l != self.window as isize => _ = self.cancel_drag(),
             WM_LBUTTONUP if self.drop_tile(at) => {}
             WM_MOUSELEAVE => {
-                if self.hot.take() == Some(SHUT_DOWN) {
-                    self.view.borrow_mut().disarm();
-                }
+                self.hot.set(None);
+                self.view.borrow_mut().disarm();
                 self.update();
             }
             WM_LBUTTONUP => self.click(at),
@@ -2013,9 +2004,6 @@ const REDRAWS: &[u32] = &[
     EM_UNDO,
 ];
 
-/// Trong tin nhắn phím: phím này đã được giữ từ trước.
-const HELD: LPARAM = 1 << 30;
-
 unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // SAFETY: ô nhập luôn là con của cửa sổ do `create_window` tạo.
     let Some(app) = (unsafe { app(GetParent(edit)) }) else {
@@ -2023,8 +2011,6 @@ unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPAR
         return unsafe { DefWindowProcW(edit, message, w, l) };
     };
     match message {
-        // Giữ phím Enter không được tính là chọn hai lần.
-        WM_KEYDOWN if w == VK_RETURN as usize && l & HELD != 0 && app.view.borrow().armed().is_some() => return 0,
         WM_KEYDOWN if app.key(w as u16) => return 0,
         // Ký tự điều khiển sinh ra từ Enter, Esc, Ctrl+Backspace: ô nhập sẽ kêu bíp hoặc chèn ô vuông.
         WM_CHAR if matches!(w, 0x09 | 0x0A | 0x0D | 0x1B | 0x7F) => return 0,

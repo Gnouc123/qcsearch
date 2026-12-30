@@ -42,9 +42,9 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
   - Sắp xếp: bấm chuột phải vào ô đã ghim để chuyển nhóm, đưa lên trước, ra sau, hoặc bỏ ghim.
     Bấm chuột phải vào tên nhóm để đổi tên hoặc xóa nhóm.
   - Ô có dấu hỏi là ứng dụng không còn trong máy.
-  - Hàng nút dưới cùng: Mọi ứng dụng (danh sách A đến Z), Khóa, Ngủ, Nguồn, Tắt máy.
-    Nút Tắt máy phải bấm hai lần. Trong Nguồn, khởi động lại và đăng xuất cũng phải bấm hai lần. Có bản cập nhật Windows đang chờ thì chọn
-    "Hộp tắt máy của Windows".
+  - Hàng nút dưới cùng: Mọi ứng dụng (danh sách A đến Z), và ba ký hiệu Ngủ, Khởi động lại, Tắt máy.
+    Chỉ chuột vào thì hiện tên. Khởi động lại và Tắt máy phải bấm hai lần.
+    Có bản cập nhật Windows đang chờ thì tắt máy từ menu Start của Windows (Ctrl+Esc).
   - Bảng ghim nằm ở %LOCALAPPDATA%\QCsearch\ghim.txt, bản trước đó ở ghim.bak.
 
   Win+Space, Win+S     mở hoặc ẩn cửa sổ tìm (tắt riêng Win+S được trong Cài đặt)

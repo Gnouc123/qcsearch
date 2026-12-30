@@ -59,34 +59,28 @@ pub fn start_height(rows: usize) -> i32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
     Apps,
-    Lock,
-    Sleep,
-    Power,
-    ShutDown,
+    Power(Power),
 }
 
 impl Button {
     /// Nút đầu nằm bên trái, các nút còn lại dồn sang phải.
-    const ALL: [Self; 5] = [Self::Apps, Self::Lock, Self::Sleep, Self::Power, Self::ShutDown];
+    const ALL: [Self; 4] =
+        [Self::Apps, Self::Power(Power::Sleep), Self::Power(Power::Restart), Self::Power(Power::ShutDown)];
 
-    fn name(self) -> &'static str {
+    /// Nút về nguồn chỉ hiện ký hiệu; tên hiện ở dòng chữ bên cạnh khi chuột chỉ vào.
+    pub fn name(self) -> &'static str {
         match self {
             Self::Apps => "Mọi ứng dụng",
-            Self::Lock => Power::Lock.name(),
-            Self::Sleep => Power::Sleep.name(),
-            Self::Power => "Nguồn",
-            Self::ShutDown => Power::ShutDown.name(),
+            Self::Power(p) => p.name(),
         }
     }
 
     fn symbol(self) -> u16 {
         match self {
             Self::Apps => 0xE71D,
-            Self::Lock => 0xE72E,
-            Self::Sleep => 0xE708,
-            // Ba chấm.
-            Self::Power => 0xE712,
-            Self::ShutDown => 0xE7E8,
+            Self::Power(Power::Sleep) => 0xE708,
+            Self::Power(Power::Restart) => 0xE777,
+            Self::Power(Power::ShutDown) => 0xE7E8,
         }
     }
 }
@@ -257,7 +251,7 @@ pub struct Look {
     /// Mép trái, mép phải của từng nút chọn mục.
     chips: Vec<(Scope, i32, i32)>,
     /// Bề rộng các nút ở hàng dưới cùng, theo thứ tự trong [`Button::ALL`].
-    bar: [i32; 5],
+    bar: [i32; 4],
     input: Font,
     name: Font,
     small: Font,
@@ -330,7 +324,7 @@ impl Look {
 
 impl Look {
     /// Chỗ của các nút ở hàng dưới cùng, trong cửa sổ cỡ này.
-    fn buttons(&self, width: i32, height: i32) -> [(Button, Area); 5] {
+    fn buttons(&self, width: i32, height: i32) -> [(Button, Area); 4] {
         let px = |n| self.px(n);
         let (top, bottom) = (height - px(BAR - 5), height - px(5));
         let mut right = width - px(MARGIN - 6);
@@ -391,10 +385,13 @@ fn chips(font: &Font, dpi: u32) -> Vec<(Scope, i32, i32)> {
 }
 
 /// Bề rộng các nút ở hàng dưới cùng, theo bề rộng thật của chữ.
-fn bar(font: &Font, dpi: u32) -> [i32; 5] {
+fn bar(font: &Font, dpi: u32) -> [i32; 4] {
     // SAFETY: DC tạo và hủy trong hàm này; font còn sống.
     let dc = unsafe { CreateCompatibleDC(null_mut()) };
-    let widths = Button::ALL.map(|b| width_of(dc, &utf16(b.name()), font) + scale(MARK + 2 * PAD, dpi));
+    let widths = Button::ALL.map(|b| match b {
+        Button::Apps => width_of(dc, &utf16(b.name()), font) + scale(MARK + 2 * PAD, dpi),
+        Button::Power(_) => scale(BUTTON, dpi),
+    });
     // SAFETY: như trên. Hủy DC trước font nên font không còn bị giữ.
     unsafe { DeleteDC(dc) };
     widths
@@ -447,8 +444,8 @@ pub struct Frame<'a> {
     pub hot: Option<Spot>,
     /// Hàng nút của menu Start, kèm nút của trang đang mở. `None` ở cửa sổ tìm.
     pub bar: Option<Option<Button>>,
-    /// Nút Tắt máy đang chờ bấm lần nữa.
-    pub armed: bool,
+    /// Việc đang chờ bấm nút lần nữa.
+    pub armed: Option<Power>,
 }
 
 /// Vẽ ra bộ đệm rồi mới chép lên màn hình, để không nháy.
@@ -560,7 +557,7 @@ impl Canvas<'_> {
         p.cover(line(band), 0, colors.line, 255);
         if let Some(open) = frame.bar {
             for (button, a) in look.buttons(client.right, client.bottom) {
-                if frame.armed && button == Button::ShutDown {
+                if frame.armed.map(Button::Power) == Some(button) {
                     p.cover(a, px(8), colors.accent, 255);
                 } else if open == Some(button) {
                     p.cover(a, px(8), colors.selected, 255);
@@ -686,15 +683,16 @@ impl Canvas<'_> {
         if frame.bar.is_some() {
             let buttons = look.buttons(client.right, client.bottom);
             for (button, a) in &buttons {
-                let left = a.left + px(PAD);
-                let mark = RECT { left, top: a.top, right: left + px(MARK), bottom: a.bottom };
-                let (dim, text) = match frame.armed && *button == Button::ShutDown {
-                    true => (colors.on_accent, colors.on_accent),
-                    false => (colors.dim, colors.text),
-                };
-                self.text(&[button.symbol()], mark, &look.mark, dim, DT_LEFT);
-                let name = RECT { left: mark.right, right: a.right, ..mark };
-                self.text(&utf16(button.name()), name, &look.small, text, DT_LEFT);
+                let place = RECT { left: a.left, top: a.top, right: a.right, bottom: a.bottom };
+                if let Button::Power(p) = button {
+                    let color = if frame.armed == Some(*p) { colors.on_accent } else { colors.dim };
+                    self.text(&[button.symbol()], place, &look.symbol, color, DT_CENTER);
+                    continue;
+                }
+                let mark = RECT { left: a.left + px(PAD), right: a.left + px(PAD + MARK), ..place };
+                self.text(&[button.symbol()], mark, &look.mark, colors.dim, DT_LEFT);
+                let name = RECT { left: mark.right, ..place };
+                self.text(&utf16(button.name()), name, &look.small, colors.text, DT_LEFT);
             }
             // Dòng chữ nằm giữa hai bên.
             let foot = RECT {
@@ -703,7 +701,7 @@ impl Canvas<'_> {
                 right: buttons[1].1.left - px(10),
                 ..client
             };
-            let color = if frame.armed { colors.text } else { colors.dim };
+            let color = if frame.armed.is_some() { colors.text } else { colors.dim };
             return self.text(&utf16(&frame.footer), foot, &look.small, color, DT_LEFT | DT_END_ELLIPSIS);
         }
         let foot = self.foot(client, &frame.footer);
@@ -844,13 +842,6 @@ fn symbol(s: Symbol) -> u16 {
         Symbol::Calculator => 0xE8EF,
         Symbol::Dictionary => 0xE82D,
         Symbol::Pin => 0xE718,
-        Symbol::Power(p) => match p {
-            Power::Lock => 0xE72E,
-            Power::Sleep => 0xE708,
-            Power::ShutDown | Power::Dialog => 0xE7E8,
-            Power::Restart => 0xE777,
-            Power::SignOut => 0xF3B1,
-        },
     }
 }
 
