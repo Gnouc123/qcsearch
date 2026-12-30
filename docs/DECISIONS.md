@@ -152,18 +152,10 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - `MB`, `mb`, `Mb` đều là megabyte (10^6 byte); `MiB` là 2^20 byte. Bit phải gõ đủ chữ.
 - Gallon và fl oz theo hệ Mỹ. Tháng và năm không có vì độ dài không cố định; sào, công không có vì mỗi vùng một khác.
 
-## Từ điển
+## Đã bỏ: từ điển và tìm trên web
 
-- **Dữ liệu:** FVDP Anh-Việt và FVDP/OVDP Việt-Anh, giấy phép GPL phiên bản 2 ghi ngay trong dữ liệu. SPEC yêu cầu người dùng duyệt nguồn; người dùng đã nhắn cứ làm tiếp không cần hỏi, nên nguồn được chọn theo tiêu chí giấy phép rõ ràng nhất. Không dùng bản 387.000 mục của OVDP vì phần "chuyên ngành" thêm vào không ghi nguồn.
-- **Hệ quả của GPL:** ai nhận file từ điển cũng có quyền nhận dữ liệu gốc (`tu-dien/`). Dùng cá nhân thì không phải làm gì. Nếu sau này phát hành công khai, giữ nguyên `GIAY-PHEP.txt` và kèm dữ liệu gốc.
-- **Repo chỉ chứa hai file chữ**; file nhị phân tạo lúc đóng gói (`tao_tu_dien.rs`), khoảng 19 MB.
-- Tra ở luồng nền: file được ánh xạ vào bộ nhớ nên lần đầu có thể phải chờ ổ đĩa.
-
-## Tìm trên web
-
-- Dòng "Tìm trên web" chỉ có khi câu tìm không có bộ lọc. Enter bấm sớm, trước khi thấy kết quả, không bao giờ mở web hay nhận lời mời khác.
-- Gợi ý không gửi cookie, và không hỏi khi chữ có dấu `\` (đường dẫn).
-- Địa chỉ gợi ý nằm trong `web.rs`, không phải API chính thức nên có thể ngừng hoạt động.
+- 30/12/2026 người dùng yêu cầu bỏ hẳn hai phần này (có từ 0.6.0 đến 1.7.0) cho gọn mã. `g ` và `td ` giờ là chữ thường, kể cả với chương trình khác hỏi qua pipe; trước đó dịch vụ trả về danh sách trống cho các câu này.
+- `qcsearch-svc.exe` vẫn nhớ tên `tu-dien.qcd` để xóa file của bản cũ khi nâng cấp hoặc gỡ.
 
 ## Cài đặt
 

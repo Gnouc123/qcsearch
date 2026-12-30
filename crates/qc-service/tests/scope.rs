@@ -8,11 +8,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use common::catalog;
 use qc_core::engine::CancelToken;
 use qc_core::protocol::{DriveState, Scope};
-use qc_core::query::{Clock, Input, parse};
+use qc_core::query::{Clock, parse};
 use qc_service::catalog::{Catalog, Usage};
 
 fn found(c: &Catalog, text: &str) -> Vec<String> {
-    let Ok(Input::Files(q)) = parse(text, &Clock { now: 0, utc_offset: 0 }) else { panic!() };
+    let Ok(q) = parse(text, &Clock { now: 0, utc_offset: 0 }) else { panic!() };
     let r = c.search(&q, 50, &Usage::default(), &CancelToken::default().begin()).unwrap();
     assert_eq!(r.total as usize, r.hits.len());
     r.hits.iter().map(|h| String::from_utf8_lossy(&h.path).into_owned()).collect()
@@ -51,7 +51,7 @@ fn a_drive_that_is_off_is_dropped_and_its_worker_is_told() {
     c.drives[1].publish(index);
     assert_eq!(found(&c, "hoa don").len(), 1);
     // Không còn ổ nào đang quét thì kết quả là đủ.
-    let Ok(Input::Files(q)) = parse("a", &Clock { now: 0, utc_offset: 0 }) else { panic!() };
+    let Ok(q) = parse("a", &Clock { now: 0, utc_offset: 0 }) else { panic!() };
     assert!(!c.search(&q, 1, &Usage::default(), &CancelToken::default().begin()).unwrap().updating);
     c.set_scope(scope(&['E'], &[])).unwrap();
     assert_eq!(told.load(Ordering::Relaxed), 2);

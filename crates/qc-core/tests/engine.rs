@@ -2,14 +2,14 @@
 
 use qc_core::engine::*;
 use qc_core::index::*;
-use qc_core::query::{Clock, Input, Query, parse};
+use qc_core::query::{Clock, Query, parse};
 use qc_core::rank::usage_boost;
 
 const CLOCK: Clock = Clock { now: 1_797_994_800, utc_offset: 7 * 3600 };
 
 fn query(s: &str) -> Query {
     match parse(s, &CLOCK) {
-        Ok(Input::Files(q)) => q,
+        Ok(q) => q,
         other => panic!("{s}: {other:?}"),
     }
 }

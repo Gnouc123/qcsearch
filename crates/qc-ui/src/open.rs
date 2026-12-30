@@ -39,7 +39,6 @@ pub fn act(action: &Action) -> io::Result<()> {
         // Ô nhập và bộ nhớ tạm do cửa sổ tự lo.
         Action::None | Action::Look(..) | Action::Copy(_) | Action::Import => Ok(()),
         Action::ExportStart(file) => export_start(file),
-        Action::Browse(address) => shell_open(address.as_bytes(), null()),
         Action::Open(path) => match shell_open(path, null()) {
             // Chưa có ứng dụng cho loại file này: để Windows hỏi mở bằng gì.
             Err(e) if is_code(&e, ERROR_NO_ASSOCIATION) => shell_open(path, wide("openas").as_ptr()),

@@ -23,7 +23,6 @@ use crate::com::{Com, take_item};
 use crate::draw::{Font, scale};
 use crate::hotkey::Hotkey;
 use crate::settings::Choices;
-use crate::web::Engine;
 
 pub const CLASS_SUFFIX: &str = ".Settings";
 
@@ -31,8 +30,6 @@ pub const SAVE: i32 = IDOK;
 pub const CLOSE: i32 = IDCANCEL;
 pub const HOTKEY: i32 = 100;
 pub const STARTUP: i32 = 101;
-pub const ENGINE: i32 = 102;
-pub const SUGGEST: i32 = 103;
 pub const HISTORY: i32 = 104;
 pub const RECENT: i32 = 116;
 pub const FORGET: i32 = 105;
@@ -289,13 +286,6 @@ impl Dialog {
         button("Bỏ", REMOVE, [WIDTH - MARGIN - 90, y + 34, 90, 28]);
         y += 98;
 
-        name("Công cụ tìm web", y);
-        choose(ENGINE, &Engine::ALL.map(Engine::name), position(&Engine::ALL, &c.engine), y);
-        y += 34;
-        check("Gợi ý web khi gõ", SUGGEST, c.suggest, [MARGIN, y, inner, 20]);
-        y += 22;
-        label("Nếu bật, chữ bạn gõ sẽ được gửi tới công cụ tìm web. Gõ g thì luôn có gợi ý.", y);
-        y += 32;
         check("Ghi lịch sử", HISTORY, c.history, [MARGIN, y + 4, 200, 20]);
         button("Xóa hết lịch sử...", FORGET, [WIDTH - MARGIN - 150, y, 150, 28]);
         y += 32;
@@ -339,8 +329,6 @@ impl Dialog {
         form.choices = Choices {
             hotkey: Hotkey::ALL.get(chosen(HOTKEY)).copied().unwrap_or(form.choices.hotkey),
             startup: on(STARTUP),
-            engine: Engine::ALL.get(chosen(ENGINE)).copied().unwrap_or(form.choices.engine),
-            suggest: on(SUGGEST),
             history: on(HISTORY),
             recent: on(RECENT),
             tray: on(TRAY),

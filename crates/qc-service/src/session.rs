@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use qc_core::engine::{CancelToken, Ticket};
 use qc_core::protocol::{Answer, Ask, MAX_QUERY, Request, Response, Scope, frame_len, split_candidates};
-use qc_core::query::{Clock, Input, PathFilter, content_candidates, parse};
+use qc_core::query::{Clock, PathFilter, content_candidates, parse};
 
 use crate::catalog::{Catalog, Usage, locked};
 
@@ -162,9 +162,7 @@ fn run(catalog: &Catalog, usage: &Usage, s: &Search) -> Vec<Response> {
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64);
     let query = match parse(&s.text, &Clock { now, utc_offset: s.utc_offset }) {
-        Ok(Input::Files(q)) => q,
-        // Web và từ điển do giao diện xử lý.
-        Ok(_) => return one(Answer::Files { total: 0, updating: false, hits: Vec::new() }),
+        Ok(q) => q,
         Err(e) => return one(Answer::BadQuery(e.to_string())),
     };
     match &s.what {

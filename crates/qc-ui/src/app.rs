@@ -54,8 +54,7 @@ use crate::settings::Choices;
 use crate::shapes::Area;
 use crate::start_button::{self, Catcher, Way};
 use crate::view::{Action, Door, HomeSpot, How, Line, Page, ROWS, Scope, View, can_be_admin};
-use crate::web::Engine;
-use crate::{clipboard, lookup, prompt, settings, setup, start_menu, taskbar};
+use crate::{clipboard, prompt, settings, setup, start_menu, taskbar};
 
 /// Tên tin nhắn để tiến trình khác yêu cầu QCsearch hiện cửa sổ hoặc thoát.
 pub const SHOW: &str = "QCsearch.Show";
@@ -70,9 +69,6 @@ const RETRY_MS: u32 = 1000;
 const CONTENT_TIMER: usize = 2;
 /// Tìm trong nội dung chỉ bắt đầu khi đã ngừng gõ chừng này, để không đọc ổ đĩa theo từng phím.
 const CONTENT_MS: u32 = 300;
-const SUGGEST_TIMER: usize = 3;
-/// Chỉ hỏi gợi ý web khi đã ngừng gõ chừng này.
-const SUGGEST_MS: u32 = 200;
 const INSIDE_TIMER: usize = 4;
 /// Tìm mọi thứ chỉ đọc nội dung file khi đã ngừng gõ lâu hơn: người dùng chưa chắc đã cần.
 const INSIDE_MS: u32 = 700;
@@ -172,10 +168,6 @@ pub struct Options {
     pub folders: Vec<String>,
     /// Lấy danh sách ứng dụng. Chạy trên luồng riêng, gọi lại khi có ứng dụng được cài hay gỡ.
     pub apps: fn() -> Vec<Program>,
-    /// File từ điển. Không có file thì chỉ mất tính năng này.
-    pub dictionary: Option<PathBuf>,
-    /// Lấy gợi ý từ web. Chạy trên luồng riêng.
-    pub suggest: fn(Engine, &str) -> Vec<String>,
     /// File lịch sử; `None` thì chỉ nhớ đến khi thoát.
     pub history: Option<PathBuf>,
     /// Nơi giữ chữ đã nhận dạng từ ảnh, và chương trình nhận dạng. `None` thì không tìm trong ảnh.
@@ -252,8 +244,6 @@ struct App {
     icons: RefCell<Icons>,
     mail: Arc<Mailbox>,
     link: Link,
-    lookup: mpsc::Sender<(u32, String)>,
-    suggest: fn(Engine, &str) -> Vec<String>,
     /// Bắt đầu lượt mới là hủy lượt đọc file đang chạy.
     scans: CancelToken,
     pdfs: Arc<Pdfs>,
@@ -367,8 +357,6 @@ pub fn run(options: Options) -> io::Result<()> {
             ask,
         }),
         link: Link::new(options.pipe, Arc::clone(&mail)),
-        lookup: lookup::start(options.dictionary, Arc::clone(&mail)),
-        suggest: options.suggest,
         mail,
         scans: CancelToken::default(),
         pdfs,
@@ -495,8 +483,6 @@ fn now() -> u64 {
 fn use_choices(view: &mut View, c: &Choices) {
     view.keep_history(c.history);
     view.show_recent(c.recent);
-    view.set_engine(c.engine);
-    view.suggest_always(c.suggest);
     view.look_inside(c.inside);
     view.read_pictures(c.pictures);
 }
@@ -661,7 +647,6 @@ impl App {
         unsafe {
             KillTimer(self.window, TIMER);
             KillTimer(self.window, CONTENT_TIMER);
-            KillTimer(self.window, SUGGEST_TIMER);
             KillTimer(self.window, INSIDE_TIMER);
             KillTimer(self.window, PAINT_TIMER);
             KillTimer(self.window, FRONT_TIMER);
@@ -910,11 +895,7 @@ impl App {
     fn changed(&self, request: Option<Request>) {
         let asked = request.is_some();
         self.send(request);
-        if let Some(word) = self.view.borrow_mut().take_lookup() {
-            _ = self.lookup.send(word);
-        }
         let pause = self.view.borrow().is_typing_content();
-        let suggest = self.view.borrow().wants_suggestions().is_some();
         let inside = self.view.borrow().wants_inside();
         // SAFETY: cửa sổ còn sống cùng `self`. Đặt lại đồng hồ sau mỗi phím.
         unsafe {
@@ -922,11 +903,6 @@ impl App {
                 SetTimer(self.window, CONTENT_TIMER, CONTENT_MS, None);
             } else {
                 KillTimer(self.window, CONTENT_TIMER);
-            }
-            if suggest {
-                SetTimer(self.window, SUGGEST_TIMER, SUGGEST_MS, None);
-            } else {
-                KillTimer(self.window, SUGGEST_TIMER);
             }
             if inside {
                 SetTimer(self.window, INSIDE_TIMER, INSIDE_MS, None);
@@ -982,11 +958,6 @@ impl App {
                 self.save_history();
             }
             match event {
-                Event::Words(id, found) => {
-                    let action = self.view.borrow_mut().words(id, found);
-                    self.act(action);
-                }
-                Event::Suggestions(id, list) => self.view.borrow_mut().suggestions(id, list),
                 Event::Apps(apps) => self.view.borrow_mut().set_apps(apps),
                 Event::Connected => {
                     let usage = self.view.borrow_mut().usage(now());
@@ -1089,14 +1060,6 @@ impl App {
         }
         self.send(request);
         self.update();
-    }
-
-    fn ask_suggestions(&self) {
-        // SAFETY: cửa sổ còn sống cùng `self`.
-        unsafe { KillTimer(self.window, SUGGEST_TIMER) };
-        let Some((id, engine, text)) = self.view.borrow().wants_suggestions() else { return };
-        let (suggest, mail) = (self.suggest, Arc::clone(&self.mail));
-        std::thread::spawn(move || mail.post(Event::Suggestions(id, suggest(engine, &text))));
     }
 
     fn tick(&self) {
@@ -1844,7 +1807,6 @@ impl App {
             WM_WTSSESSION_CHANGE if w == UNLOCKED => self.listen_again(),
             WM_MAIL => self.read_mail(),
             WM_TIMER if w == CONTENT_TIMER => self.start_content(),
-            WM_TIMER if w == SUGGEST_TIMER => self.ask_suggestions(),
             WM_TIMER if w == INSIDE_TIMER => self.start_inside(),
             WM_TIMER if w == PAINT_TIMER => self.update(),
             WM_TIMER if w == START_TIMER => self.wait_for_windows_menu(),

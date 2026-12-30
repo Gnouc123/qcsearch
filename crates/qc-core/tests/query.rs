@@ -10,7 +10,7 @@ const DAY: i64 = 86_400;
 
 fn files(s: &str) -> Query {
     match parse(s, &NOW) {
-        Ok(Input::Files(q)) => q,
+        Ok(q) => q,
         other => panic!("{s}: {other:?}"),
     }
 }
@@ -194,12 +194,11 @@ fn content_is_split_from_the_file_query() {
     assert!(error("nd:a nd:b").contains("nd"));
 }
 
+/// Trước 1.8.0 chúng mở phần tìm web và từ điển.
 #[test]
-fn web_and_dictionary_prefixes() {
-    assert_eq!(parse("g thời tiết", &NOW), Ok(Input::Web("thời tiết".into())));
-    assert_eq!(parse("td warehouse", &NOW), Ok(Input::Dictionary("warehouse".into())));
-    assert!(matches!(parse("g", &NOW), Ok(Input::Files(_))));
-    assert!(matches!(parse("gx a", &NOW), Ok(Input::Files(_))));
+fn g_and_td_are_ordinary_words() {
+    assert_eq!(texts(&files("g thời tiết").alternatives[0]), [(false, "g"), (false, "thoi"), (false, "tiet")]);
+    assert_eq!(texts(&files("td warehouse").alternatives[0]), [(false, "td"), (false, "warehouse")]);
 }
 
 #[test]
@@ -236,7 +235,7 @@ fn a_name_search_can_become_a_content_search() {
     ] {
         assert_eq!(as_content_search(text).as_deref(), Some(expected));
     }
-    for text in ["", "a", "ext:pdf", "a | bc", "hoa !don", "*.pdf", "nd:abc", "g abc", "td abc", "hoa size:abc"] {
+    for text in ["", "a", "ext:pdf", "a | bc", "hoa !don", "*.pdf", "nd:abc", "hoa size:abc"] {
         assert_eq!(as_content_search(text), None, "{text}");
     }
 }

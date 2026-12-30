@@ -425,7 +425,7 @@ fn apps_are_listed_above_files_without_waiting_for_the_service() {
     assert_eq!(shown(&v), ["Zalo"]);
     assert_eq!(v.enter(How::Open), Action::Open(app_path("Zalo")), "không phải chờ dịch vụ");
     v.answer(files(id, &["zalo.txt"]));
-    assert_eq!(shown(&v), ["Zalo", r"D:\zalo.txt", "...", "..."]);
+    assert_eq!(shown(&v), ["Zalo", r"D:\zalo.txt", "..."]);
     assert_eq!(v.enter(How::Admin), Action::RunAsAdmin(app_path("Zalo")));
     v.step(1);
     assert_eq!(v.enter(How::Open), open("zalo.txt"));
@@ -464,7 +464,7 @@ fn apps_work_while_the_service_is_off() {
     let mut v = with_apps(&["Zalo"]);
     v.disconnected();
     v.typed("zalo");
-    assert_eq!(shown(&v), ["Zalo", "...", "..."]);
+    assert_eq!(shown(&v), ["Zalo", "..."]);
     assert!(v.footer().contains("chưa chạy"), "{}", v.footer());
     assert_eq!(v.enter(How::Open), Action::Open(app_path("Zalo")));
     v.step(1);
@@ -472,7 +472,7 @@ fn apps_work_while_the_service_is_off() {
     assert!(v.connected().is_some());
     assert_eq!(shown(&v), ["Zalo"]);
     v.disconnected();
-    assert_eq!(shown(&v), ["Zalo", "...", "..."]);
+    assert_eq!(shown(&v), ["Zalo", "..."]);
     v.typed("khong co");
     assert_eq!(v.enter(How::Open), Action::StartService);
 }
@@ -491,7 +491,7 @@ fn a_new_app_list_is_used_at_once() {
 #[test]
 fn filters_and_content_searches_show_no_apps() {
     let mut v = with_apps(&["Zalo"]);
-    for text in ["zalo ext:pdf", "nd:zalo", "g zalo", ""] {
+    for text in ["zalo ext:pdf", "nd:zalo", ""] {
         v.typed("zalo");
         v.typed(text);
         assert!(!shown(&v).contains(&"Zalo".into()), "{text}");
@@ -794,35 +794,21 @@ fn copying_is_not_kept_in_the_history() {
     assert!(v.history().is_empty());
 }
 
-// ----- Tìm trên web -----
-
-fn browse(text: &str) -> Action {
-    Action::Browse(qc_ui::web::Engine::Google.search_url(text))
-}
-
+/// Từ điển và tìm trên web đã bỏ: chỉ còn file, và chữ đã gõ không rời khỏi máy.
 #[test]
-fn the_web_is_always_the_last_row_for_plain_words() {
-    let mut v = view();
-    let id = typed(&mut v, "hoa don");
-    assert!(v.is_empty(), "chờ kết quả file để danh sách không nhảy");
-    v.answer(files(id, &["a.pdf"]));
-    v.step(9);
-    assert!(matches!(v.lines().last(), Some(Line::Offer(c)) if c.main.contains("web") && c.main.contains("hoa don")));
-    assert_eq!(v.enter(How::Open), browse("hoa don"));
-    let id = v.refresh().unwrap().id;
-    v.answer(files(id, &["a.pdf", "b.pdf"]));
-    assert_eq!(v.enter(How::Open), browse("hoa don"), "làm mới vẫn giữ dòng đang chọn");
-    for text in ["hoa ext:pdf", "!hoa", "a | b"] {
+fn g_and_td_search_files() {
+    for text in ["g thoi tiet", "td warehouse"] {
+        let mut v = view();
         let id = typed(&mut v, text);
-        v.answer(files(id, &["a.pdf"]));
-        assert_eq!(shown(&v)[0], r"D:\a.pdf");
-        assert!(!v.lines().any(|l| matches!(l, Line::Offer(c) if c.main.contains("web"))), "{text}");
+        assert_eq!(v.scope(), Scope::All);
+        v.answer(files(id, &["a.txt"]));
+        assert_eq!(shown(&v), [r"D:\a.txt", "..."]);
     }
 }
 
-/// Gõ nhanh rồi Enter mà không có file nào: không tự gửi chữ đã gõ ra ngoài.
+/// Gõ nhanh rồi Enter mà không có file nào: không nhận lời mời thay người dùng.
 #[test]
-fn an_early_enter_never_opens_the_web() {
+fn an_early_enter_never_takes_an_offer() {
     let mut v = view();
     let id = typed(&mut v, "hoa don");
     assert_eq!(v.enter(How::Open), Action::None);
@@ -830,163 +816,7 @@ fn an_early_enter_never_opens_the_web() {
     assert!(!v.is_empty());
 }
 
-#[test]
-fn g_searches_the_web_even_without_the_service() {
-    let mut v = view();
-    v.disconnected();
-    assert_eq!(v.typed("g thời tiết"), None);
-    assert_eq!(shown(&v), ["..."]);
-    assert_eq!(v.enter(How::Open), browse("thời tiết"));
-    v.set_engine(qc_ui::web::Engine::Bing);
-    v.typed("g abc");
-    assert_eq!(v.enter(How::Open), Action::Browse("https://www.bing.com/search?q=abc".into()));
-    v.typed("g ");
-    assert!(v.is_empty());
-    assert_eq!(v.enter(How::Open), Action::None);
-    assert!(v.connected().is_none());
-}
-
-#[test]
-fn suggestions_come_below_without_moving_the_choice() {
-    let mut v = view();
-    v.typed("g thoi");
-    let (id, engine, text) = v.wants_suggestions().unwrap();
-    assert_eq!((engine, text.as_str()), (qc_ui::web::Engine::Google, "thoi"));
-    v.suggestions(id, vec!["thoi".into(), "thời tiết".into(), "thời trang".into()]);
-    assert_eq!(v.len(), 3, "bỏ gợi ý trùng với chữ đã gõ");
-    assert_eq!(v.enter(How::Open), browse("thoi"));
-    v.step(1);
-    assert_eq!(v.enter(How::Open), browse("thời tiết"));
-    v.typed("g thoi t");
-    v.suggestions(id, vec!["cũ".into()]);
-    assert_eq!(v.len(), 3, "gợi ý muộn bị bỏ qua, gợi ý đang hiện giữ đến khi có gợi ý mới");
-    let (id, ..) = v.wants_suggestions().unwrap();
-    v.suggestions(id, Vec::new());
-    assert_eq!(v.len(), 1);
-}
-
-#[test]
-fn only_explicit_web_searches_ask_for_suggestions() {
-    let mut v = view();
-    for text in ["hoa don", "td warehouse", "g ", "", r"g D:\Kho\bí mật", r"g \\may\chung"] {
-        v.typed(text);
-        assert_eq!(v.wants_suggestions(), None, "{text}");
-    }
-}
-
-// ----- Từ điển -----
-
-fn entries(text: &str) -> Option<Vec<qc_core::dictionary::Entry>> {
-    let english = "@go\t/gou/\n* động từ\n- đi\n=to go home+ về nhà\n- chạy\n!to go on\n- tiếp tục\n@went\n* xem go\n@good\n- tốt\n- ngoan\n";
-    let data = qc_core::dictionary::build(english, "@kho\n- store\n@khó\n- hard\n@hóa đơn\n- invoice\n");
-    Some(qc_core::dictionary::Dictionary::new(data).unwrap().find(text, 50))
-}
-
-fn looked_up(text: &str) -> View {
-    let mut v = view();
-    assert_eq!(v.typed(&format!("td {text}")), None);
-    let (id, word) = v.take_lookup().expect("phải tra từ điển");
-    assert_eq!(word, text);
-    assert!(v.take_lookup().is_none(), "chỉ tra một lần");
-    v.words(id, entries(text));
-    v
-}
-
-#[test]
-fn a_word_shows_its_meanings_then_similar_words() {
-    let mut v = looked_up("go");
-    assert_eq!(shown(&v), ["đi", "chạy", "tiếp tục", "good"]);
-    let notes: Vec<String> = v.lines().map(|l| if let Line::Card(c) = l { c.note.clone() } else { panic!() }).collect();
-    assert_eq!(notes[0], "go /gou/ · động từ · to go home: về nhà");
-    assert_eq!(notes[2], "to go on");
-    assert_eq!(notes[3], "tốt; ngoan");
-    assert_eq!(v.enter(How::Open), copy("đi"));
-    v.step(3);
-    assert_eq!(v.enter(How::Open), Action::Look(Scope::Dictionary, "good".into()));
-    assert!(v.footer().contains("Hồ Ngọc Đức"), "ghi nguồn dữ liệu: {}", v.footer());
-}
-
-#[test]
-fn an_irregular_form_leads_to_its_base_word() {
-    assert_eq!(looked_up("went").enter(How::Open), Action::Look(Scope::Dictionary, "go".into()));
-}
-
-#[test]
-fn vietnamese_is_looked_up_without_accents() {
-    assert_eq!(shown(&looked_up("hoa don")), ["invoice"]);
-    assert_eq!(shown(&looked_up("kho")), ["store", "khó"]);
-}
-
-#[test]
-fn unknown_words_and_a_missing_dictionary_are_explained() {
-    let mut v = looked_up("zzz");
-    assert!(v.is_empty() && v.footer().contains("Không có"), "{}", v.footer());
-    assert_eq!(v.enter(How::Open), Action::None);
-    v.typed("td a");
-    let (id, _) = v.take_lookup().unwrap();
-    v.words(id, None);
-    assert!(v.footer().contains("Thiếu file từ điển"), "{}", v.footer());
-    v.typed("td ");
-    assert!(v.take_lookup().is_none());
-}
-
-#[test]
-fn late_dictionary_answers_are_ignored_and_an_early_enter_waits() {
-    let mut v = view();
-    v.typed("td went");
-    let (old, _) = v.take_lookup().unwrap();
-    v.typed("td go");
-    let (id, _) = v.take_lookup().unwrap();
-    v.words(old, entries("went"));
-    assert!(v.is_empty());
-    assert_eq!(v.enter(How::Open), Action::None);
-    assert_eq!(v.words(id, entries("go")), copy("đi"));
-    v.typed("go");
-    assert!(v.is_empty(), "thôi tra thì nghĩa biến mất");
-}
-
-#[test]
-fn the_dictionary_works_while_the_service_is_off() {
-    let mut v = looked_up("go");
-    v.disconnected();
-    assert_eq!(v.len(), 4);
-    assert!(v.connected().is_none());
-    assert_eq!(v.enter(How::Open), copy("đi"));
-}
-
-// ----- Gợi ý khi gõ bình thường, sao chép đường dẫn -----
-
-#[test]
-fn suggestions_while_typing_are_off_until_allowed() {
-    let mut v = view();
-    v.suggest_always(true);
-    let id = typed(&mut v, "hoa don");
-    let (asked, _, text) = v.wants_suggestions().unwrap();
-    assert_eq!(text, "hoa don");
-    // Gợi ý đến trước cả kết quả file vẫn nằm dưới cùng.
-    v.suggestions(asked, vec!["hoa don dien tu".into()]);
-    assert!(v.is_empty());
-    v.answer(files(id, &["a.pdf"]));
-    assert_eq!(shown(&v), [r"D:\a.pdf", "...", "...", "..."]);
-    assert!(matches!(v.lines().last(), Some(Line::Offer(c)) if c.main == "hoa don dien tu"));
-    let id = v.refresh().unwrap().id;
-    v.answer(files(id, &["a.pdf"]));
-    assert_eq!(v.len(), 4, "làm mới danh sách không làm mất gợi ý");
-    let id = typed(&mut v, "hoa don x");
-    v.answer(files(id, &["a.pdf"]));
-    assert_eq!(v.len(), 3, "chữ mới thì bỏ gợi ý cũ");
-    let (asked, ..) = v.wants_suggestions().unwrap();
-    v.step(1);
-    v.suggestions(asked, vec!["y".into()]);
-    assert_eq!((v.len(), v.selected()), (4, 1));
-    for text in ["hoa ext:pdf", r"D:\Kho", "a", "nd:abc", "!hoa", "5 ft sang m", "2+3"] {
-        v.typed(text);
-        assert_eq!(v.wants_suggestions(), None, "{text}");
-    }
-    v.suggest_always(false);
-    v.typed("hoa don");
-    assert_eq!(v.wants_suggestions(), None);
-}
+// ----- Sao chép đường dẫn -----
 
 #[test]
 fn the_path_of_the_chosen_row_can_be_copied() {
@@ -1075,9 +905,9 @@ fn every_scope_is_reached_with_tab_and_back() {
     }
     assert_eq!(seen, Scope::ALL);
     assert_eq!(v.scope(), Scope::All);
-    assert_eq!(v.next_scope(-1), Scope::Web);
-    v.typed("td go");
-    assert_eq!(v.scope(), Scope::Dictionary, "gõ tắt cũng làm sáng đúng mục");
+    assert_eq!(v.next_scope(-1), Scope::Inside);
+    v.typed("nd:abc");
+    assert_eq!(v.scope(), Scope::Inside, "gõ tắt cũng làm sáng đúng mục");
 }
 
 #[test]
@@ -1188,10 +1018,6 @@ fn a_found_app_or_a_sum_needs_no_suggestion() {
 #[test]
 fn the_other_scopes_need_no_prefix() {
     let mut v = view();
-    assert_eq!(v.look(Scope::Web, "thời tiết"), None);
-    assert_eq!(v.enter(How::Open), browse("thời tiết"));
-    assert_eq!(v.look(Scope::Dictionary, "go"), None);
-    assert_eq!(v.take_lookup().unwrap().1, "go");
     assert_eq!(v.look(Scope::Inside, ""), None);
     assert!(v.footer().contains("bên trong file"), "{}", v.footer());
     assert_eq!(v.typed("số lô ext:pdf"), None);
@@ -1207,7 +1033,7 @@ fn filters_come_from_a_menu() {
     assert_eq!(v.filtered(Some("ngay:")), (Scope::All, "hoa".into()));
     v.look(Scope::Images, "hoa ngay:homnay size:>1mb");
     assert_eq!(v.filtered(None), (Scope::Images, "hoa".into()));
-    v.look(Scope::Web, "hoa");
+    v.look(Scope::Apps, "hoa");
     assert_eq!(v.filtered(Some("ext:pdf")).0, Scope::All);
 }
 
@@ -1229,9 +1055,9 @@ fn everywhere(v: &mut View, text: &str, by_name: &[&str], to_read: &[&str]) -> u
 fn plain_words_are_also_looked_up_inside_files() {
     let mut v = view();
     let id = everywhere(&mut v, "hoa don", &["hoa don.txt"], &["hoa don.txt", "b.txt", "c.txt"]);
-    assert_eq!(shown(&v), [r"D:\hoa don.txt", "..."]);
+    assert_eq!(shown(&v), [r"D:\hoa don.txt"]);
     v.progress(id, progress(2, &["hoa don.txt", "b.txt"], false));
-    assert_eq!(shown(&v), [r"D:\hoa don.txt", r"D:\b.txt", "..."], "không nêu lại file đã khớp tên");
+    assert_eq!(shown(&v), [r"D:\hoa don.txt", r"D:\b.txt"], "không nêu lại file đã khớp tên");
     v.step(1);
     v.progress(id, progress(3, &["c.txt"], true));
     assert_eq!(v.enter(How::Open), open("b.txt"));
@@ -1249,14 +1075,17 @@ fn plain_words_are_also_looked_up_inside_files() {
 #[test]
 fn rows_found_inside_do_not_move_the_choice() {
     let mut v = view();
-    let id = everywhere(&mut v, "hoa don", &["a.txt"], &["b.txt"]);
+    let id = everywhere(&mut v, "hoa dno", &[], &["b.txt", "c.txt"]);
+    let ask = v.take_similar().unwrap();
+    v.answer(similar(ask.id, &[&[("dno", "don")]]));
+    v.progress(id, progress(1, &["b.txt"], false));
     v.step(9);
-    assert_eq!(v.enter(How::Open), browse("hoa don"));
-    v.progress(id, progress(1, &["b.txt"], true));
-    assert_eq!(v.enter(How::Open), browse("hoa don"));
+    assert_eq!(v.enter(How::Open), Action::Look(Scope::All, "hoa don".into()));
+    v.progress(id, progress(2, &["c.txt"], true));
+    assert_eq!(v.enter(How::Open), Action::Look(Scope::All, "hoa don".into()));
 }
 
-/// Chưa ai chọn dòng nào thì Enter mở file vừa tìm thấy, không mở web.
+/// Chưa ai chọn dòng nào thì Enter mở file vừa tìm thấy.
 #[test]
 fn the_first_row_stays_chosen_until_someone_moves() {
     let mut v = view();
@@ -1281,7 +1110,7 @@ fn a_refresh_waits_for_the_list_of_files_to_read() {
 fn some_texts_are_not_looked_up_inside_files() {
     let mut v = view();
     v.look_inside(true);
-    for text in ["ab", "a | b", "ext:pdf", "nd:abc", "g abc", "td abc", "!abc", "*.txt"] {
+    for text in ["ab", "a | b", "ext:pdf", "nd:abc", "!abc", "*.txt"] {
         v.typed(text);
         assert!(!v.wants_inside(), "{text}");
     }
@@ -1294,27 +1123,6 @@ fn some_texts_are_not_looked_up_inside_files() {
     v.look_inside(false);
     v.typed("abcd");
     assert!(!v.wants_inside());
-}
-
-#[test]
-fn a_known_word_adds_its_meaning_below_the_files() {
-    let mut v = view();
-    let id = typed(&mut v, "go");
-    let (word_id, word) = v.take_lookup().unwrap();
-    assert_eq!(word, "go");
-    v.words(word_id, entries("go"));
-    assert!(v.is_empty(), "chờ kết quả file để danh sách không nhảy");
-    v.answer(files(id, &["go.txt"]));
-    let meaning = v.lines().find_map(|l| {
-        if let Line::Offer(c) = l { Some(c.main.clone()).filter(|m| m.starts_with("go:")) } else { None }
-    });
-    assert_eq!(meaning.as_deref(), Some("go: đi; chạy"));
-    v.step(2);
-    assert_eq!(v.enter(How::Open), Action::Look(Scope::Dictionary, "go".into()));
-    typed(&mut v, "zzz");
-    let (word_id, _) = v.take_lookup().unwrap();
-    v.words(word_id, None);
-    assert!(!v.footer().contains("Thiếu"), "thiếu từ điển thì chỉ báo khi cần tra");
 }
 
 #[test]

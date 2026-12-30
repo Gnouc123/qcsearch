@@ -1,7 +1,6 @@
 //! Lõi tìm kiếm của QCsearch: thuần Rust, không gọi Windows API.
 
 pub mod calc;
-pub mod dictionary;
 pub mod engine;
 pub mod index;
 mod matcher;

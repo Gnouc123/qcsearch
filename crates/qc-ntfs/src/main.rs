@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use qc_core::engine::{Request, SearchEngine};
-use qc_core::query::{Clock, Input, parse};
+use qc_core::query::{Clock, parse};
 use qc_ntfs::check::compare;
 use qc_ntfs::disk::{Disk, ReadAt};
 use qc_ntfs::live::VolumeIndex;
@@ -111,8 +111,7 @@ fn show(volume: &mut VolumeIndex, started: Instant, o: &Options) -> Result<(), F
 fn find(volume: &mut VolumeIndex, text: &str) -> Result<(), Failure> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
     let query = match parse(text, &Clock { now, utc_offset: 7 * 3600 }) {
-        Ok(Input::Files(q)) => q,
-        Ok(_) => return Err("công cụ này chỉ tìm tên file".into()),
+        Ok(q) => q,
         Err(e) => return Err(e.to_string().into()),
     };
     let started = Instant::now();

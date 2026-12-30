@@ -208,8 +208,6 @@ fn the_program() {
             // Ứng dụng cuối không còn trong máy.
             APPS[..8].iter().map(app).chain([App::new("Lịch".into(), r"shell:AppsFolder\Lich".into())]).collect()
         },
-        dictionary: None,
-        suggest: |_, _| Vec::new(),
         history: Some(folder.join("history.txt")),
         pictures: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),

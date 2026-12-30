@@ -44,7 +44,7 @@ pub const EDIT_RIGHT: i32 = MARGIN + 2 * BUTTON;
 const MARK: i32 = 22;
 const PAD: i32 = 8;
 const CORNER: i32 = 14;
-const PLACEHOLDER: &str = "Tìm file, ứng dụng, chữ trong file, nghĩa của từ...";
+const PLACEHOLDER: &str = "Tìm file, ứng dụng, chữ trong file...";
 /// Chiều cao cửa sổ khi có `rows` dòng, ở 96 DPI.
 pub fn height(rows: usize) -> i32 {
     HEAD + rows.min(ROWS) as i32 * ROW + AIR + FOOTER
@@ -838,9 +838,7 @@ impl Canvas<'_> {
 fn symbol(s: Symbol) -> u16 {
     match s {
         Symbol::Search => 0xE721,
-        Symbol::Web => 0xE774,
         Symbol::Calculator => 0xE8EF,
-        Symbol::Dictionary => 0xE82D,
         Symbol::Pin => 0xE718,
     }
 }

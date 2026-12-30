@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use keys::*;
-use qc_core::dictionary::build;
 use qc_ntfs::win::Event;
 use qc_service::pipe::listen;
 use qc_service::security::{Permissions, Sid};
@@ -23,7 +22,6 @@ use qc_ui::history::load;
 use qc_ui::hotkey::Hotkey;
 use qc_ui::settings::Choices;
 use qc_ui::view::Action;
-use qc_ui::web::Engine;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// Chiều cao một dòng ở 96 DPI, cỡ của màn hình dùng để thử.
@@ -38,10 +36,6 @@ fn the_window_works_from_the_keyboard() {
     let id = std::process::id();
     let (pipe, class) = (format!(r"\\.\pipe\QCsearch-ui-{id}"), format!("QCsearch-thu-{id}"));
     let saved = std::env::temp_dir().join(format!("QCsearch-ls-{id}")).join("history.txt");
-    let dictionary = std::env::temp_dir().join(format!("QCsearch-td-{id}.qcd"));
-    let words =
-        build("@warehouse\t/'weəhaus/\n* danh từ\n- kho hàng\n- cửa hàng\n@warehouseman\n- người giữ kho\n", "");
-    std::fs::write(&dictionary, words).unwrap();
     let (stop, catalog) = (Arc::new(Event::new().unwrap()), common::catalog());
     let mine = Permissions::parse(&format!("D:P(A;;GA;;;{})", Sid::current().unwrap().as_str())).unwrap();
     let (tell, acted) = mpsc::channel();
@@ -58,8 +52,6 @@ fn the_window_works_from_the_keyboard() {
         show: false,
         folders: Vec::new(),
         apps: || vec![App::new("Khác Biệt".into(), KHAC_BIET.into())],
-        dictionary: Some(dictionary.clone()),
-        suggest: |_, text| vec![format!("{text} hà nội"), format!("{text} đà nẵng")],
         history: Some(saved.clone()),
         pictures: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
@@ -178,12 +170,8 @@ fn the_window_works_from_the_keyboard() {
         assert_eq!(next(), Action::RunAsAdmin(KHAC_BIET.into()));
         w.wait_visible(false);
 
-        // Phép tính, từ điển: Enter chép kết quả rồi ẩn cửa sổ.
-        for (text, rows, copied, name) in [
-            ("15% * 200", 1, "30", "may-tinh"),
-            ("5 ft sang m", 1, "1x524", "don-vi"),
-            ("td warehouse", 3, "kho hàng", "tu-dien"),
-        ] {
+        // Phép tính, đổi đơn vị: Enter chép kết quả rồi ẩn cửa sổ.
+        for (text, rows, copied, name) in [("15% * 200", 1, "30", "may-tinh"), ("5 ft sang m", 1, "1x524", "don-vi")] {
             open();
             write(text);
             w.wait_height(|h| h >= empty + rows * ROW);
@@ -193,16 +181,6 @@ fn the_window_works_from_the_keyboard() {
             let want = copied.replace('x', &qc_ui::settings::decimal_mark().to_string());
             assert!(w.eventually(|| clipboard() == want), "{text}: {}", clipboard());
         }
-
-        // Tìm trên web: gợi ý đến sau, nằm dưới dòng đang chọn.
-        open();
-        write("g thời tiết");
-        w.wait_height(|h| h >= empty + 3 * ROW);
-        save_picture(&w, "web");
-        press(&[VK_DOWN]);
-        press(&[VK_RETURN]);
-        assert_eq!(next(), Action::Browse(Engine::Google.search_url("thời tiết hà nội")));
-        w.wait_visible(false);
 
         // Gõ sai: dòng đầu là gợi ý, Enter thay chữ đã gõ rồi tìm lại.
         open();
@@ -225,13 +203,12 @@ fn the_window_works_from_the_keyboard() {
         save_picture(&w, "muc-ung-dung");
         press(&[VK_SHIFT, VK_TAB]);
         w.wait_height(|h| h == empty);
-        press(&[VK_SHIFT, VK_TAB]);
-        write("thời tiết");
-        w.wait_height(|h| h >= empty + 3 * ROW);
+        write("hoa don");
+        w.wait_height(|h| h > empty);
         press(&[VK_CONTROL, u16::from(b'A')]);
         save_picture(&w, "boi-den");
-        press(&[VK_RETURN]);
-        assert_eq!(next(), Action::Browse(Engine::Google.search_url("thời tiết")));
+        press(&[VK_ESCAPE]);
+        press(&[VK_ESCAPE]);
         w.wait_visible(false);
 
         // Bấm chuột vào mục Thư mục, vẫn giữ chữ đang gõ. Esc xóa chữ, về mục Tất cả, rồi mới ẩn.
@@ -301,12 +278,11 @@ fn the_window_works_from_the_keyboard() {
         d.click(dialog::HISTORY);
         d.click(dialog::WIN);
         d.choose(dialog::HOTKEY, 3);
-        d.choose(dialog::ENGINE, 2);
         d.click(dialog::SAVE);
         assert!(d.eventually(|| d.item_text(dialog::STATUS) == "Đã lưu."), "{}", d.item_text(dialog::STATUS));
         save_picture(&d, "cai-dat");
         let c = kept.lock().unwrap().expect("chưa ghi lại lựa chọn");
-        assert_eq!((c.hotkey, c.engine, c.history, c.suggest), (Hotkey::AltQ, Engine::DuckDuckGo, false, false));
+        assert_eq!((c.hotkey, c.history), (Hotkey::AltQ, false));
         assert_eq!((c.win, c.win_s), (false, true));
         let scope = catalog.scope();
         assert_eq!((scope.off, scope.excluded), (vec!['D'], folders.clone()));
@@ -370,7 +346,5 @@ fn the_window_works_from_the_keyboard() {
         app.join().unwrap().unwrap();
         assert!(acted.try_recv().is_err(), "mở thừa");
         std::fs::remove_dir_all(saved.parent().unwrap()).unwrap();
-        // Từ điển còn được ánh xạ ở luồng nền thì Windows chưa cho xóa.
-        _ = std::fs::remove_file(&dictionary);
     });
 }

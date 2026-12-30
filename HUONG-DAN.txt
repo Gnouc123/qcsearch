@@ -26,8 +26,8 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
 
   Bấm Win+Space để mở, gõ tên file, bấm Enter. Không cần gõ dấu: "hoa don" tìm ra "Hóa đơn".
 
-  Gõ một lần là tìm cả tên file, ứng dụng, chữ bên trong file, nghĩa của từ và web.
-  Muốn xem riêng một loại: bấm các nút dưới ô nhập (Ứng dụng, Tài liệu, Ảnh, Trong file, Từ điển...).
+  Gõ một lần là tìm cả tên file, ứng dụng, chữ bên trong file.
+  Muốn xem riêng một loại: bấm các nút dưới ô nhập (Ứng dụng, Tài liệu, Ảnh, Trong file...).
   Muốn lọc theo ngày, dung lượng, kiểu file, thư mục: bấm nút hình phễu bên phải ô nhập.
 
   Khi chưa gõ gì, cửa sổ hiện các file và ứng dụng bạn mở gần đây từ QCsearch.
@@ -83,8 +83,6 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
   Việc khác:
   15% * 200            máy tính
   5 ft sang m          đổi đơn vị
-  td warehouse         từ điển Anh-Việt, Việt-Anh
-  g thời tiết          tìm trên web
 
 
 3. ĐỔI CÀI ĐẶT, CẬP NHẬT, GỠ
@@ -111,7 +109,7 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
       QCsearch", bấm Lưu. Nút Start lập tức trở về của Windows.
 
   Có dòng "Khởi động dịch vụ tìm file"
-    - Chọn dòng đó, bấm Enter, rồi bấm Yes. Trong lúc chờ, máy tính và từ điển vẫn dùng được.
+    - Chọn dòng đó, bấm Enter, rồi bấm Yes. Trong lúc chờ, máy tính và mở ứng dụng vẫn dùng được.
 
   Không thấy một file
     - Xem ổ chứa file có được chọn trong "Cài đặt..." không, và thư mục có bị loại trừ không.

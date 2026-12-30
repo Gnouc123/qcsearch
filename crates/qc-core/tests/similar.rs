@@ -2,13 +2,13 @@
 
 use qc_core::engine::{CancelToken, LocalEngine, Request, SearchEngine};
 use qc_core::index::{Index, NewEntry};
-use qc_core::query::{Clock, Input, Query, parse, with_words};
+use qc_core::query::{Clock, Query, parse, with_words};
 
 const CLOCK: Clock = Clock { now: 1_796_000_000, utc_offset: 7 * 3600 };
 
 fn query(text: &str) -> Query {
     match parse(text, &CLOCK) {
-        Ok(Input::Files(q)) => q,
+        Ok(q) => q,
         other => panic!("{other:?}"),
     }
 }

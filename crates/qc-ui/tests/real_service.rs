@@ -17,7 +17,7 @@ use qc_ui::dialog::{self, CLASS_SUFFIX, DRIVE};
 use qc_ui::history::{History, Item};
 use qc_ui::hotkey::Hotkey;
 use qc_ui::settings::Choices;
-use qc_ui::{settings, setup, start_menu, web};
+use qc_ui::{settings, setup, start_menu};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
 const ROUNDS: usize = 40;
@@ -48,8 +48,6 @@ fn measure() {
         show: false,
         folders: settings::usual_folders(),
         apps: Vec::new,
-        dictionary: None,
-        suggest: |_, _| Vec::new(),
         history: None,
         pictures: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
@@ -205,8 +203,6 @@ fn with_real_apps() {
         show: false,
         folders: settings::usual_folders(),
         apps: start_menu::list,
-        dictionary: setup::dictionary(),
-        suggest: web::suggest,
         history: Some(folder.join("history.txt")),
         pictures: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
@@ -239,20 +235,6 @@ fn with_real_apps() {
         w.wait_height(|h| h > empty);
         save_picture(&w, name);
     }
-    // File từ điển thật nằm cạnh file chạy thử này.
-    for (text, name) in [("td warehouse", "tu-dien-anh-viet"), ("td hoa don", "tu-dien-viet-anh")] {
-        again();
-        let started = Instant::now();
-        write(text);
-        w.wait_height(|h| h > empty);
-        println!("Gõ `{text}` đến khi có nghĩa: {} ms", started.elapsed().as_millis());
-        save_picture(&w, name);
-    }
-    // Gợi ý thật cần mạng nên chỉ chụp lại, không bắt buộc phải có.
-    again();
-    write("g thời tiết");
-    std::thread::sleep(Duration::from_secs(3));
-    save_picture(&w, "web-that");
     w.quit();
     app.join().unwrap().unwrap();
     std::fs::remove_dir_all(folder).unwrap();

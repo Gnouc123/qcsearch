@@ -21,11 +21,6 @@ use crate::{pins, settings};
 pub const CLASS: &str = "QCsearch.Window";
 const PROGRAM: &str = "qcsearch.exe";
 
-/// File từ điển, nằm cạnh chương trình.
-pub fn dictionary() -> Option<PathBuf> {
-    Some(std::env::current_exe().ok()?.with_file_name(qc_service::setup::DICTIONARY))
-}
-
 /// Chương trình nhận dạng chữ trong ảnh, nằm cạnh chương trình này.
 pub fn picture_program() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.with_file_name(qc_service::setup::PICTURES))

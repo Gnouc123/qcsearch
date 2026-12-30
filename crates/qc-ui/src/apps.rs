@@ -1,6 +1,6 @@
 //! Tìm ứng dụng theo tên. Danh sách lấy từ Windows ở `start_menu`.
 
-use qc_core::query::{Clock, Input, Test, TextTerm, parse};
+use qc_core::query::{Clock, Test, TextTerm, parse};
 use qc_core::text::fold;
 use unicode_normalization::UnicodeNormalization;
 
@@ -104,7 +104,7 @@ pub fn by_name(apps: &[App]) -> Vec<usize> {
 }
 
 fn plain_words(text: &str) -> Option<Vec<TextTerm>> {
-    let Ok(Input::Files(query)) = parse(text, &Clock { now: 0, utc_offset: 0 }) else { return None };
+    let Ok(query) = parse(text, &Clock { now: 0, utc_offset: 0 }) else { return None };
     if query.content.is_some() || query.alternatives.len() != 1 {
         return None;
     }
