@@ -6,7 +6,7 @@
 - Dải dưới cùng có màu riêng, tên phím nằm trong ô nhỏ, số kết quả ở bên phải.
 - Menu Start hẹp hơn: rộng 620 thay cho 680. Cửa sổ tìm giữ nguyên.
 - Hàng dưới cùng của menu Start còn 3 nút chỉ có ký hiệu: Ngủ, Khởi động lại, Tắt máy; chỉ chuột vào thì hiện tên. Khởi động lại và Tắt máy: bấm một lần thì nút sáng lên và hỏi lại, bấm lần nữa tại chỗ thì làm. Đưa chuột đi chỗ khác, gõ phím hoặc Esc là hủy; bấm đúp chỉ tính là một lần.
-- Ba nút nguồn có ký hiệu màu trên nền tròn nhạt: Ngủ tím, Khởi động lại xanh lá, Tắt máy đỏ. QCsearch tự vẽ nên máy nào cũng như nhau.
+- Ba nút nguồn có ký hiệu nét mảnh, một màu. QCsearch tự vẽ nên máy nào cũng như nhau.
 - Bỏ nút Khóa và trang Nguồn (Đăng xuất, Hộp tắt máy của Windows). Khóa máy: Win+L. Đăng xuất: Ctrl+Alt+Delete. Muốn cập nhật rồi tắt máy: dùng menu Start của Windows (Ctrl+Esc).
 - Bỏ từ điển (`td `) và tìm trên web (`g `, dòng "Tìm trên web", gợi ý web, hai mục trong Cài đặt). QCsearch không còn gửi gì ra mạng. Bộ cài nhỏ đi vì không còn file từ điển khoảng 19 MB; cài bản mới sẽ xóa file cũ trong máy.
 - Phím tắt không đổi. Chưa thử trên Windows thật.

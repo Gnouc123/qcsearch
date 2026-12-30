@@ -15,7 +15,7 @@ use crate::format::{date, footer_parts, size, split_path};
 use crate::history::Past;
 pub use crate::home::scale;
 use crate::home::{Layout, ROW, WIDTH as START_WIDTH};
-use crate::shapes::{Area, Mark, Picture, mix};
+use crate::shapes::{Area, Mark, Picture};
 use crate::view::{Line, Power, ROWS, Scope, Symbol};
 
 /// Kích thước ở 96 DPI. Bề rộng của cửa sổ tìm; menu Start là [`home::WIDTH`](crate::home::WIDTH).
@@ -89,6 +89,7 @@ pub enum Spot {
     Button(Button),
 }
 
+/// Đổi qua lại giữa `0xRRGGBB` và cách viết màu của Windows.
 const fn rgb(hex: u32) -> COLORREF {
     (hex & 0xFF) << 16 | hex & 0xFF00 | hex >> 16
 }
@@ -107,11 +108,6 @@ pub struct Colors {
     selected: u32,
     accent: u32,
     on_accent: COLORREF,
-    sleep: u32,
-    restart: u32,
-    shut_down: u32,
-    /// Độ đậm nền của ba nút nguồn, từ 0 đến 255.
-    tint: u32,
 }
 
 const LIGHT: Colors = Colors {
@@ -125,10 +121,6 @@ const LIGHT: Colors = Colors {
     selected: 0xDCE9F8,
     accent: 0x1763B6,
     on_accent: rgb(0xFFFFFF),
-    sleep: 0x6B4FBB,
-    restart: 0x1F7A4D,
-    shut_down: 0xC4362B,
-    tint: 30,
 };
 const DARK: Colors = Colors {
     back: 0x282C31,
@@ -141,10 +133,6 @@ const DARK: Colors = Colors {
     selected: 0x2B4562,
     accent: 0x6FB2F5,
     on_accent: rgb(0x0C1A28),
-    sleep: 0xB9A6F7,
-    restart: 0x7AD3A3,
-    shut_down: 0xFF8F85,
-    tint: 44,
 };
 
 pub struct Font(HFONT);
@@ -561,14 +549,21 @@ impl Canvas<'_> {
         p.cover(line(band), 0, colors.line, 255);
         if let Some(open) = frame.bar {
             for (button, a) in look.buttons(client.right, client.bottom) {
-                let hot = frame.hot == Some(Spot::Button(button));
-                if let Button::Power(power) = button {
-                    self.power(&mut p, power, a, hot, frame.armed == Some(power));
+                let armed = frame.armed.map(Button::Power) == Some(button);
+                if armed {
+                    p.cover(a, px(8), colors.accent, 255);
                 } else if open == Some(button) {
                     p.cover(a, px(8), colors.selected, 255);
-                } else if hot {
+                } else if frame.hot == Some(Spot::Button(button)) {
                     p.cover(a, px(8), colors.hover, 255);
                 }
+                let mark = match button {
+                    Button::Apps => continue,
+                    Button::Power(Power::Sleep) => Mark::Moon,
+                    Button::Power(Power::Restart) => Mark::Turn,
+                    Button::Power(Power::ShutDown) => Mark::Power,
+                };
+                p.mark(mark, a, px(21), 1.6, rgb(if armed { colors.on_accent } else { colors.text }));
             }
         } else {
             for key in self.foot(client, &frame.footer).keys {
@@ -581,25 +576,6 @@ impl Canvas<'_> {
         }
         p.outline(px(CORNER), colors.rim, 255);
         p
-    }
-
-    /// Nút nguồn: ký hiệu màu trên nền tròn nhạt. Đang chờ bấm lần nữa thì nền đậm.
-    fn power(&self, p: &mut Picture, power: Power, a: Area, hot: bool, armed: bool) {
-        let (px, colors) = (|n| self.look.px(n), &self.look.colors);
-        let (mark, color) = match power {
-            Power::Sleep => (Mark::Moon, colors.sleep),
-            Power::Restart => (Mark::Turn, colors.restart),
-            Power::ShutDown => (Mark::Power, colors.shut_down),
-        };
-        let (radius, x, y) = (px(14), (a.left + a.right) / 2, (a.top + a.bottom) / 2);
-        let disc = Area { left: x - radius, top: y - radius, right: x + radius, bottom: y + radius };
-        let (back, front) = match (armed, hot) {
-            (true, _) => (color, colors.back),
-            (_, true) => (mix(colors.band, color, 2 * colors.tint), color),
-            _ => (mix(colors.band, color, colors.tint), color),
-        };
-        p.cover(disc, radius, back, 255);
-        p.mark(mark, disc, px(18), 1.9, front);
     }
 
     /// Mép trên của dòng thứ `i`.
