@@ -1,7 +1,6 @@
-//! Khóa máy, ngủ, tắt máy. Không bao giờ buộc ứng dụng đóng: ứng dụng còn việc chưa lưu thì Windows hỏi.
+//! Ngủ, khởi động lại, tắt máy. Không bao giờ buộc ứng dụng đóng: ứng dụng còn việc chưa lưu thì Windows hỏi.
 #![allow(unsafe_code)]
 
-use std::ffi::c_void;
 use std::io;
 use std::ptr::{null, null_mut};
 
@@ -11,37 +10,22 @@ use windows_sys::Win32::Security::{
     AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME,
     TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
 };
-use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows_sys::Win32::System::Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES, SetSuspendState};
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::Shutdown::{
-    EWX_LOGOFF, ExitWindowsEx, InitiateShutdownW, LockWorkStation, SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_OTHER,
-    SHTDN_REASON_MINOR_OTHER, SHUTDOWN_FLAGS, SHUTDOWN_HYBRID, SHUTDOWN_POWEROFF, SHUTDOWN_REASON, SHUTDOWN_RESTART,
+    InitiateShutdownW, SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_OTHER, SHTDN_REASON_MINOR_OTHER, SHUTDOWN_FLAGS,
+    SHUTDOWN_HYBRID, SHUTDOWN_POWEROFF, SHUTDOWN_REASON, SHUTDOWN_RESTART,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows_sys::core::{BOOL, GUID, HRESULT};
+use windows_sys::core::BOOL;
 
-use crate::com::{Object, check};
 use crate::view::Power;
 
 const REASON: SHUTDOWN_REASON = SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_MINOR_OTHER | SHTDN_REASON_FLAG_PLANNED;
 
-const CLSID_SHELL: GUID = GUID::from_u128(0x13709620_c279_11ce_a49e_444553540000);
-const IID_SHELL_DISPATCH: GUID = GUID::from_u128(0xd8f015c0_c278_11ce_a49e_444553540000);
-
-/// Bảng hàm của `IShellDispatch`, đúng thứ tự trong `shldisp.h`; chỉ khai đến hàm cần dùng.
-#[repr(C)]
-struct ShellDispatch {
-    /// 3 hàm của `IUnknown`, 4 của `IDispatch`, 13 hàm từ `get_Application` đến `TileHorizontally`.
-    others: [*const c_void; 20],
-    shutdown_windows: unsafe extern "system" fn(*mut c_void) -> HRESULT,
-}
-
-/// Gọi trên một luồng riêng đã dùng được COM: ngủ thì đến lúc thức dậy hàm này mới xong.
+/// Gọi trên một luồng riêng: ngủ thì đến lúc thức dậy hàm này mới xong.
 pub fn run(what: Power) -> io::Result<()> {
     match what {
-        // SAFETY: không nhận con trỏ.
-        Power::Lock => done(unsafe { LockWorkStation() }),
         Power::Sleep => {
             allow()?;
             // SAFETY: không nhận con trỏ. Không ngủ đông, vẫn cho hẹn giờ đánh thức máy.
@@ -52,9 +36,6 @@ pub fn run(what: Power) -> io::Result<()> {
             shut_down(SHUTDOWN_POWEROFF | fast)
         }
         Power::Restart => shut_down(SHUTDOWN_RESTART),
-        // SAFETY: không nhận con trỏ.
-        Power::SignOut => done(unsafe { ExitWindowsEx(EWX_LOGOFF, REASON) }),
-        Power::Dialog => dialog(),
     }
 }
 
@@ -113,16 +94,4 @@ fn starts_fast() -> bool {
             RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, null_mut(), to, &mut len);
         code == ERROR_SUCCESS && on != 0 && GetPwrCapabilities(&mut can) != 0 && can.HiberFilePresent != 0
     }
-}
-
-fn dialog() -> io::Result<()> {
-    let mut out = null_mut();
-    // SAFETY: các GUID sống mãi; `out` là nơi nhận.
-    let code =
-        unsafe { CoCreateInstance(&CLSID_SHELL, null_mut(), CLSCTX_INPROC_SERVER, &IID_SHELL_DISPATCH, &mut out) };
-    let shell = Object::take(code, out)?;
-    // SAFETY: vừa hỏi bằng IID_SHELL_DISPATCH.
-    let table: &ShellDispatch = unsafe { shell.table() };
-    // SAFETY: đối tượng còn sống; hàm không nhận tham số nào khác.
-    check(unsafe { (table.shutdown_windows)(shell.raw()) })
 }

@@ -1,4 +1,4 @@
-//! Hai trang của menu Start: Mọi ứng dụng và Nguồn.
+//! Trang Mọi ứng dụng và các nút nguồn của menu Start.
 
 use qc_core::protocol::{Answer, Response};
 use qc_ui::apps::App;
@@ -67,108 +67,81 @@ fn a_new_app_appears_without_losing_the_choice() {
 
 #[test]
 fn typing_or_another_scope_leaves_the_page() {
-    for page in [Page::Apps, Page::Power] {
-        let mut v = view(Door::Start);
-        v.open_page(page);
-        v.typed("zalo");
-        assert_eq!((v.current_page(), names(&v)), (Page::Pins, vec!["Zalo".to_owned()]));
-        v.typed("");
-        assert!(v.is_home());
-        v.open_page(page);
-        v.look(Scope::Apps, "");
-        // Mục Ứng dụng khi chưa gõ vẫn không liệt kê gì.
-        assert!(v.current_page() == Page::Pins && v.is_empty());
-        v.open_page(page);
-        assert_eq!(v.current_page(), Page::Pins, "chỉ mở được ở mục Tất cả");
-    }
+    let page = Page::Apps;
+    let mut v = view(Door::Start);
+    v.open_page(page);
+    v.typed("zalo");
+    assert_eq!((v.current_page(), names(&v)), (Page::Pins, vec!["Zalo".to_owned()]));
+    v.typed("");
+    assert!(v.is_home());
+    v.open_page(page);
+    v.look(Scope::Apps, "");
+    // Mục Ứng dụng khi chưa gõ vẫn không liệt kê gì.
+    assert!(v.current_page() == Page::Pins && v.is_empty());
+    v.open_page(page);
+    assert_eq!(v.current_page(), Page::Pins, "chỉ mở được ở mục Tất cả");
 }
 
 #[test]
 fn the_search_door_has_no_pages() {
     let mut v = view(Door::Search);
-    for page in [Page::Apps, Page::Power] {
-        v.open_page(page);
-        assert_eq!((v.current_page(), v.len()), (Page::Pins, 1));
-    }
+    let page = Page::Apps;
+    v.open_page(page);
+    assert_eq!((v.current_page(), v.len()), (Page::Pins, 1));
 }
 
 #[test]
 fn the_service_coming_and_going_keeps_the_page() {
-    for page in [Page::Apps, Page::Power] {
-        let mut v = view(Door::Start);
-        v.open_page(page);
-        let before = names(&v);
-        v.step(1);
-        v.disconnected();
-        assert_eq!((v.current_page(), names(&v)), (page, before.clone()));
-        assert!(v.connected().is_none());
-        v.answer(Response { id: 0, body: Answer::Status(Vec::new()) });
-        assert_eq!((v.current_page(), names(&v)), (page, before));
-    }
+    let page = Page::Apps;
+    let mut v = view(Door::Start);
+    v.open_page(page);
+    let before = names(&v);
+    v.step(1);
+    v.disconnected();
+    assert_eq!((v.current_page(), names(&v)), (page, before.clone()));
+    assert!(v.connected().is_none());
+    v.answer(Response { id: 0, body: Answer::Status(Vec::new()) });
+    assert_eq!((v.current_page(), names(&v)), (page, before));
 }
 
 #[test]
-fn shutting_down_takes_two_choices_in_a_row() {
-    let list = [Power::ShutDown, Power::Restart, Power::SignOut];
-    for (i, power) in list.into_iter().enumerate() {
-        let mut v = view(Door::Start);
-        v.open_page(Page::Power);
-        assert_eq!(v.click(i, How::Open), Action::None, "lần đầu chỉ hỏi lại");
-        assert_eq!(v.armed(), Some(power));
-        let asks = |v: &View| -> Vec<bool> {
-            v.lines().map(|l| matches!(l, Line::Card(c) if c.note.starts_with("Bấm lần nữa để "))).collect()
-        };
-        assert_eq!(asks(&v), [0, 1, 2, 3].map(|n| n == i));
-        assert_eq!(v.footer(), "Bấm chỗ khác để hủy");
-        assert_eq!(v.click(i, How::Open), Action::Power(power));
+fn restarting_and_shutting_down_take_two_presses() {
+    for page in [Page::Pins, Page::Apps] {
+        for (power, says) in
+            [(Power::Restart, "Bấm lần nữa để khởi động lại"), (Power::ShutDown, "Bấm lần nữa để tắt máy")]
+        {
+            let mut v = view(Door::Start);
+            v.open_page(page);
+            assert_eq!(v.press_power(power), Action::None, "lần đầu chỉ hỏi lại");
+            assert_eq!((v.current_page(), v.armed(), v.footer().as_str()), (page, Some(power), says));
+            assert_eq!(v.press_power(power), Action::Power(power));
+        }
     }
     let mut v = view(Door::Start);
-    v.open_page(Page::Power);
-    assert_eq!((v.enter(How::Open), v.enter(How::Open)), (Action::None, Action::Power(Power::ShutDown)));
+    assert_eq!(v.press_power(Power::Sleep), Action::Power(Power::Sleep), "ngủ thì làm ngay");
+    // Bấm nút này rồi bấm nút kia không phải là bấm hai lần.
+    v.press_power(Power::Restart);
+    assert_eq!((v.press_power(Power::ShutDown), v.armed()), (Action::None, Some(Power::ShutDown)));
 }
 
 #[test]
 fn going_anywhere_else_cancels() {
     type Go = fn(&mut View);
-    let ways: [(&str, Go); 9] = [
-        ("xuống rồi lên", |v| {
-            v.step(1);
-            v.step(-1);
-        }),
-        ("chỉ dòng khác rồi quay lại", |v| {
-            v.point(1);
-            v.point(0);
-        }),
-        ("bấm chỗ trống", |v| _ = v.click(6, How::Open)),
-        ("chọn dòng khác", |v| {
-            v.click(1, How::Open);
-            v.point(0);
-        }),
+    let ways: [(&str, Go); 8] = [
+        ("gõ", |v| _ = v.typed("z")),
+        ("mũi tên", |v| _ = v.arrow(Arrow::Down)),
+        ("đi xuống", |v| v.step(1)),
+        ("chỉ vào một dòng", |v| _ = v.point(0)),
         ("cuộn", |v| v.scroll(1)),
-        ("chuột ra khỏi danh sách", |v| _ = v.disarm()),
+        ("mở trang khác", |v| v.open_page(Page::Apps)),
         ("cửa sổ ẩn", |v| v.stop()),
-        ("quay ra rồi vào lại", |v| {
-            v.leave_page();
-            v.open_page(Page::Power);
-        }),
         ("mất dịch vụ", |v| v.disconnected()),
     ];
     for (name, go) in ways {
         let mut v = view(Door::Start);
-        v.open_page(Page::Power);
-        v.click(0, How::Open);
+        v.press_power(Power::ShutDown);
         go(&mut v);
         assert_eq!(v.armed(), None, "{name}");
-        assert!(v.lines().all(|l| matches!(l, Line::Card(c) if c.note.is_empty())), "{name}: còn dòng hỏi lại");
-        assert_eq!(v.click(0, How::Open), Action::None, "{name}: phải hỏi lại từ đầu");
+        assert_eq!(v.press_power(Power::ShutDown), Action::None, "{name}: phải hỏi lại từ đầu");
     }
-}
-
-#[test]
-fn the_dialog_of_windows_needs_no_second_choice() {
-    let mut v = view(Door::Start);
-    v.open_page(Page::Power);
-    assert_eq!(names(&v), ["Tắt máy", "Khởi động lại", "Đăng xuất", "Hộp tắt máy của Windows"]);
-    assert_eq!(v.click(3, How::Open), Action::Power(Power::Dialog));
-    assert!(v.item().is_none() && !v.delete());
 }

@@ -13,7 +13,6 @@ pub mod place;
 pub mod shapes;
 pub mod start_layout;
 pub mod view;
-pub mod web;
 
 #[cfg(windows)]
 pub mod app;
@@ -30,17 +29,11 @@ mod hook;
 #[cfg(windows)]
 pub mod hotkey;
 #[cfg(windows)]
-mod http;
-#[cfg(windows)]
 pub mod icon_loader;
 #[cfg(windows)]
 mod link;
 #[cfg(windows)]
-mod lookup;
-#[cfg(windows)]
 pub mod mail;
-#[cfg(windows)]
-mod map;
 #[cfg(windows)]
 pub mod open;
 #[cfg(windows)]

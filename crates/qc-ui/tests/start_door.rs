@@ -35,8 +35,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: &str = "QCsearch-thu-start";
-/// Ô nhập và hàng mục 98, 8 dòng 48, hàng nút 40 (bản 1.5.0: dòng chữ 28).
-const HEIGHT: i32 = 98 + 8 * 48 + 40;
+/// Ô nhập, hàng mục và khoảng trống 104, 8 dòng 48, khoảng trống 6, hàng nút 40.
+const HEIGHT: i32 = 104 + 8 * 48 + 6 + 40;
 const APPS: [&str; 9] =
     ["Excel", "Word", "Khác Biệt", "Máy tính", "Paint", "Zalo", "Chrome", "Sao kê ngân hàng tháng", "Notepad"];
 
@@ -208,8 +208,6 @@ fn the_program() {
             // Ứng dụng cuối không còn trong máy.
             APPS[..8].iter().map(app).chain([App::new("Lịch".into(), r"shell:AppsFolder\Lich".into())]).collect()
         },
-        dictionary: None,
-        suggest: |_, _| Vec::new(),
         history: Some(folder.join("history.txt")),
         pictures: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
@@ -271,7 +269,7 @@ fn keys_open_the_right_door() {
     // Win+Space, Win+S: giữa màn hình, như bản 1.4.0 (6 mục mở gần đây).
     for keys in [[VK_LWIN, VK_SPACE], [VK_LWIN, VK_S]] {
         shown(&keys, true);
-        w.wait_height(|h| h == 126 + 6 * 48);
+        w.wait_height(|h| h == 144 + 6 * 48);
         assert_eq!(corner(), (343, h / 4));
         shown(&keys, false);
     }
@@ -351,20 +349,20 @@ fn pins_are_edited_with_the_right_button() {
     press(&[VK_ESCAPE]);
     std::thread::sleep(Duration::from_millis(200));
     // Chuyển ô thứ hai (nhóm dưới) sang nhóm đầu, đưa lên trước, rồi bỏ ghim.
-    let second = 98 + 26 + 72 + 26 + 30;
+    let second = 104 + 26 + 72 + 26 + 30;
     save_picture(&w.right_click_at(50, second), "menu-o-ghim");
     choose(3);
     press(&[VK_RETURN]);
     assert!(w.eventually(|| sizes() == Some(vec![2, 0])), "{:?}", p.pins());
     assert_eq!(names().unwrap(), "Lịch,Excel");
-    w.right_click_at(150, 98 + 60);
+    w.right_click_at(150, 104 + 60);
     choose(4);
     assert!(w.eventually(|| names().as_deref() == Some("Excel,Lịch")), "{:?}", names());
-    w.right_click_at(50, 98 + 60);
+    w.right_click_at(50, 104 + 60);
     choose(6);
     assert!(w.eventually(|| names().as_deref() == Some("Lịch")), "{:?}", names());
     // Xóa nhóm trống thì không hỏi.
-    w.right_click_at(50, 98 + 26 + 72 + 10);
+    w.right_click_at(50, 104 + 26 + 72 + 10);
     choose(2);
     assert!(w.eventually(|| sizes() == Some(vec![1])), "{:?}", p.pins());
     assert!(w.is_visible());
@@ -384,7 +382,6 @@ fn the_buttons_at_the_bottom_work() {
     let top = screen().1 - 40 - HEIGHT;
     let click = |x: i32, y: i32| mouse(x, top + y, "1");
     let bar = HEIGHT - 20;
-    let row = |i: i32| 98 + 48 * i + 24;
     // Mọi ứng dụng: từ A đến Z. Esc về bảng ghim, Esc nữa thì ẩn.
     open();
     save_picture(&w, "hang-nut");
@@ -398,35 +395,34 @@ fn the_buttons_at_the_bottom_work() {
     press(&[VK_RETURN]);
     w.wait_visible(false);
     assert!(w.eventually(|| p.opened() == r"shell:AppsFolder\Excel0"), "{}", p.opened());
-    // Khóa, Ngủ: làm ngay.
-    for (x, want) in [(497, "Lock"), (563, "Sleep")] {
+    // Ngủ: làm ngay.
+    let [sleep, restart, shut_down] = [513, 553, 593];
+    open();
+    click(sleep, bar);
+    w.wait_visible(false);
+    assert!(w.eventually(|| p.opened() == "Sleep"), "{}", p.opened());
+    // Khởi động lại, Tắt máy: bấm đúp chỉ là hỏi lại, chuột đi chỗ khác thì hủy, bấm hai lần tại chỗ thì làm.
+    for (x, want) in [(restart, "Restart"), (shut_down, "ShutDown")] {
+        let before = p.opened();
         open();
+        let at = [x.to_string(), (top + bar).to_string()];
+        _ = Command::new(r"Z:\usr\bin\xdotool")
+            .args(["mousemove", &at[0], &at[1], "sleep", "0.5", "click", "--repeat", "2", "--delay", "60", "1"])
+            .status();
+        std::thread::sleep(Duration::from_millis(400));
+        save_picture(&w, &format!("chi-vao-{want}"));
+        std::thread::sleep(Duration::from_millis(900));
+        save_picture(&w, &format!("hoi-lai-{want}"));
+        assert!(w.is_visible() && p.opened() == before, "bấm đúp đã làm luôn: {}", p.opened());
+        _ = Command::new(r"Z:\usr\bin\xdotool").args(["mousemove", "300", &(top + 300).to_string()]).status();
+        std::thread::sleep(Duration::from_millis(600));
+        click(x, bar);
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(w.is_visible() && p.opened() == before, "{}", p.opened());
         click(x, bar);
         w.wait_visible(false);
         assert!(w.eventually(|| p.opened() == want), "{}", p.opened());
     }
-    // Đang gõ dở cũng mở được trang Nguồn. Bấm đúp hay giữ Enter không phải là chọn hai lần.
-    open();
-    write("excel");
-    click(650, bar);
-    save_picture(&w, "nguon");
-    assert!(w.text().is_empty());
-    let at = [&"640".to_owned(), &(top + row(0)).to_string()].map(String::from);
-    _ = Command::new(r"Z:\usr\bin\xdotool")
-        .args(["mousemove", &at[0], &at[1], "sleep", "0.1", "click", "--repeat", "2", "--delay", "60", "1"])
-        .status();
-    std::thread::sleep(Duration::from_millis(900));
-    save_picture(&w, "nguon-hoi-lai");
-    assert!(w.is_visible() && p.opened() == "Sleep", "bấm đúp đã tắt máy: {}", p.opened());
-    // Đi sang dòng khác thì phải hỏi lại từ đầu.
-    click(640, row(1));
-    std::thread::sleep(Duration::from_millis(600));
-    click(640, row(0));
-    std::thread::sleep(Duration::from_millis(600));
-    assert!(w.is_visible() && p.opened() == "Sleep", "{}", p.opened());
-    click(640, row(0));
-    w.wait_visible(false);
-    assert!(w.eventually(|| p.opened() == "ShutDown"), "{}", p.opened());
 }
 
 /// Kéo từ điểm này đến điểm kia bằng chuột của màn hình X, rồi thả hoặc bấm phím trước khi thả.
@@ -463,14 +459,14 @@ fn pins_are_taken_from_windows_and_dragged() {
     };
     // 6 mục đã mở nhưng chỉ còn chỗ cho 5, dòng thứ 6 là lời mời.
     save_picture(&w, "moi-lay-ghim");
-    mouse(300, top + 98 + 26 + 26 + 5 * 48 + 24, "1");
+    mouse(300, top + 104 + 26 + 26 + 5 * 48 + 24, "1");
     assert!(w.is_visible());
     // Notepad không có trong máy nên bị bỏ qua.
     let first = "Excel,Word,Khác Biệt,Máy tính,Paint,Zalo,Chrome,Sao kê ngân hàng tháng";
     assert!(w.eventually(|| names() == [first]), "{:?}", names());
     save_picture(&w, "da-lay-ghim");
     let tile = move |column: i32, row: i32, right: bool| {
-        (12 + column * 93 + if right { 80 } else { 12 }, top + 98 + 26 + row * 72 + 36)
+        (12 + column * 85 + if right { 73 } else { 12 }, top + 104 + 26 + row * 72 + 36)
     };
     // Ô đầu đến sau ô thứ ba.
     let dragging = std::thread::spawn(move || drag(tile(0, 0, false), tile(2, 0, true), None));

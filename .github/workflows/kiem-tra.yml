@@ -28,19 +28,13 @@ jobs:
         run: cargo test -p qc-ui --test open --test start_menu -- --ignored --nocapture --test-threads 1
       - name: Win+Space khi đang dùng chương trình khác
         run: cargo test -p qc-ui --test win_space -- --ignored
-      - name: Gợi ý web thật (địa chỉ không chính thức nên hỏng thì chỉ báo)
-        continue-on-error: true
-        run: cargo test -p qc-ui --test web -- --ignored --nocapture
       - run: cargo build --release
       - name: Đọc chữ trong ảnh và PDF quét
         shell: pwsh
         run: |
           $env:QC_OCR = (Resolve-Path target/release/qcsearch-ocr.exe).Path
           cargo test --release -p qc-ui --test pictures -- --ignored --nocapture --test-threads 1
-      - name: Tạo file từ điển
-        run: |
-          cargo run --release -p qc-core --example tao_tu_dien -- tu-dien target/release/tu-dien.qcd
-          Copy-Item tu-dien/GIAY-PHEP.txt, HUONG-DAN.txt target/release/
+      - run: Copy-Item HUONG-DAN.txt target/release/
       - name: Thử trên ổ NTFS ảo và cài dịch vụ
         shell: pwsh
         run: |
@@ -53,7 +47,7 @@ jobs:
             if ($b.target.name -eq 'qc_service') { Copy-Item $b.executable thu/pipe-quyen.exe }
             if ($b.target.name -eq 'real_service') { Copy-Item $b.executable thu/real_service.exe }
           }
-          Copy-Item target/release/qcsearch-svc.exe, target/release/qcsearch.exe, target/release/qcsearch-ocr.exe, target/release/tu-dien.qcd thu/
+          Copy-Item target/release/qcsearch-svc.exe, target/release/qcsearch.exe, target/release/qcsearch-ocr.exe thu/
           $env:QC_PICTURES = (New-Item -ItemType Directory -Force anh).FullName
           # Để ảnh chụp có hình nền phía sau thay vì cửa sổ dòng lệnh.
           (New-Object -ComObject Shell.Application).MinimizeAll()
@@ -88,6 +82,4 @@ jobs:
             target/release/qcsearch.exe
             target/release/qcsearch-svc.exe
             target/release/qcsearch-ocr.exe
-            target/release/tu-dien.qcd
-            target/release/GIAY-PHEP.txt
             target/release/HUONG-DAN.txt

@@ -221,8 +221,6 @@ Lưu thành các mảng liền nhau (struct of arrays), không tạo `String` ha
 | Ngày sửa | `ngay:` / `date:` | `ngay:homnay`, `ngay:7ngay`, `ngay:>=01/12/2026` |
 | Đường dẫn | `path:` | `path:"D:\Kho"` |
 | Nội dung | `nd:` / `content:` | `nd:"số lô" ext:docx path:D:\Kho` |
-| Web | `g ` | `g thời tiết` |
-| Từ điển | `td ` | `td warehouse` |
 
 - Ngày theo dạng ngày/tháng/năm. Dung lượng: 1 MB = 1024 KB, giống File Explorer.
 - Chỉ gõ bộ lọc, không có từ khóa, vẫn phải trả kết quả (mới nhất trước).
@@ -253,12 +251,14 @@ Tự viết bộ phân tích biểu thức, không dùng `eval`. Dấu chấm v�
 ### 10.4 Đổi đơn vị
 Nhận `5 ft sang m`, `5 ft to m`, `5ft=m`. Nhiệt độ dùng công thức riêng. Phân biệt MB (10^6) và MiB (2^20) ở phần này và ghi rõ trong kết quả.
 
-### 10.5 Từ điển
+> 30/12/2026: người dùng yêu cầu bỏ mục 10.5 và 10.6. Phần dưới chỉ để tra lại.
+
+### 10.5 Từ điển (đã bỏ)
 - Offline, chuyển sang file nhị phân đã sắp xếp, đọc bằng memory-map để gần như không tốn RAM.
 - Trước khi chọn dữ liệu, tìm bộ Anh-Việt có giấy phép rõ ràng, trình bày nguồn và giấy phép để người dùng duyệt. Không cào dữ liệu từ trang từ điển.
 - Dữ liệu là file riêng; thiếu file thì chỉ tính năng này bị ẩn.
 
-### 10.6 Web
+### 10.6 Web (đã bỏ)
 - Luôn có dòng cuối "Tìm trên web: ...", mở bằng trình duyệt mặc định.
 - Gợi ý trực tiếp chỉ chạy khi gõ `g ` hoặc khi người dùng bật trong Cài đặt. Mặc định tắt, vì nếu bật thì mọi chữ đang gõ sẽ bị gửi ra ngoài.
 - Dùng WinHTTP qua HTTPS, chờ 200 ms sau phím cuối, timeout 1,5 giây. Mất mạng thì im lặng bỏ qua.

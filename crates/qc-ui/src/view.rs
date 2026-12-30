@@ -3,10 +3,9 @@
 use std::path::PathBuf;
 
 use qc_core::calc::calculate;
-use qc_core::dictionary::{Entry, Fit};
 use qc_core::protocol::{Answer, Ask, DriveState, DriveStatus, FileHit, Request, Response};
 use qc_core::query::{
-    Atom, Clock, Input, MIN_CONTENT, Query, Test, as_content_search, narrowed, parse, with_filter, with_words,
+    Atom, Clock, MIN_CONTENT, Query, Test, as_content_search, narrowed, parse, with_filter, with_words,
 };
 use qc_core::text::{accent_form, fold};
 use qc_core::units::convert;
@@ -19,7 +18,6 @@ use crate::history::{History, Item, Past};
 use crate::home::{self, Arrow, Drop, Layout, Place};
 use crate::pins::{Pin, Pins};
 use crate::start_layout;
-use crate::web::Engine;
 
 /// Số dòng nhìn thấy cùng lúc.
 pub const ROWS: usize = 8;
@@ -45,8 +43,6 @@ pub enum Action {
     Look(Scope, String),
     /// Chép vào bộ nhớ tạm.
     Copy(String),
-    /// Mở địa chỉ này bằng trình duyệt mặc định.
-    Browse(String),
     Power(Power),
     /// Nhờ Windows ghi các ô đang ghim ở menu Start của nó ra file này.
     ExportStart(PathBuf),
@@ -54,36 +50,26 @@ pub enum Action {
     Import,
 }
 
-/// Khóa, ngủ, tắt máy.
+/// Ngủ, khởi động lại, tắt máy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Power {
-    Lock,
     Sleep,
-    ShutDown,
     Restart,
-    SignOut,
-    /// Hộp tắt máy của Windows, có cả lựa chọn cập nhật.
-    Dialog,
+    ShutDown,
 }
 
 impl Power {
-    /// Các mục trong trang Nguồn.
-    const LIST: [Self; 4] = [Self::ShutDown, Self::Restart, Self::SignOut, Self::Dialog];
-
     pub fn name(self) -> &'static str {
         match self {
-            Self::Lock => "Khóa",
             Self::Sleep => "Ngủ",
             Self::ShutDown => "Tắt máy",
             Self::Restart => "Khởi động lại",
-            Self::SignOut => "Đăng xuất",
-            Self::Dialog => "Hộp tắt máy của Windows",
         }
     }
 
     /// Các việc này đóng mọi ứng dụng nên phải chọn hai lần.
     pub fn asks_twice(self) -> bool {
-        matches!(self, Self::ShutDown | Self::Restart | Self::SignOut)
+        matches!(self, Self::ShutDown | Self::Restart)
     }
 }
 
@@ -95,7 +81,6 @@ pub enum Page {
     Pins,
     /// Mọi ứng dụng, theo thứ tự chữ cái.
     Apps,
-    Power,
 }
 
 /// Cửa sổ được mở bằng đường nào.
@@ -119,23 +104,11 @@ pub enum Scope {
     Music,
     Folders,
     Inside,
-    Dictionary,
-    Web,
 }
 
 impl Scope {
-    pub const ALL: [Self; 10] = [
-        Self::All,
-        Self::Apps,
-        Self::Documents,
-        Self::Images,
-        Self::Videos,
-        Self::Music,
-        Self::Folders,
-        Self::Inside,
-        Self::Dictionary,
-        Self::Web,
-    ];
+    pub const ALL: [Self; 8] =
+        [Self::All, Self::Apps, Self::Documents, Self::Images, Self::Videos, Self::Music, Self::Folders, Self::Inside];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -147,8 +120,6 @@ impl Scope {
             Self::Music => "Nhạc",
             Self::Folders => "Thư mục",
             Self::Inside => "Trong file",
-            Self::Dictionary => "Từ điển",
-            Self::Web => "Web",
         }
     }
 
@@ -163,8 +134,6 @@ impl Scope {
             Self::Folders => narrowed(typed, "loai:thumuc"),
             Self::Inside if typed.trim().is_empty() || content_of(typed).is_some() => typed.to_owned(),
             Self::Inside => as_content_search(typed).unwrap_or_else(|| format!("nd:{typed}")),
-            Self::Dictionary => format!("td {typed}"),
-            Self::Web => format!("g {typed}"),
         }
     }
 }
@@ -173,14 +142,11 @@ impl Scope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Symbol {
     Search,
-    Web,
     Calculator,
-    Dictionary,
     Pin,
-    Power(Power),
 }
 
-/// Dòng do QCsearch tự tạo: kết quả tính, nghĩa của từ, lời mời ở cuối danh sách.
+/// Dòng do QCsearch tự tạo: kết quả tính, lời mời ở cuối danh sách.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub symbol: Symbol,
@@ -193,32 +159,6 @@ pub struct Card {
 impl Card {
     fn offer(symbol: Symbol, main: String, action: Action) -> Self {
         Self { symbol, main, note: String::new(), action }
-    }
-}
-
-/// Người dùng đang tìm ở đâu.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Mode {
-    /// File, ứng dụng, phép tính.
-    Files,
-    /// Chỉ ứng dụng.
-    Apps,
-    /// `g ...`
-    Web(String),
-    /// `td ...`
-    Dictionary(String),
-}
-
-impl Mode {
-    fn of(scope: Scope, text: &str) -> Self {
-        if scope == Scope::Apps {
-            return Self::Apps;
-        }
-        match parse(text, &Clock { now: 0, utc_offset: 0 }) {
-            Ok(Input::Web(q)) => Self::Web(q),
-            Ok(Input::Dictionary(word)) => Self::Dictionary(word),
-            _ => Self::Files,
-        }
     }
 }
 
@@ -247,9 +187,9 @@ pub enum Line<'a> {
     App(&'a App),
     /// Kèm đoạn chữ khớp nếu là kết quả tìm trong nội dung.
     File(&'a FileHit, Option<&'a Snippet>),
-    /// Lời mời: tìm trong nội dung, tìm trên web, hoặc khởi động dịch vụ.
+    /// Lời mời: tìm trong nội dung, hoặc khởi động dịch vụ.
     Offer(&'a Card),
-    /// Phép tính hoặc nghĩa của từ.
+    /// Phép tính.
     Card(&'a Card),
     /// Một mục trong lịch sử.
     Past(&'a Past),
@@ -399,22 +339,12 @@ pub struct View {
     text: String,
     /// Câu tìm đầy đủ, gồm cả bộ lọc của mục đang chọn.
     query: String,
-    mode: Mode,
     /// Dấu thập phân của Windows, dùng khi sao chép số.
     decimal: char,
-    engine: Engine,
-    /// Hỏi gợi ý web cả khi không gõ `g `.
-    suggests: bool,
     /// Số của lần gõ gần nhất. Khác `latest`, không đổi khi chỉ làm mới danh sách.
     typed: u32,
-    /// Gợi ý cho chữ đang gõ.
-    suggested: Vec<String>,
-    /// Phép tính hoặc nghĩa của từ, đứng trên cùng.
+    /// Phép tính, đứng trên cùng.
     cards: Vec<Card>,
-    /// Từ chờ tra.
-    lookup: Option<String>,
-    /// Nghĩa của chữ đang gõ khi tìm mọi thứ.
-    meaning: Option<Card>,
     /// Số của truy vấn mới nhất. Câu trả lời mang số khác bị bỏ qua.
     latest: u32,
     waiting: bool,
@@ -489,15 +419,9 @@ impl View {
             scope: Scope::All,
             text: String::new(),
             query: String::new(),
-            mode: Mode::Files,
             decimal: ',',
-            engine: Engine::Google,
-            suggests: false,
             typed: 0,
-            suggested: Vec::new(),
             cards: Vec::new(),
-            lookup: None,
-            meaning: None,
             latest: 0,
             waiting: false,
             enter: None,
@@ -605,19 +529,19 @@ impl View {
         &self.text
     }
 
-    /// Mục cần tô sáng. Gõ thẳng `td `, `g `, `nd:` cũng làm sáng đúng mục.
+    /// Mục cần tô sáng. Gõ thẳng `nd:` cũng làm sáng đúng mục.
     pub fn scope(&self) -> Scope {
-        match &self.mode {
-            Mode::Web(_) => Scope::Web,
-            Mode::Dictionary(_) => Scope::Dictionary,
-            _ if self.content.is_some() => Scope::Inside,
-            _ => self.scope,
-        }
+        if self.content.is_some() { Scope::Inside } else { self.scope }
     }
 
     /// Mục đã chọn bằng nút, không kể mục suy ra từ chữ đã gõ.
     pub fn chosen_scope(&self) -> Scope {
         self.scope
+    }
+
+    /// Chỉ tìm ứng dụng, không hỏi dịch vụ.
+    fn is_apps_only(&self) -> bool {
+        self.scope == Scope::Apps
     }
 
     /// Mục cách mục đang chọn `by` nút, đi vòng.
@@ -635,8 +559,8 @@ impl View {
     /// Chữ sau khi chọn một bộ lọc từ menu, và mục để dùng nó. `None`: bỏ hết bộ lọc.
     pub fn filtered(&self, filter: Option<&str>) -> (Scope, String) {
         let scope = match self.scope() {
-            // Ở các mục này bộ lọc không có nghĩa.
-            Scope::Apps | Scope::Dictionary | Scope::Web => Scope::All,
+            // Ứng dụng không lọc được.
+            Scope::Apps => Scope::All,
             _ => self.scope,
         };
         let text = match filter {
@@ -684,7 +608,7 @@ impl View {
     /// Lời mời ở cuối danh sách, theo những gì đang biết.
     fn make_offers(&mut self) {
         self.offers.clear();
-        if self.mode != Mode::Files || self.is_blank() || self.content.is_some() {
+        if self.is_apps_only() || self.is_blank() || self.content.is_some() {
             return;
         }
         for text in &self.similar {
@@ -699,22 +623,6 @@ impl View {
         self.offers.extend(
             content_offer(&self.query).filter(|_| self.connected && self.scope == Scope::All && self.inside.is_none()),
         );
-        self.offers.extend(self.meaning.clone());
-        if is_plain(&self.query) {
-            self.offers.push(self.web_offer(self.query.trim()));
-            self.offer_suggestions();
-        }
-    }
-
-    fn offer_suggestions(&mut self) {
-        for text in &self.suggested {
-            let action = Action::Browse(self.engine.search_url(text));
-            self.offers.push(Card::offer(Symbol::Search, text.clone(), action));
-        }
-    }
-
-    fn web_offer(&self, text: &str) -> Card {
-        Card::offer(Symbol::Web, format!("Tìm trên web: {text}"), Action::Browse(self.engine.search_url(text)))
     }
 
     /// Danh sách ứng dụng mới. Dòng đang chọn không đổi.
@@ -774,51 +682,19 @@ impl View {
         self.find_apps();
         self.find_recent();
         (self.selected, self.top, self.offset) = (0, 0, 0);
-        self.lookup = None;
-        self.meaning = None;
         self.inside = None;
         self.asked_similar = false;
         self.similar.clear();
         self.chose = false;
         self.typed = self.latest;
-        self.suggested.clear();
-        let before = std::mem::replace(&mut self.mode, Mode::of(self.scope, text));
-        match self.mode.clone() {
-            Mode::Files => {
-                self.cards = self.figures();
-                if self.scope == Scope::All {
-                    self.look_everywhere();
-                }
-            }
-            Mode::Apps => {
-                self.cards.clear();
-                self.clear();
-                return None;
-            }
-            Mode::Web(q) => {
-                self.cards.clear();
-                // Gợi ý đang hiện được giữ đến khi có gợi ý mới, để danh sách không giật theo từng phím.
-                let old = if matches!(before, Mode::Web(_)) && !q.is_empty() {
-                    self.offers.split_off(1.min(self.offers.len()))
-                } else {
-                    Vec::new()
-                };
-                self.clear();
-                if !q.is_empty() {
-                    self.offers.push(self.web_offer(&q));
-                    self.offers.extend(old);
-                }
-                return None;
-            }
-            Mode::Dictionary(word) => {
-                self.clear();
-                if word.is_empty() || !matches!(before, Mode::Dictionary(_)) {
-                    self.cards.clear();
-                }
-                self.waiting = !word.is_empty();
-                self.lookup = self.waiting.then_some(word);
-                return None;
-            }
+        if self.is_apps_only() {
+            self.cards.clear();
+            self.clear();
+            return None;
+        }
+        self.cards = self.figures();
+        if self.scope == Scope::All {
+            self.look_everywhere();
         }
         if let Some(content) = content_of(text) {
             self.clear();
@@ -853,16 +729,12 @@ impl View {
         Ask::Content { utc_offset: self.utc_offset, text, folders: self.folders.clone() }
     }
 
-    /// Ngoài tên file và ứng dụng: chuẩn bị tra từ điển và tìm trong nội dung.
+    /// Ngoài tên file và ứng dụng: chuẩn bị tìm trong nội dung.
     fn look_everywhere(&mut self) {
-        let text = self.query.trim();
-        if text.chars().count() >= 2 && is_plain(text) && self.cards.is_empty() {
-            self.lookup = Some(text.to_owned());
-        }
         if !self.looks_inside {
             return;
         }
-        let Some(query) = as_content_search(text) else { return };
+        let Some(query) = as_content_search(self.query.trim()) else { return };
         let Some(Ok(Content { text, .. })) = content_of(&query) else { return };
         if text.chars().count() >= MIN_INSIDE {
             let (files, found) = (Vec::new(), Vec::new());
@@ -914,7 +786,7 @@ impl View {
     /// Câu hỏi chữ gần giống khi chữ đang gõ không có kết quả nào. Mỗi lần gõ chỉ hỏi một lần.
     pub fn take_similar(&mut self) -> Option<Request> {
         let nothing = self.total == Some(0) && self.lead() == 0 && self.content.is_none();
-        if self.mode != Mode::Files || !self.connected || !nothing || std::mem::replace(&mut self.asked_similar, true) {
+        if self.is_apps_only() || !self.connected || !nothing || std::mem::replace(&mut self.asked_similar, true) {
             return None;
         }
         let body = Ask::Similar { utc_offset: self.utc_offset, text: self.query.clone() };
@@ -935,14 +807,10 @@ impl View {
         }
     }
 
-    // ----- Phép tính, từ điển, web -----
+    // ----- Phép tính -----
 
     pub fn set_decimal(&mut self, mark: char) {
         self.decimal = mark;
-    }
-
-    pub fn set_engine(&mut self, engine: Engine) {
-        self.engine = engine;
     }
 
     fn figures(&self) -> Vec<Card> {
@@ -952,92 +820,6 @@ impl View {
             Card { symbol: Symbol::Calculator, main: f.main, note: f.note, action: f.copy.map_or(Action::None, copy) }
         };
         figure.map(card).into_iter().collect()
-    }
-
-    /// Từ cần tra và số của lượt tra, trả về đúng một lần.
-    pub fn take_lookup(&mut self) -> Option<(u32, String)> {
-        Some((self.typed, self.lookup.take()?))
-    }
-
-    /// Các mục tìm được; `None` nếu không có file từ điển.
-    pub fn words(&mut self, id: u32, found: Option<Vec<Entry>>) -> Action {
-        if id != self.typed {
-            return Action::None;
-        }
-        if self.mode == Mode::Files {
-            self.set_meaning(&found.unwrap_or_default());
-            return Action::None;
-        }
-        self.waiting = false;
-        let Some(found) = found else {
-            self.cards.clear();
-            self.enter = None;
-            self.notice = Some("Thiếu file từ điển (tu-dien.qcd). Hãy cài lại QCsearch.".into());
-            return Action::None;
-        };
-        self.cards = cards_of(found);
-        (self.selected, self.top) = (0, 0);
-        self.enter.take().map_or(Action::None, |how| self.enter(how))
-    }
-
-    /// Nghĩa của chữ đang gõ, thành một dòng dưới các file.
-    fn set_meaning(&mut self, found: &[Entry]) {
-        let entry = found.iter().find(|e| e.fit == Fit::Exact);
-        let Some(entry) = entry.or_else(|| found.iter().find(|e| e.fit == Fit::Accents)) else { return };
-        let senses = entry.senses.iter().filter(|s| s.phrase.is_empty() && !s.meaning.is_empty());
-        let meanings: Vec<&str> = senses.take(4).map(|s| s.meaning.as_str()).collect();
-        if meanings.is_empty() {
-            return;
-        }
-        let below = self.selected >= self.lead() + self.hits.len() + self.found_inside() && !self.offers.is_empty();
-        self.meaning = Some(Card {
-            symbol: Symbol::Dictionary,
-            main: format!("{}: {}", entry.word, meanings.join("; ")),
-            note: "Từ điển   Enter: xem đủ nghĩa".into(),
-            action: Action::Look(Scope::Dictionary, entry.word.clone()),
-        });
-        if self.total.is_some() || !self.connected {
-            let before = self.offers.len();
-            self.make_offers();
-            if self.chose && below {
-                self.selected += self.offers.len() - before;
-                self.follow_selection();
-            }
-        }
-    }
-
-    /// Hỏi gợi ý cho mọi chữ đang gõ, không chỉ sau `g `.
-    pub fn suggest_always(&mut self, on: bool) {
-        self.suggests = on;
-    }
-
-    /// Câu cần hỏi gợi ý sau khi người dùng ngừng gõ. Không bao giờ gửi đường dẫn hay câu có bộ lọc.
-    pub fn wants_suggestions(&self) -> Option<(u32, Engine, String)> {
-        let text = match &self.mode {
-            Mode::Web(q) => q,
-            Mode::Files if self.suggests && self.cards.is_empty() && is_plain(&self.query) => self.query.trim(),
-            _ => return None,
-        };
-        let least = if self.mode == Mode::Files { 2 } else { 1 };
-        let fine = text.chars().count() >= least && !text.contains('\\');
-        fine.then(|| (self.typed, self.engine, text.to_owned()))
-    }
-
-    /// Gợi ý vừa đến, nằm dưới mọi dòng khác nên dòng đang chọn không đổi.
-    pub fn suggestions(&mut self, id: u32, list: Vec<String>) {
-        if id != self.typed {
-            return;
-        }
-        let typed = accent_form(if let Mode::Web(q) = &self.mode { q } else { self.query.trim() });
-        self.suggested = list.into_iter().filter(|t| accent_form(t) != typed).take(ROWS - 1).collect();
-        if matches!(self.mode, Mode::Web(_)) {
-            self.offers.truncate(1);
-            self.offer_suggestions();
-            self.step(0);
-        } else if self.total.is_some() || !self.connected {
-            // Chưa có kết quả file thì để dành, thêm vào cùng lúc với chúng.
-            self.make_offers();
-        }
     }
 
     /// Ứng dụng, file hoặc thư mục đang chọn.
@@ -1116,7 +898,7 @@ impl View {
 
     /// Hỏi lại chữ đang có, giữ mục đang chọn.
     pub fn refresh(&mut self) -> Option<Request> {
-        if self.mode != Mode::Files || content_of(&self.query).is_some() {
+        if self.is_apps_only() || content_of(&self.query).is_some() {
             return None;
         }
         // Dịch vụ bỏ lượt lấy danh sách file đang làm nếu nhận câu hỏi mới. Lần sau sẽ hỏi.
@@ -1207,7 +989,7 @@ impl View {
     /// Đã nối được dịch vụ. Trả về câu cần hỏi lại, nếu có.
     pub fn connected(&mut self) -> Option<Request> {
         self.connected = true;
-        if self.mode != Mode::Files {
+        if self.is_apps_only() {
             return None;
         }
         self.offers.clear();
@@ -1224,14 +1006,13 @@ impl View {
     pub fn disconnected(&mut self) {
         self.connected = false;
         self.drives.clear();
-        if self.mode != Mode::Files {
+        if self.is_apps_only() {
             return;
         }
         self.enter = None;
         if self.inside.is_some() {
             self.inside = None;
             self.look_everywhere();
-            self.lookup = None;
         }
         self.clear();
         self.make_offers();
@@ -1248,11 +1029,11 @@ impl View {
     }
 
     pub fn enter(&mut self, how: How) -> Action {
-        if !self.connected && self.is_empty() && self.mode == Mode::Files {
+        if !self.connected && self.is_empty() && !self.is_apps_only() {
             return Action::StartService;
         }
         // Tìm nội dung có thể lâu; không mở bất ngờ một file đến sau.
-        let settled = self.mode == Mode::Files && self.selected < self.lead();
+        let settled = !self.is_apps_only() && self.selected < self.lead();
         if self.waiting && self.content.is_none() && !settled {
             self.enter = Some(how);
             return Action::None;
@@ -1271,22 +1052,20 @@ impl View {
         }
         match self.line() {
             Some(Line::Past(Past::Query(text))) => Action::Look(Scope::All, text.clone()),
-            Some(Line::Offer(c) | Line::Card(c)) => match c.action.clone() {
-                Action::Power(p) if p.asks_twice() && self.armed != Some(p) => {
-                    self.disarm();
-                    self.armed = Some(p);
-                    let note = format!("Bấm lần nữa để {}", p.name().to_lowercase());
-                    self.cards
-                        .iter_mut()
-                        .filter(|c| c.action == Action::Power(p))
-                        .for_each(|c| c.note.clone_from(&note));
-                    self.notice = None;
-                    Action::None
-                }
-                action => action,
-            },
+            Some(Line::Offer(c) | Line::Card(c)) => c.action.clone(),
             _ => Action::None,
         }
+    }
+
+    /// Bấm một nút về nguồn ở hàng dưới cùng. Việc đóng mọi ứng dụng thì
+    /// lần đầu chỉ hỏi lại.
+    pub fn press_power(&mut self, p: Power) -> Action {
+        if !p.asks_twice() || self.armed == Some(p) {
+            return Action::Power(p);
+        }
+        self.armed = Some(p);
+        self.notice = None;
+        Action::None
     }
 
     /// Mở đúng `item`, kể cả khi danh sách đã đổi từ lúc người dùng chọn nó.
@@ -1462,9 +1241,7 @@ impl View {
     pub fn point(&mut self, row: usize) -> bool {
         // Ở bảng ghim, `row` là thứ tự trong cả bảng.
         let inside = (row < self.rows || self.is_home()) && self.top + row < self.len();
-        if !inside || self.top + row != self.selected {
-            self.disarm();
-        }
+        self.disarm();
         if inside {
             self.chose = true;
             self.selected = self.top + row;
@@ -1498,7 +1275,7 @@ impl View {
         self.door == Door::Start && self.scope == Scope::All && self.is_blank()
     }
 
-    // ----- Mọi ứng dụng, Nguồn -----
+    // ----- Mọi ứng dụng, nút nguồn -----
 
     pub fn current_page(&self) -> Page {
         self.page
@@ -1514,14 +1291,6 @@ impl View {
         (self.selected, self.top, self.offset) = (0, 0, 0);
         (self.chose, self.armed, self.notice) = (false, None, None);
         self.cards.clear();
-        if page == Page::Power {
-            self.cards.extend(Power::LIST.map(|p| Card {
-                symbol: Symbol::Power(p),
-                main: p.name().into(),
-                note: String::new(),
-                action: Action::Power(p),
-            }));
-        }
         self.find_apps();
         self.find_recent();
     }
@@ -1542,11 +1311,7 @@ impl View {
 
     /// Chuột hoặc phím đã đi chỗ khác. `false` nếu không có gì để hủy.
     pub fn disarm(&mut self) -> bool {
-        let was = self.armed.take().is_some();
-        if was {
-            self.cards.iter_mut().for_each(|c| c.note.clear());
-        }
-        was
+        self.armed.take().is_some()
     }
 
     pub fn pins(&self) -> &Pins {
@@ -1735,6 +1500,7 @@ impl View {
         if !self.is_home() || !self.text.is_empty() {
             return false;
         }
+        self.disarm();
         if let Some(to) = self.beside(arrow) {
             self.chose = true;
             self.selected = to;
@@ -1770,6 +1536,9 @@ impl View {
         if let Some(n) = &self.notice {
             return n.clone();
         }
+        if let Some(p) = self.armed {
+            return format!("Bấm lần nữa để {}", p.name().to_lowercase());
+        }
         if self.past.is_some() {
             let off = if self.remembers { "" } else { "   (đang tắt ghi thêm)" };
             return format!("Lịch sử   Enter: mở hoặc tìm lại   Delete: xóa mục này   Esc: thoát{off}");
@@ -1778,8 +1547,6 @@ impl View {
             Page::Pins => {}
             Page::Apps if self.found_apps.is_empty() => return "Đang đọc danh sách ứng dụng".into(),
             Page::Apps => return format!("{} ứng dụng   Esc: quay lại", count(self.found_apps.len() as u64)),
-            Page::Power if self.armed.is_some() => return "Bấm chỗ khác để hủy".into(),
-            Page::Power => return "Esc: quay lại".into(),
         }
         if self.is_home() && self.connected {
             let up = if self.is_on_top() { "   ↑: lịch sử" } else { "" };
@@ -1797,25 +1564,18 @@ impl View {
             let delete = if self.chose { "   Delete: xóa mục này" } else { "" };
             return format!("Mở gần đây   Enter: mở   Ctrl+Enter: mở thư mục chứa{up}{delete}");
         }
-        match &self.mode {
-            Mode::Files if self.scope == Scope::Inside && self.query.trim().is_empty() => {
-                return "Gõ chữ cần tìm bên trong file (Word, Excel, PowerPoint, PDF, txt...)".into();
+        if self.scope == Scope::Inside && self.query.trim().is_empty() {
+            return "Gõ chữ cần tìm bên trong file (Word, Excel, PowerPoint, PDF, txt...)".into();
+        }
+        if self.is_apps_only() {
+            if self.is_blank() {
+                return "Gõ tên ứng dụng cần mở".into();
             }
-            Mode::Files => {}
-            Mode::Apps if self.is_blank() => return "Gõ tên ứng dụng cần mở".into(),
-            Mode::Apps if self.is_empty() => return "Không có ứng dụng nào".into(),
-            Mode::Apps => {
-                let n = count(self.found_apps.len() as u64);
-                return format!("{n} ứng dụng   Enter: mở{ADMIN_HINT}");
+            if self.is_empty() {
+                return "Không có ứng dụng nào".into();
             }
-            Mode::Web(q) if q.is_empty() => return "Gõ điều cần tìm trên web".into(),
-            Mode::Web(_) => return format!("Enter: mở bằng trình duyệt   Gợi ý lấy từ {}", self.engine.name()),
-            Mode::Dictionary(word) if word.is_empty() => return "Gõ từ tiếng Anh hoặc tiếng Việt cần tra".into(),
-            Mode::Dictionary(_) if self.waiting && self.cards.is_empty() => return "Đang tra...".into(),
-            Mode::Dictionary(_) if self.cards.is_empty() => return "Không có trong từ điển".into(),
-            Mode::Dictionary(_) => {
-                return "Enter: chép nghĩa   Dữ liệu: FVDP, OVDP (Hồ Ngọc Đức và cộng sự), GPL".into();
-            }
+            let n = count(self.found_apps.len() as u64);
+            return format!("{n} ứng dụng   Enter: mở{ADMIN_HINT}");
         }
         if !self.connected && self.pinned() + self.lead() + self.recent.len() > 0 {
             return "Dịch vụ tìm file chưa chạy nên chưa tìm được file.".into();
@@ -1879,7 +1639,7 @@ impl View {
 
 /// `None` nếu không phải câu tìm nội dung, kể cả khi sai cú pháp (dịch vụ sẽ giải thích lỗi).
 fn content_of(text: &str) -> Option<Result<Content, String>> {
-    let Ok(Input::Files(mut query)) = parse(text, &Clock { now: 0, utc_offset: 0 }) else { return None };
+    let Ok(mut query) = parse(text, &Clock { now: 0, utc_offset: 0 }) else { return None };
     let words = query.content.take()?;
     Some(match Needle::new(&words) {
         Some(_) => Ok(Content::new(words, &query)),
@@ -1891,40 +1651,4 @@ fn content_offer(text: &str) -> Option<Card> {
     let words = content_of(&as_content_search(text)?)?.ok()?.text;
     let action = Action::Look(Scope::Inside, text.trim().to_owned());
     Some(Card::offer(Symbol::Search, format!("Tìm “{words}” trong nội dung file"), action))
-}
-
-/// Chỉ có chữ, không có bộ lọc hay phép loại trừ, nên có nghĩa khi tìm trên web.
-fn is_plain(text: &str) -> bool {
-    let Ok(Input::Files(q)) = parse(text, &Clock { now: 0, utc_offset: 0 }) else { return false };
-    let words =
-        |side: &Vec<Atom>| side.iter().all(|a| !a.negated && matches!(a.test, Test::Text(_) | Test::Wildcard(_)));
-    q.content.is_none() && q.alternatives.len() == 1 && q.alternatives.iter().all(words)
-}
-
-/// Nghĩa của từ đúng như đã gõ, rồi đến các từ gần giống.
-fn cards_of(found: Vec<Entry>) -> Vec<Card> {
-    let same = found.iter().filter(|e| e.fit != Fit::Longer).count();
-    // Gõ không dấu mà chỉ có một từ hợp thì không bắt chọn thêm lần nữa.
-    let open = |e: &Entry| e.fit == Fit::Exact || (e.fit == Fit::Accents && same == 1);
-    let mut cards = Vec::new();
-    for e in &found {
-        if !open(e) {
-            let meanings: Vec<&str> = e.senses.iter().take(3).map(|s| s.meaning.as_str()).collect();
-            let action = Action::Look(Scope::Dictionary, e.word.clone());
-            cards.push(Card { symbol: Symbol::Search, main: e.word.clone(), note: meanings.join("; "), action });
-            continue;
-        }
-        for (i, s) in e.senses.iter().enumerate() {
-            let word = if i == 0 { format!("{} {}", e.word, e.sound) } else { String::new() };
-            let parts = [word.trim(), &s.kind, &s.phrase, &s.example];
-            let note = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
-            let action = if s.see.is_empty() {
-                Action::Copy(s.meaning.clone())
-            } else {
-                Action::Look(Scope::Dictionary, s.see.clone())
-            };
-            cards.push(Card { symbol: Symbol::Dictionary, main: s.meaning.clone(), note, action });
-        }
-    }
-    cards
 }

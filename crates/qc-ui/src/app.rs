@@ -40,7 +40,7 @@ use crate::content::texts::Texts;
 use crate::dialog::{Command, Dialog, pick_folder};
 use crate::draw::{self, Button, EDIT_HEIGHT, EDIT_LEFT, EDIT_RIGHT, Frame, INPUT, Look, Row, Spot, WIDTH, scale};
 use crate::history::{self, Item, Past, Saver};
-use crate::home::{Arrow, ROW};
+use crate::home::{self, Arrow, ROW};
 use crate::hook;
 use crate::hotkey::{Keys, START_ID};
 use crate::icon::IconKey;
@@ -53,9 +53,8 @@ use crate::place::{menu_corner, search_corner};
 use crate::settings::Choices;
 use crate::shapes::Area;
 use crate::start_button::{self, Catcher, Way};
-use crate::view::{Action, Door, HomeSpot, How, Line, Page, Power, ROWS, Scope, View, can_be_admin};
-use crate::web::Engine;
-use crate::{clipboard, lookup, prompt, settings, setup, start_menu, taskbar};
+use crate::view::{Action, Door, HomeSpot, How, Line, Page, ROWS, Scope, View, can_be_admin};
+use crate::{clipboard, prompt, settings, setup, start_menu, taskbar};
 
 /// Tên tin nhắn để tiến trình khác yêu cầu QCsearch hiện cửa sổ hoặc thoát.
 pub const SHOW: &str = "QCsearch.Show";
@@ -70,9 +69,6 @@ const RETRY_MS: u32 = 1000;
 const CONTENT_TIMER: usize = 2;
 /// Tìm trong nội dung chỉ bắt đầu khi đã ngừng gõ chừng này, để không đọc ổ đĩa theo từng phím.
 const CONTENT_MS: u32 = 300;
-const SUGGEST_TIMER: usize = 3;
-/// Chỉ hỏi gợi ý web khi đã ngừng gõ chừng này.
-const SUGGEST_MS: u32 = 200;
 const INSIDE_TIMER: usize = 4;
 /// Tìm mọi thứ chỉ đọc nội dung file khi đã ngừng gõ lâu hơn: người dùng chưa chắc đã cần.
 const INSIDE_MS: u32 = 700;
@@ -172,10 +168,6 @@ pub struct Options {
     pub folders: Vec<String>,
     /// Lấy danh sách ứng dụng. Chạy trên luồng riêng, gọi lại khi có ứng dụng được cài hay gỡ.
     pub apps: fn() -> Vec<Program>,
-    /// File từ điển. Không có file thì chỉ mất tính năng này.
-    pub dictionary: Option<PathBuf>,
-    /// Lấy gợi ý từ web. Chạy trên luồng riêng.
-    pub suggest: fn(Engine, &str) -> Vec<String>,
     /// File lịch sử; `None` thì chỉ nhớ đến khi thoát.
     pub history: Option<PathBuf>,
     /// Nơi giữ chữ đã nhận dạng từ ảnh, và chương trình nhận dạng. `None` thì không tìm trong ảnh.
@@ -252,8 +244,6 @@ struct App {
     icons: RefCell<Icons>,
     mail: Arc<Mailbox>,
     link: Link,
-    lookup: mpsc::Sender<(u32, String)>,
-    suggest: fn(Engine, &str) -> Vec<String>,
     /// Bắt đầu lượt mới là hủy lượt đọc file đang chạy.
     scans: CancelToken,
     pdfs: Arc<Pdfs>,
@@ -367,8 +357,6 @@ pub fn run(options: Options) -> io::Result<()> {
             ask,
         }),
         link: Link::new(options.pipe, Arc::clone(&mail)),
-        lookup: lookup::start(options.dictionary, Arc::clone(&mail)),
-        suggest: options.suggest,
         mail,
         scans: CancelToken::default(),
         pdfs,
@@ -495,8 +483,6 @@ fn now() -> u64 {
 fn use_choices(view: &mut View, c: &Choices) {
     view.keep_history(c.history);
     view.show_recent(c.recent);
-    view.set_engine(c.engine);
-    view.suggest_always(c.suggest);
     view.look_inside(c.inside);
     view.read_pictures(c.pictures);
 }
@@ -586,7 +572,7 @@ impl App {
         // SAFETY: các biến là nơi nhận.
         unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
         let (screen, work) = taskbar::monitor_areas(monitor);
-        let width = scale(WIDTH, dpi).min(work.width());
+        let width = scale(if door == Door::Start { home::WIDTH } else { WIDTH }, dpi).min(work.width());
         // Menu Start luôn cao bằng nhau để ô nhập không nhảy, chỉ bớt dòng khi màn hình thấp.
         let room = (work.height() * 96 / dpi as i32 - draw::start_height(0)) / ROW;
         let rows = if door == Door::Start { room.clamp(1, ROWS as i32) as usize } else { ROWS };
@@ -661,7 +647,6 @@ impl App {
         unsafe {
             KillTimer(self.window, TIMER);
             KillTimer(self.window, CONTENT_TIMER);
-            KillTimer(self.window, SUGGEST_TIMER);
             KillTimer(self.window, INSIDE_TIMER);
             KillTimer(self.window, PAINT_TIMER);
             KillTimer(self.window, FRONT_TIMER);
@@ -829,15 +814,19 @@ impl App {
         let frame = Frame {
             rows: rows.collect(),
             home,
-            footer: view.footer(),
+            // Nút chỉ có ký hiệu thì chuột chỉ vào sẽ hiện tên.
+            footer: match self.hot.get() {
+                Some(Spot::Button(b @ Button::Power(_))) if view.armed().is_none() => b.name().into(),
+                _ => view.footer(),
+            },
             utc_offset: view.utc_offset(),
             scope: view.scope(),
             hot: self.hot.get(),
             bar: (view.door() == Door::Start).then(|| match view.current_page() {
                 Page::Pins => None,
                 Page::Apps => Some(Button::Apps),
-                Page::Power => Some(Button::Power),
             }),
+            armed: view.armed(),
         };
         draw::paint(self.window, &self.look.borrow(), &frame);
     }
@@ -906,11 +895,7 @@ impl App {
     fn changed(&self, request: Option<Request>) {
         let asked = request.is_some();
         self.send(request);
-        if let Some(word) = self.view.borrow_mut().take_lookup() {
-            _ = self.lookup.send(word);
-        }
         let pause = self.view.borrow().is_typing_content();
-        let suggest = self.view.borrow().wants_suggestions().is_some();
         let inside = self.view.borrow().wants_inside();
         // SAFETY: cửa sổ còn sống cùng `self`. Đặt lại đồng hồ sau mỗi phím.
         unsafe {
@@ -918,11 +903,6 @@ impl App {
                 SetTimer(self.window, CONTENT_TIMER, CONTENT_MS, None);
             } else {
                 KillTimer(self.window, CONTENT_TIMER);
-            }
-            if suggest {
-                SetTimer(self.window, SUGGEST_TIMER, SUGGEST_MS, None);
-            } else {
-                KillTimer(self.window, SUGGEST_TIMER);
             }
             if inside {
                 SetTimer(self.window, INSIDE_TIMER, INSIDE_MS, None);
@@ -978,11 +958,6 @@ impl App {
                 self.save_history();
             }
             match event {
-                Event::Words(id, found) => {
-                    let action = self.view.borrow_mut().words(id, found);
-                    self.act(action);
-                }
-                Event::Suggestions(id, list) => self.view.borrow_mut().suggestions(id, list),
                 Event::Apps(apps) => self.view.borrow_mut().set_apps(apps),
                 Event::Connected => {
                     let usage = self.view.borrow_mut().usage(now());
@@ -1085,14 +1060,6 @@ impl App {
         }
         self.send(request);
         self.update();
-    }
-
-    fn ask_suggestions(&self) {
-        // SAFETY: cửa sổ còn sống cùng `self`.
-        unsafe { KillTimer(self.window, SUGGEST_TIMER) };
-        let Some((id, engine, text)) = self.view.borrow().wants_suggestions() else { return };
-        let (suggest, mail) = (self.suggest, Arc::clone(&self.mail));
-        std::thread::spawn(move || mail.post(Event::Suggestions(id, suggest(engine, &text))));
     }
 
     fn tick(&self) {
@@ -1299,6 +1266,7 @@ impl App {
                 };
             }
             _ if self.cancel_drag() => {}
+            _ if self.view.borrow_mut().disarm() => {}
             _ if self.view.borrow_mut().leave_history() => {}
             _ if self.view.borrow_mut().leave_page() => {}
             // Lần lượt: xóa chữ, về mục Tất cả, rồi ẩn.
@@ -1350,7 +1318,10 @@ impl App {
         }
         let spot = self.spot(at);
         let hot = spot.filter(|s| !matches!(s, Spot::Row(_) | Spot::Group(_)));
-        if self.hot.replace(hot) != hot {
+        let was = self.hot.replace(hot);
+        if was != hot {
+            // Chuột rời nút là hủy việc đang chờ bấm lần nữa.
+            self.view.borrow_mut().disarm();
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_LEAVE,
@@ -1362,16 +1333,13 @@ impl App {
             self.update();
         }
         let Some(Spot::Row(row)) = spot else {
-            if self.view.borrow_mut().disarm() {
-                self.update();
-            }
             return;
         };
         let moved = {
             let mut v = self.view.borrow_mut();
-            let before = (v.selected(), v.armed());
+            let before = v.selected();
             v.point(row);
-            (v.selected(), v.armed()) != before
+            v.selected() != before
         };
         if moved {
             self.update();
@@ -1382,19 +1350,13 @@ impl App {
         match self.spot(at) {
             None | Some(Spot::Group(_)) => {}
             Some(Spot::Row(row)) => {
-                // Bấm đúp là một lần chọn, không phải hai: không được tắt máy vì quen tay.
-                // SAFETY: hai hàm này không nhận con trỏ.
-                let (now, twice) = unsafe { (GetMessageTime() as u32, GetDoubleClickTime()) };
-                let last = self.clicked.replace(now);
-                if self.view.borrow().armed().is_some() && now.wrapping_sub(last) < twice {
-                    return;
-                }
                 let action = self.view.borrow_mut().click(row, how());
                 if action == Action::None {
                     self.update();
                 }
                 self.act(action);
             }
+            Some(Spot::Button(Button::Power(_))) if self.is_hasty() => {}
             Some(Spot::Button(button)) => self.press_button(button),
             Some(Spot::Scope(scope)) => self.look(scope, &self.input_text()),
             Some(Spot::Menu) => self.menu(),
@@ -1402,12 +1364,22 @@ impl App {
         }
     }
 
+    /// Bấm đúp là một lần chọn, không phải hai: không được tắt máy vì quen tay.
+    fn is_hasty(&self) -> bool {
+        // SAFETY: hai hàm này không nhận con trỏ.
+        let (now, twice) = unsafe { (GetMessageTime() as u32, GetDoubleClickTime()) };
+        let last = self.clicked.replace(now);
+        self.view.borrow().armed().is_some() && now.wrapping_sub(last) < twice
+    }
+
     fn press_button(&self, button: Button) {
         let page = match button {
-            Button::Lock => return self.act(Action::Power(Power::Lock)),
-            Button::Sleep => return self.act(Action::Power(Power::Sleep)),
             Button::Apps => Page::Apps,
-            Button::Power => Page::Power,
+            Button::Power(p) => {
+                let action = self.view.borrow_mut().press_power(p);
+                self.update();
+                return self.act(action);
+            }
         };
         // Bấm lại nút đang sáng thì về bảng ghim.
         let again = self.view.borrow().current_page() == page;
@@ -1835,7 +1807,6 @@ impl App {
             WM_WTSSESSION_CHANGE if w == UNLOCKED => self.listen_again(),
             WM_MAIL => self.read_mail(),
             WM_TIMER if w == CONTENT_TIMER => self.start_content(),
-            WM_TIMER if w == SUGGEST_TIMER => self.ask_suggestions(),
             WM_TIMER if w == INSIDE_TIMER => self.start_inside(),
             WM_TIMER if w == PAINT_TIMER => self.update(),
             WM_TIMER if w == START_TIMER => self.wait_for_windows_menu(),
@@ -1873,6 +1844,7 @@ impl App {
             WM_LBUTTONUP if self.drop_tile(at) => {}
             WM_MOUSELEAVE => {
                 self.hot.set(None);
+                self.view.borrow_mut().disarm();
                 self.update();
             }
             WM_LBUTTONUP => self.click(at),
@@ -1994,9 +1966,6 @@ const REDRAWS: &[u32] = &[
     EM_UNDO,
 ];
 
-/// Trong tin nhắn phím: phím này đã được giữ từ trước.
-const HELD: LPARAM = 1 << 30;
-
 unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // SAFETY: ô nhập luôn là con của cửa sổ do `create_window` tạo.
     let Some(app) = (unsafe { app(GetParent(edit)) }) else {
@@ -2004,8 +1973,6 @@ unsafe extern "system" fn edit_proc(edit: HWND, message: u32, w: WPARAM, l: LPAR
         return unsafe { DefWindowProcW(edit, message, w, l) };
     };
     match message {
-        // Giữ phím Enter không được tính là chọn hai lần.
-        WM_KEYDOWN if w == VK_RETURN as usize && l & HELD != 0 && app.view.borrow().armed().is_some() => return 0,
         WM_KEYDOWN if app.key(w as u16) => return 0,
         // Ký tự điều khiển sinh ra từ Enter, Esc, Ctrl+Backspace: ô nhập sẽ kêu bíp hoặc chèn ô vuông.
         WM_CHAR if matches!(w, 0x09 | 0x0A | 0x0D | 0x1B | 0x7F) => return 0,

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use qc_core::engine::{LocalEngine, Request, SearchEngine};
 use qc_core::index::Index;
-use qc_core::query::{Clock, Input, Query, parse, with_words};
+use qc_core::query::{Clock, Query, parse, with_words};
 use qc_core::store::{Loader, Saver};
 
 const CLOCK: Clock = Clock { now: 1_796_000_000, utc_offset: 7 * 3600 };
@@ -204,8 +204,7 @@ fn measure(engine: &mut LocalEngine, query: &Query) -> (Duration, usize) {
 
 fn files(text: &str) -> Result<Query, String> {
     match parse(text, &CLOCK) {
-        Ok(Input::Files(q)) => Ok(q),
-        Ok(_) => Err(format!("{text}: không phải truy vấn file")),
+        Ok(q) => Ok(q),
         Err(e) => Err(e.to_string()),
     }
 }

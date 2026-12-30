@@ -2,7 +2,7 @@
 
 use qc_ui::apps::App;
 use qc_ui::history::{History, Item};
-use qc_ui::home::{Arrow, drop_at, layout};
+use qc_ui::home::{Arrow, WIDTH, drop_at, layout};
 use qc_ui::pins::Pins;
 use qc_ui::view::{Action, Door, HomeSpot, How, Line, ROWS, Scope, View};
 
@@ -84,10 +84,10 @@ fn the_left_half_of_a_tile_is_before_it_and_the_right_half_after() {
             }
         }
         let last = l.tiles.last().unwrap();
-        let d = drop_at(&sizes, 679, last.top + 1).unwrap();
+        let d = drop_at(&sizes, WIDTH - 1, last.top + 1).unwrap();
         assert_eq!(d.at, *sizes.last().unwrap(), "chỗ trống sau ô cuối là cuối nhóm");
         assert_eq!(drop_at(&sizes, 100, last.bottom + 1), None, "phần mở gần đây không nhận ô ghim");
-        assert!(drop_at(&sizes, -1, 40).is_none() && drop_at(&sizes, 680, 40).is_none());
+        assert!(drop_at(&sizes, -1, 40).is_none() && drop_at(&sizes, WIDTH, 40).is_none());
         assert!(drop_at(&sizes, 40, -1).is_none());
     }
     assert_eq!(drop_at(&[], 100, 5), None);
