@@ -54,7 +54,7 @@ use crate::settings::Choices;
 use crate::shapes::Area;
 use crate::start_button::{self, Catcher, Way};
 use crate::view::{Action, Door, HomeSpot, How, Line, Page, ROWS, Scope, View, can_be_admin};
-use crate::{clipboard, prompt, settings, setup, start_menu, taskbar};
+use crate::{bar, clipboard, prompt, settings, setup, start_menu, taskbar};
 
 /// Tên tin nhắn để tiến trình khác yêu cầu QCsearch hiện cửa sổ hoặc thoát.
 pub const SHOW: &str = "QCsearch.Show";
@@ -1712,7 +1712,9 @@ impl App {
 
     fn open_settings(&self) {
         let data = std::ptr::from_ref(self) as isize;
-        let opened = self.dialog.open(&self.class, Some(dialog_proc), data, self.choices.get());
+        // Thanh có thể vừa bị tắt từ chính menu của nó.
+        let choices = Choices { bar: bar::is_wanted(), ..self.choices.get() };
+        let opened = self.dialog.open(&self.class, Some(dialog_proc), data, choices);
         self.report(opened);
         self.ask_scope();
     }
@@ -1736,6 +1738,13 @@ impl App {
                     self.update();
                     self.dialog.say("Đã xóa hết lịch sử.");
                 }
+            }
+            Some(Command::GiveBack) => {
+                self.choices.set(Choices { bar: false, ..self.choices.get() });
+                self.dialog.say(&match bar::set(false) {
+                    Ok(()) => "Đã trả taskbar của Windows.".into(),
+                    Err(e) => format!("Chưa trả được: {e}"),
+                });
             }
             Some(Command::Save(new, scope)) => {
                 match self.apply(new) {

@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::Shell::{
     ILFree, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, SHParseDisplayName,
     ShellExecuteExW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, SW_SHOWNORMAL};
 
 use crate::apps::APPS_FOLDER;
 use crate::com::{Com, check};
@@ -111,6 +111,11 @@ fn shell_open(path: &[u8], verb: *const u16) -> io::Result<()> {
 }
 
 fn reveal(path: &[u8]) -> io::Result<()> {
+    // Không có Explorer làm giao diện thì đừng gọi nó lên: mở thư mục bằng chương trình đang nhận thư mục.
+    // SAFETY: không nhận con trỏ.
+    if unsafe { GetShellWindow() }.is_null() && shell_open(split_path(path).1, null()).is_ok() {
+        return Ok(());
+    }
     let mut item = null_mut();
     // SAFETY: đường dẫn kết thúc bằng 0; `item` nhận vùng nhớ do Windows cấp.
     check(unsafe { SHParseDisplayName(native(path).as_ptr(), null_mut(), &mut item, 0, null_mut()) })?;

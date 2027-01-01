@@ -205,6 +205,20 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - Đã thử trên Windows 10 LTSC (29/12/2026): lệnh mất 0,42 giây, không nháy cửa sổ; kéo 5 lượt đều đúng chỗ. Các nhóm không tên của Windows được gộp vào nhóm "Đã ghim".
 - Lệnh này có thêm trong nút bánh răng (ngoài kế hoạch), vì người đã ghim vài mục thì không còn thấy dòng mời.
 
+## Thanh tác vụ thay taskbar Windows (2.0.0, 01/01/2027)
+
+- **Người dùng yêu cầu thay taskbar.** Việc này vượt phạm vi ban đầu của QCsearch nên thanh là hai chương trình riêng (`qcbar.exe`, `qcshell.exe`), mặc định tắt. Thanh hỏng thì cửa sổ tìm vẫn chạy. Chi tiết: `docs/THANH-TAC-VU.md`.
+- **Không đụng vào bên trong Explorer**: không nạp DLL, không sửa file hệ thống. Taskbar được đặt "tự ẩn" bằng `SHAppBarMessage` rồi ẩn cửa sổ. Trạng thái cũ ghi ra đĩa trước khi đổi; không ghi được thì không ẩn.
+- **Bốn đường trả lại**: nút trong Cài đặt, menu của thanh, người canh (hỏng 3 lần trong 60 giây), và `Tra ve Taskbar.cmd` (không cần quyền admin, có cách dự phòng khi không còn `qcbar.exe`).
+- **Mở menu Start** bằng chính tin `WM_HOTKEY` mà hook phím của QCsearch dùng, nên không thêm đường hỏi mới. Kế hoạch có thêm tin báo thanh đổi trạng thái; không cần, vì QCsearch tìm thanh theo tên lớp cửa sổ mỗi lần dùng.
+- **Thư viện `windows`** (đã có trong `qc-ocr`) thêm vào `qc-bar`, chỉ cho âm lượng, trạng thái Internet và mã nhận dạng ứng dụng: các phần này chỉ có giao diện COM, `windows-sys` không có. `windows-core` là phần của nó, macro `implement` gọi thẳng tên. Phần còn lại vẫn dùng `windows-sys`.
+- **Chọn loa mặc định** dùng `IPolicyConfig`, giao diện Microsoft không ghi tài liệu nhưng giữ nguyên từ Windows 7. Hỏng thì chỉ mất việc đổi loa từ thanh.
+- **Menu tối** dùng hai hàm không có tài liệu của `uxtheme.dll` (số 135, 136), chỉ trong tiến trình của thanh, chỉ từ bản dựng 18362. Không có thì menu sáng.
+- **Mật khẩu Wi-Fi** chỉ đưa cho Windows (`WlanSetProfile`, cho riêng tài khoản này), không lưu, không ghi nhật ký; vùng nhớ của bản khai được xóa ngay. Nối không được trong 20 giây thì xóa mạng vừa lưu, nếu không Windows sẽ thử mãi với mật khẩu sai.
+- **Mạng công ty (802.1X) và WEP** không tự nối: cần hộp đăng nhập riêng của Windows hoặc không an toàn.
+- **Gỡ QCsearch** thì bỏ luôn khai báo `Shell` trỏ tới `qcshell.exe`; để sót là lần đăng nhập sau chỉ thấy màn hình đen. Giao diện do chương trình khác khai thì để yên.
+- **`qc-look`** tách phần vẽ từ `qc-ui` để hai bên dùng chung màu và hình; không đổi cách vẽ của cửa sổ tìm.
+
 ## Đường hỏi cho QCfile
 
 - QCfile (từ 1.8.0) hỏi file qua `\\.\pipe\QCsearch`, chỉ dùng gói hỏi loại 1, 2, 5 (byte 0) và gói trả lời loại 1, 2, 3, 5. Không đổi tên pipe, số chỗ nối, quyền nối, `VERSION`, các byte của những gói đó, cú pháp trong ngoặc kép, `path:"..."`, cách bỏ dấu, và nghĩa của `total`. Thêm loại gói mới thì được.

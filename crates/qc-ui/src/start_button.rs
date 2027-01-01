@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::hook::tap_nothing;
 use crate::hotkey::START_ID;
-use crate::place::{is_full_screen, is_reachable};
+use crate::place::is_reachable;
 use crate::settings::taskbar_is_light;
 use crate::shapes::Area;
 use crate::taskbar::*;
@@ -209,9 +209,6 @@ fn listen(control: HWND) {
         let front =
             SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, null_mut(), Some(changed), 0, 0, flags);
         register_appbar(control);
-        if STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.way == Way::Mouse)) {
-            start_mouse();
-        }
         refresh();
         let mut m = MSG::default();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
@@ -283,13 +280,20 @@ unsafe extern "system" fn changed(
 
 /// Tìm lại các nút Start và đặt mọi thứ đúng chỗ.
 fn refresh() {
-    let buttons = start_buttons();
+    let buttons = windows_start_buttons();
     watch_taskbars(&buttons);
     BUTTONS.set(buttons.iter().map(|b| (*b, area_of(*b))).collect());
     // Lấy các ô ra khỏi `STATE` trong lúc gọi Windows, vì các lời gọi đó có thể gọi ngược lại luồng này.
     let taken = STATE.with_borrow_mut(|s| s.as_mut().map(|s| (s.way, std::mem::take(&mut s.covers))));
     let Some((way, old)) = taken else { return };
     if way == Way::Mouse {
+        // Thanh QCsearch đã thay taskbar thì không còn nút nào để bắt, đừng bắt mọi cú di chuột đi vòng qua đây.
+        let wanted = buttons.iter().any(|b| is_visible(*b));
+        if wanted && MOUSE_HOOK.get().is_null() {
+            start_mouse();
+        } else if !wanted {
+            stop_mouse();
+        }
         return;
     }
     let (mut covers, gone): (Vec<_>, Vec<_>) = old.into_iter().partition(|c| buttons.contains(&c.button));
@@ -398,14 +402,6 @@ fn place(c: &Cover) {
     }
 }
 
-/// Các cửa sổ nằm trên `window`, từ gần đến xa.
-fn above(window: HWND) -> impl Iterator<Item = HWND> {
-    // SAFETY: handle sai thì trả về rỗng.
-    let up = |w: &HWND| Some(unsafe { GetWindow(*w, GW_HWNDPREV) }).filter(|w| !w.is_null());
-    // Thứ tự có thể đổi giữa chừng; giới hạn để không bao giờ lặp mãi.
-    std::iter::successors(up(&window), up).take(2000)
-}
-
 fn is_above(cover: HWND, taskbar: HWND) -> bool {
     above(taskbar).any(|w| w == cover)
 }
@@ -415,13 +411,10 @@ fn is_above(cover: HWND, taskbar: HWND) -> bool {
 fn is_full_screen_over(taskbar: HWND, monitor: &Area) -> bool {
     // SAFETY: không nhận tham số.
     let (front, me) = unsafe { (GetForegroundWindow(), GetCurrentProcessId()) };
-    std::iter::once(front).chain(above(taskbar)).filter(|w| !w.is_null()).any(|w| {
-        // Hỏi khung trước vì rẻ nhất và loại gần hết.
-        area_of(w).covers(monitor)
-            && owner_of(w).1 != me
-            && can_be_clicked(w)
-            && is_full_screen(&area_of(w), monitor, is_maximized_with_title(w), &class_of(w))
-    })
+    std::iter::once(front)
+        .chain(above(taskbar))
+        .filter(|w| !w.is_null())
+        .any(|w| fills_screen(w, monitor) && owner_of(w).1 != me)
 }
 
 fn set_opacity(window: HWND, opacity: u8) {
