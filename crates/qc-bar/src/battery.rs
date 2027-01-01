@@ -21,6 +21,12 @@ pub fn read() -> Option<Battery> {
         .then_some(Battery { percent: s.BatteryLifePercent, plugged: s.ACLineStatus == 1 })
 }
 
+/// Pin vừa tụt qua mức nào đáng báo. Cắm sạc rồi thì không báo.
+pub fn warning(before: Option<Battery>, now: Battery) -> Option<u8> {
+    let before = before.filter(|b| !b.plugged).map_or(101, |b| b.percent);
+    [5, 10].into_iter().find(|level| !now.plugged && now.percent <= *level && before > *level)
+}
+
 impl Battery {
     /// Ký hiệu trong Segoe MDL2 Assets.
     pub fn symbol(self) -> u16 {
@@ -36,5 +42,21 @@ impl Battery {
 
     pub fn words(self) -> String {
         format!("Pin còn {}%{}", self.percent, if self.plugged { ", đang cắm sạc" } else { "" })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warns_once_at_each_level() {
+        let at = |percent, plugged| Battery { percent, plugged };
+        assert_eq!(warning(Some(at(11, false)), at(10, false)), Some(10));
+        assert_eq!(warning(Some(at(10, false)), at(9, false)), None);
+        assert_eq!(warning(Some(at(6, false)), at(5, false)), Some(5));
+        assert_eq!(warning(Some(at(4, true)), at(4, false)), Some(5));
+        assert_eq!(warning(Some(at(12, false)), at(9, true)), None);
+        assert_eq!(warning(None, at(50, false)), None);
     }
 }

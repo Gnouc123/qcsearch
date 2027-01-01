@@ -3,8 +3,9 @@
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Networking::NetworkListManager::{
     INetworkListManager, INetworkListManagerEvents, INetworkListManagerEvents_Impl, NLM_CONNECTIVITY,
@@ -22,6 +23,7 @@ use windows_sys::Win32::NetworkManagement::WiFi::*;
 use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 
 use crate::app::{Event, Mail};
+use crate::wifi::{Wave, air};
 
 pub const WIFI: u16 = 0xE701;
 
@@ -62,12 +64,28 @@ impl Network {
 }
 
 /// Báo cho luồng mạng biết có gì đó đổi. Hàm gọi lại của Windows không mang được `Sender` an toàn hơn cách này.
-static CHANGED: OnceLock<Sender<()>> = OnceLock::new();
+static CHANGED: OnceLock<Sender<Ask>> = OnceLock::new();
+
+/// Việc nhờ luồng mạng làm.
+pub enum Ask {
+    Changed,
+    /// Quét lại các mạng quanh đây.
+    Look,
+    /// Nối mạng đã từng nối.
+    Known(Wave),
+    /// Nối mạng mới. Mật khẩu chỉ đưa cho Windows; không ghi lại ở đâu khác.
+    New(Wave, String),
+    Leave,
+}
+
+pub fn ask(what: Ask) {
+    if let Some(s) = CHANGED.get() {
+        _ = s.send(what);
+    }
+}
 
 fn changed() {
-    if let Some(s) = CHANGED.get() {
-        _ = s.send(());
-    }
+    ask(Ask::Changed);
 }
 
 unsafe extern "system" fn on_link(_: *const c_void, _: *const MIB_IPINTERFACE_ROW, _: MIB_NOTIFICATION_TYPE) {
@@ -112,7 +130,7 @@ pub fn start(mail: Arc<Mail>) {
     std::thread::spawn(move || watch(&mail, &changes));
 }
 
-fn watch(mail: &Mail, changes: &Receiver<()>) {
+fn watch(mail: &Mail, changes: &Receiver<Ask>) {
     let (mut wifi, mut version, mut link): (HANDLE, u32, HANDLE) = (null_mut(), 0, null_mut());
     // SAFETY: các biến là nơi nhận; hai hàm gọi lại đúng kiểu và sống suốt chương trình.
     unsafe {
@@ -127,17 +145,55 @@ fn watch(mail: &Mail, changes: &Receiver<()>) {
     }
     let internet = internet().ok();
     let mut last = None;
+    let mut waves = false;
+    // Mạng mới đang thử nối, và lúc thôi chờ.
+    let mut trying: Option<(Wave, Instant)> = None;
     loop {
         let now = read(wifi, internet.as_ref());
         if last.as_ref() != Some(&now) {
             mail.post(Event::Network(now.clone()));
-            last = Some(now);
+            last = Some(now.clone());
         }
-        if changes.recv().is_err() {
-            return;
+        if waves {
+            mail.post(Event::Waves(air::list(wifi)));
         }
+        if let Some((wave, until)) = &trying {
+            let joined = matches!(&now.link, Link::Wifi(_, name) if *name == wave.name());
+            if joined || Instant::now() >= *until {
+                if !joined {
+                    // Giữ mật khẩu sai thì Windows sẽ thử mãi với nó.
+                    air::forget(wifi, wave);
+                    mail.post(Event::Say("Chưa nối được Wi-Fi".into(), "Sai mật khẩu hoặc sóng yếu.".into()));
+                }
+                trying = None;
+            }
+        }
+        let mut next = match &trying {
+            None => changes.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some((_, until)) => changes.recv_timeout(until.saturating_duration_since(Instant::now())),
+        };
         // Một lần nối mạng sinh ra cả loạt tin; chờ lặng rồi hỏi một lần.
-        while changes.recv_timeout(std::time::Duration::from_millis(300)).is_ok() {}
+        loop {
+            match next {
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => break,
+                Ok(Ask::Changed) => {}
+                Ok(Ask::Look) => {
+                    waves = true;
+                    air::scan(wifi);
+                }
+                Ok(Ask::Known(w)) => _ = air::join(wifi, &w),
+                Ok(Ask::New(w, password)) => {
+                    if air::save(wifi, &w, &password) && air::join(wifi, &w) {
+                        trying = Some((w, Instant::now() + Duration::from_secs(20)));
+                    } else {
+                        mail.post(Event::Say("Chưa nối được Wi-Fi".into(), "Windows không nhận mạng này.".into()));
+                    }
+                }
+                Ok(Ask::Leave) => air::leave(wifi),
+            }
+            next = changes.recv_timeout(Duration::from_millis(300));
+        }
     }
 }
 

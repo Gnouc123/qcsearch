@@ -7,6 +7,8 @@ pub mod shapes;
 #[cfg(windows)]
 pub mod gdi;
 #[cfg(windows)]
+pub mod prompt;
+#[cfg(windows)]
 pub mod startup;
 #[cfg(windows)]
 pub mod window;

@@ -7,6 +7,7 @@ pub mod layout;
 pub mod shelf;
 pub mod tasks;
 pub mod tray_message;
+pub mod wifi;
 
 #[cfg(windows)]
 pub mod app;
@@ -20,6 +21,8 @@ mod icons;
 mod menu;
 #[cfg(windows)]
 mod network;
+#[cfg(windows)]
+mod note;
 #[cfg(windows)]
 mod panel;
 #[cfg(windows)]

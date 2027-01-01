@@ -37,7 +37,8 @@ use crate::filter::has_button;
 use crate::glyph::Glyph;
 use crate::layout::{Spot, Status};
 use crate::menu::{Item, choose, follow_dark_mode};
-use crate::network::{self, Network};
+use crate::network::{self, Ask, Network, ask};
+use crate::note::{self, Note, Words};
 use crate::panel::{HINT_CLASS, Hint, PANEL_CLASS, Panel};
 use crate::place_files::{self, log};
 use crate::shelf::Shelf;
@@ -45,6 +46,7 @@ use crate::sound::{self, Order, Sound};
 use crate::tasks::{Act, Group, Tasks, Window};
 use crate::tray::{Host, Shared, window_of};
 use crate::tray_message::{Id, Mouse, mouse_messages};
+use crate::wifi::Wave;
 use crate::windows::{self, Com, Program, facts, handle, run, run_as};
 use crate::{icons, stock};
 
@@ -62,6 +64,8 @@ pub enum Mode {
     Beside,
     /// Thay taskbar Windows.
     Replace,
+    /// Như `Beside`, nhưng tự làm cả những việc Explorer đang lo. Chỉ để thử.
+    Alone,
 }
 
 /// Mã thoát khi người dùng tự tắt; khác nó thì người canh mở lại thanh.
@@ -93,6 +97,12 @@ pub enum Event {
     Tray,
     Sound(Option<Sound>),
     Network(Network),
+    /// Các mạng Wi-Fi quanh đây.
+    Waves(Vec<Wave>),
+    /// Lời báo của chính thanh: tiêu đề và lời.
+    Say(String, String),
+    /// Bong bóng của ứng dụng.
+    Words(Words),
     /// Explorer đã khởi động lại xong.
     ExplorerBack,
 }
@@ -145,6 +155,8 @@ pub struct App {
     pub clock: RefCell<(String, String)>,
     pub panel: Panel,
     pub hint: Hint,
+    pub note: Note,
+    pub waves: RefCell<Vec<Wave>>,
     host: RefCell<Option<Host>>,
     held: Cell<Option<Held>>,
     /// Đang mở menu thì không hiện chú thích đè lên.
@@ -252,6 +264,7 @@ pub fn run_bar(mode: Mode) -> i32 {
     register(BAR_START_CLASS, Some(start_proc), 0);
     register(PANEL_CLASS, Some(panel_proc), CS_DBLCLKS);
     register(HINT_CLASS, Some(hint_proc), 0);
+    register(note::CLASS, Some(note_proc), 0);
     // Cửa sổ thường nhưng không hiện: cửa sổ chỉ nhận tin không nghe được các tin gửi cho mọi cửa sổ.
     // SAFETY: tên lớp kết thúc bằng 0.
     let control = unsafe {
@@ -289,6 +302,8 @@ pub fn run_bar(mode: Mode) -> i32 {
         clock: RefCell::default(),
         panel: Panel::default(),
         hint: Hint::default(),
+        note: Note::default(),
+        waves: RefCell::default(),
         host: RefCell::new(None),
         held: Cell::new(None),
         in_menu: Cell::new(false),
@@ -353,7 +368,7 @@ pub fn start(mode: Mode) -> i32 {
         std::process::exit(FAILED);
     }));
     // Lần trước có thể đã tắt đột ngột mà chưa kịp trả.
-    if mode == Mode::Beside {
+    if mode != Mode::Replace {
         stock::restore();
     }
     run_bar(mode)
@@ -555,6 +570,7 @@ impl App {
                 }
             }
             HSHELL_MONITORCHANGED => self.make_way(),
+            HSHELL_APPCOMMAND if self.is_alone() => self.volume_key(window as isize),
             _ => {}
         }
     }
@@ -695,10 +711,23 @@ impl App {
         }
     }
 
+    /// Phím âm lượng; có Explorer thì nó làm.
+    fn volume_key(&self, l: isize) {
+        const MUTE: isize = 8;
+        const DOWN: isize = 9;
+        const UP: isize = 10;
+        match l >> 16 & 0xFFF {
+            MUTE => self.toggle_mute(),
+            DOWN => self.nudge_volume(false),
+            UP => self.nudge_volume(true),
+            _ => {}
+        }
+    }
+
     /// Không có Explorer: thanh phải lo cả những việc Explorer vẫn lo.
     fn is_alone(&self) -> bool {
         // SAFETY: không nhận tham số.
-        unsafe { GetShellWindow() }.is_null() && stock::taskbars().is_empty()
+        self.mode == Mode::Alone || unsafe { GetShellWindow() }.is_null() && stock::taskbars().is_empty()
     }
 
     /// Việc người canh nhờ, khi không có Explorer.
@@ -747,6 +776,18 @@ impl App {
             && std::fs::write(f, &now).is_ok()
         {
             *self.saved.borrow_mut() = now;
+        }
+    }
+
+    /// Báo một mã cho chủ của biểu tượng, theo bản mà nó đã khai.
+    pub fn tell_icon(&self, id: &Id, code: u32) {
+        let shelf = self.shared.shelf();
+        let Some((callback, version)) = shelf.find(id).map(|i| (i.callback, i.version)) else { return };
+        drop(shelf);
+        let (w, l) = if version >= 4 { (0, code | id.number << 16) } else { (id.number as usize, code) };
+        if callback != 0 {
+            // SAFETY: tin nhắn không mang con trỏ.
+            unsafe { PostMessageW(window_of(id), callback, w, l as LPARAM) };
         }
     }
 
@@ -878,6 +919,12 @@ impl App {
     fn read_battery(&self) {
         let new = battery::read();
         let old = self.battery.replace(new);
+        // Còn Explorer thì Windows tự cảnh báo.
+        if let Some(level) = new.and_then(|now| battery::warning(old, now)).filter(|_| self.is_alone()) {
+            let title = if level <= 5 { "Pin sắp hết" } else { "Pin yếu" };
+            let text = format!("Còn {level}%. Hãy cắm sạc để không mất việc đang làm.");
+            self.notify(Words { from: None, title: title.into(), text });
+        }
         if old.is_some() != new.is_some() {
             self.arrange();
         } else if old != new {
@@ -909,6 +956,12 @@ impl App {
                     *self.network.borrow_mut() = n;
                     draw = true;
                 }
+                Event::Waves(list) => {
+                    *self.waves.borrow_mut() = list;
+                    self.refresh_panel(Spot::Status(Status::Network));
+                }
+                Event::Say(title, text) => self.notify(Words { from: None, title, text }),
+                Event::Words(words) => self.notify(words),
                 Event::ExplorerBack => {
                     if self.mode == Mode::Replace {
                         _ = stock::hide();
@@ -988,7 +1041,7 @@ impl App {
             (a.left, a.top)
         };
         self.hide_hint();
-        if matches!(spot, Spot::Task(_) | Spot::More | Spot::Status(Status::Network)) {
+        if matches!(spot, Spot::Task(_) | Spot::More) {
             self.close_panel();
         }
         match spot {
@@ -1002,6 +1055,10 @@ impl App {
                 let rest =
                     self.tasks.borrow().groups().into_iter().skip(shown).flat_map(|g| g.windows).collect::<Vec<_>>();
                 self.choose_window(&rest, above(spot));
+            }
+            Spot::Status(Status::Network) if self.is_alone() => {
+                ask(Ask::Look);
+                self.toggle_panel(bar, spot);
             }
             Spot::Status(Status::Network) => run("ms-availablenetworks:", ""),
             Spot::Status(Status::Battery) => run("ms-settings:batterysaver", ""),
@@ -1301,6 +1358,11 @@ unsafe extern "system" fn panel_proc(window: HWND, message: u32, w: WPARAM, l: L
     let done = app().and_then(|a| a.panel_message(message, w, l));
     // SAFETY: như trên.
     done.unwrap_or_else(|| unsafe { DefWindowProcW(window, message, w, l) })
+}
+
+unsafe extern "system" fn note_proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: như trên.
+    app().and_then(|a| a.note_message(message)).unwrap_or_else(|| unsafe { DefWindowProcW(window, message, w, l) })
 }
 
 unsafe extern "system" fn hint_proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {

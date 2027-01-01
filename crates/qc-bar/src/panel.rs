@@ -6,6 +6,7 @@ use std::ptr::{null, null_mut};
 
 use qc_look::colors::rgb;
 use qc_look::gdi::{Font, Sheet, write};
+use qc_look::prompt::ask_secret;
 use qc_look::shapes::{Area, Picture};
 use qc_look::window::{monitor_areas, monitor_of, wide};
 use windows_sys::Win32::Foundation::{HWND, RECT, SYSTEMTIME, WPARAM};
@@ -21,9 +22,13 @@ use crate::app::{App, long_date};
 use crate::bar::{Bar, Look, paint, rect, utf16};
 use crate::calendar::Month;
 use crate::layout::{Spot, Status};
+use crate::network::{Ask, ask};
+use crate::note::Words;
 use crate::sound::Order;
 use crate::tray::window_of;
 use crate::tray_message::Id;
+use crate::wifi::{Lock, is_password};
+use crate::windows::run;
 
 pub const PANEL_CLASS: &str = "QCsearch.Thanh.Bang";
 pub const HINT_CLASS: &str = "QCsearch.Thanh.ChuThich";
@@ -40,6 +45,8 @@ const EDGE: i32 = 12;
 /// Ngăn biểu tượng ẩn.
 const CELL: i32 = 42;
 const COLUMNS: usize = 5;
+/// Bảng Wi-Fi.
+const WAVES: usize = 8;
 
 /// Chỗ bấm được trên bảng.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +58,9 @@ enum Part {
     Next,
     Today,
     Icon(usize),
+    Wave(usize),
+    /// Mở trang mạng của Windows.
+    NetworkPage,
 }
 
 pub struct Panel {
@@ -76,7 +86,7 @@ impl Default for Panel {
     }
 }
 
-fn create(class: &str, ex: WINDOW_EX_STYLE) -> HWND {
+pub fn create(class: &str, ex: WINDOW_EX_STYLE) -> HWND {
     let class = wide(class);
     // SAFETY: tên lớp kết thúc bằng 0; lớp đã đăng ký lúc thanh khởi động.
     unsafe {
@@ -86,7 +96,7 @@ fn create(class: &str, ex: WINDOW_EX_STYLE) -> HWND {
     }
 }
 
-fn round(window: HWND, w: i32, h: i32, radius: i32) {
+pub fn round(window: HWND, w: i32, h: i32, radius: i32) {
     // SAFETY: Windows giữ và tự hủy vùng này.
     unsafe { SetWindowRgn(window, CreateRoundRectRgn(0, 0, w + 1, h + 1, 2 * radius, 2 * radius), 1) };
 }
@@ -167,6 +177,10 @@ impl App {
                 let rows = self.sound.borrow().as_ref().map_or(1, |s| s.devices.len().max(1)) as i32;
                 (SOUND_WIDTH, EDGE + rows * ROW + SLIDER + 4)
             }
+            Some(Spot::Status(Status::Network)) => {
+                let rows = self.waves.borrow().len().clamp(1, WAVES) as i32;
+                (SOUND_WIDTH, 2 * EDGE - 8 + (rows + 1) * ROW)
+            }
             Some(Spot::Drawer) => {
                 let count = self.shared.shelf().list(false).len();
                 if count == 0 {
@@ -207,6 +221,13 @@ impl App {
                     (0..rows).map(|i| (Part::Device(i), area(6, EDGE - 4 + i as i32 * ROW, w - 12, ROW))).collect();
                 out.push((Part::Mute, area(8, top + 8, 38, 38)));
                 out.push((Part::Slider, area(56, top + 8, w - 56 - 60, 38)));
+                out
+            }
+            Some(Spot::Status(Status::Network)) => {
+                let count = self.waves.borrow().len().min(WAVES);
+                let row = |i: usize| area(6, EDGE - 4 + i as i32 * ROW, w - 12, ROW);
+                let mut out: Vec<_> = (0..count).map(|i| (Part::Wave(i), row(i))).collect();
+                out.push((Part::NetworkPage, row(count.max(1))));
                 out
             }
             Some(Spot::Drawer) => {
@@ -324,6 +345,11 @@ impl App {
                         _ = self.speaker.send(Order::Use(id));
                     }
                 }
+                Some(Part::Wave(i)) => self.pick_wave(i),
+                Some(Part::NetworkPage) => {
+                    self.close_panel();
+                    run("ms-settings:network", "");
+                }
                 Some(Part::Back) => self.turn(-1),
                 Some(Part::Next) => self.turn(1),
                 Some(Part::Today) => {
@@ -399,6 +425,7 @@ impl App {
             }
             match self.panel_spot() {
                 Some(Spot::Status(Status::Volume)) => self.paint_sound(sheet, p, look, &parts),
+                Some(Spot::Status(Status::Network)) => self.paint_waves(sheet, p, look, &parts),
                 Some(Spot::Drawer) => self.paint_drawer(sheet, p, look, &parts),
                 _ => self.paint_calendar(sheet, p, look, &parts),
             }
@@ -441,6 +468,68 @@ impl App {
                     let r = RECT { left: a.right + px(6), right: a.right + px(52), ..rect(a) };
                     text(&format!("{}%", sound.percent), r, &look.name, colors.text, DT_RIGHT);
                 }
+                _ => {}
+            }
+        }
+    }
+
+    /// Bấm vào một mạng: đang nối thì ngắt, đã biết thì nối, chưa biết thì hỏi mật khẩu.
+    fn pick_wave(&self, i: usize) {
+        let Some(wave) = self.waves.borrow().get(i).cloned() else { return };
+        self.close_panel();
+        let say = |text: &str| {
+            self.notify(Words { from: None, title: wave.name(), text: text.into() });
+        };
+        if wave.joined {
+            return ask(Ask::Leave);
+        }
+        if !wave.profile.is_empty() {
+            return ask(Ask::Known(wave));
+        }
+        match wave.lock {
+            Lock::Other => say("Mạng này cần cách đăng nhập riêng, QCsearch chưa nối được."),
+            Lock::Open => ask(Ask::New(wave, String::new())),
+            _ => {
+                let Some(password) = ask_secret(&format!("Mật khẩu Wi-Fi {}", wave.name()), "Nối") else {
+                    return;
+                };
+                if is_password(&password) {
+                    ask(Ask::New(wave, password))
+                } else {
+                    say("Mật khẩu Wi-Fi có từ 8 đến 63 ký tự.")
+                }
+            }
+        }
+    }
+
+    fn paint_waves(&self, sheet: &Sheet, mut p: Picture, look: &Look, parts: &[(Part, Area)]) {
+        let (colors, px) = (&look.colors, |n| look.px(n));
+        let waves = self.waves.borrow();
+        if let Some((_, a)) = parts.iter().find(|(p, _)| matches!(p, Part::Wave(0))).filter(|_| waves[0].joined) {
+            p.cover(*a, px(6), colors.selected, 255);
+        }
+        p.outline(px(CORNER), colors.rim, 255);
+        sheet.put(&p);
+        let text = |t: &str, r: RECT, color, style| write(sheet.dc, &utf16(t), r, &look.small, color, style);
+        if waves.is_empty() {
+            let r = RECT { left: px(16), top: px(EDGE - 4), right: px(SOUND_WIDTH - 16), bottom: px(EDGE - 4 + ROW) };
+            text("Chưa thấy mạng Wi-Fi nào", r, colors.dim, DT_LEFT);
+        }
+        for (part, a) in parts {
+            let r = RECT { left: a.left + px(10), right: a.right - px(10), ..rect(a) };
+            match part {
+                Part::Wave(i) => {
+                    let Some(w) = waves.get(*i) else { continue };
+                    let about = match () {
+                        () if w.joined => "đang nối".into(),
+                        () if !w.profile.is_empty() => format!("đã lưu, {}%", w.quality),
+                        () if w.lock == Lock::Open => format!("không khóa, {}%", w.quality),
+                        () => format!("{}%", w.quality),
+                    };
+                    text(&w.name(), RECT { right: r.right - px(104), ..r }, colors.text, DT_LEFT | DT_END_ELLIPSIS);
+                    text(&about, RECT { left: r.right - px(100), ..r }, colors.dim, DT_RIGHT);
+                }
+                Part::NetworkPage => text("Cài đặt mạng của Windows", r, colors.dim, DT_LEFT),
                 _ => {}
             }
         }

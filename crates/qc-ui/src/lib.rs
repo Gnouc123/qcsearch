@@ -41,7 +41,7 @@ pub mod open;
 #[cfg(windows)]
 mod power;
 #[cfg(windows)]
-pub mod prompt;
+pub use qc_look::prompt;
 #[cfg(windows)]
 pub mod settings;
 #[cfg(windows)]

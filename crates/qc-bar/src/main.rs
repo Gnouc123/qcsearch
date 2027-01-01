@@ -8,6 +8,7 @@ fn main() {
 
 /// - không tham số: chạy thử, nằm ngay trên taskbar Windows
 /// - `--thay`: thay taskbar Windows
+/// - `--mot-minh`: như chạy thử, nhưng làm cả phần việc chỉ cần khi không có Explorer
 /// - `--tra-taskbar`: chỉ trả taskbar Windows rồi thoát; chạy được cả khi thanh đã hỏng
 /// - `--dong`: bảo thanh đang chạy tự tắt, chờ nó tắt xong
 #[cfg(windows)]
@@ -23,6 +24,7 @@ fn main() {
             app::stop_running();
             0
         }
+        Some("--mot-minh") => app::start(Mode::Alone),
         Some("--thay") => app::start(Mode::Replace),
         _ => app::start(Mode::Beside),
     };

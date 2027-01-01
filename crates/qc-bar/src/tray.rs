@@ -23,10 +23,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::app::{Event, Mail};
 use crate::icons::glyph_of;
+use crate::note::Words;
 use crate::place_files::log;
 use crate::shelf::{Owner, Shelf};
 use crate::stock;
-use crate::tray_message::{APPBAR, ICON, ICON_PLACE, Id, parse, parse_place};
+use crate::tray_message::{APPBAR, Change, ICON, ICON_PLACE, Id, Message, parse, parse_place};
 
 const FAKE_CLASS: &str = "Shell_TrayWnd";
 const CONTROL_CLASS: &str = "QCsearch.Thanh.Khay";
@@ -304,6 +305,14 @@ pub fn window_of(id: &Id) -> HWND {
 /// Ghi lại một gói. Trả về đúng nếu gói đọc được.
 fn note(bytes: &[u8]) -> bool {
     let Some(message) = parse(bytes) else { return false };
+    // Còn Explorer thì nó hiện bong bóng.
+    if stock::taskbars().is_empty()
+        && let Message::Add(id, Change { balloon: Some((title, text)), .. })
+        | Message::Modify(id, Change { balloon: Some((title, text)), .. }) = &message
+    {
+        let words = Words { from: Some(*id), title: title.clone(), text: text.clone() };
+        STATE.with_borrow(|s| s.as_ref().inspect(|s| s.mail.post(Event::Words(words))).is_some());
+    }
     let owner = |window| {
         let window = widen(window);
         exists(window).then(|| {
