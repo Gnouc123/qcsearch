@@ -43,6 +43,8 @@ pub const WIN: i32 = 113;
 pub const WIN_S: i32 = 114;
 pub const PICTURES: i32 = 115;
 pub const START_BUTTON: i32 = 117;
+pub const BAR: i32 = 118;
+pub const GIVE_BACK: i32 = 119;
 /// Ô của ổ `C` là `DRIVE + 'C'`.
 pub const DRIVE: i32 = 200;
 
@@ -59,6 +61,8 @@ const SAVING: &str = "Đang lưu...";
 pub enum Command {
     Save(Choices, Option<Scope>),
     Forget,
+    /// Trả taskbar Windows ngay.
+    GiveBack,
 }
 
 /// Những gì đang chọn trên cửa sổ.
@@ -252,6 +256,9 @@ impl Dialog {
         check("Nút Start mở menu Start của QCsearch", START_BUTTON, c.start_button, [MARGIN, y, inner, 20]);
         y += 24;
         check("Win+S cũng mở QCsearch", WIN_S, c.win_s, [MARGIN, y, inner, 20]);
+        y += 24;
+        check("Dùng thanh QCsearch thay taskbar Windows", BAR, c.bar, [MARGIN, y, inner - 160, 20]);
+        button("Trả taskbar Windows", GIVE_BACK, [WIDTH - MARGIN - 150, y - 4, 150, 28]);
         y += 32;
         check("Tự chạy khi mở máy", STARTUP, c.startup, [MARGIN, y, inner, 20]);
         y += 24;
@@ -338,6 +345,7 @@ impl Dialog {
             win_s: on(WIN_S),
             start_button: on(START_BUTTON),
             start_way: form.choices.start_way,
+            bar: on(BAR),
         };
         if !form.drives.is_empty() {
             let known = form.drives.clone();
@@ -430,6 +438,11 @@ impl Dialog {
             }
             CLOSE => self.close(),
             FORGET => return Some(Command::Forget),
+            GIVE_BACK => {
+                // SAFETY: cửa sổ còn sống.
+                unsafe { CheckDlgButton(self.window.get(), BAR, 0) };
+                return Some(Command::GiveBack);
+            }
             ADD => self.add_folder(),
             REMOVE => {
                 if let Ok(i) = usize::try_from(self.send(EXCLUDED, LB_GETCURSEL, 0, 0)) {

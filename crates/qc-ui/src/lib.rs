@@ -1,5 +1,7 @@
 //! Giao diện của QCsearch. Phần không gọi Windows nằm ở các mô-đun riêng để thử được ở mọi nơi.
 
+pub use qc_look::{place, shapes};
+
 pub mod apps;
 pub mod chord;
 pub mod content;
@@ -9,13 +11,13 @@ pub mod home;
 pub mod icon;
 pub mod lru;
 pub mod pins;
-pub mod place;
-pub mod shapes;
 pub mod start_layout;
 pub mod view;
 
 #[cfg(windows)]
 pub mod app;
+#[cfg(windows)]
+pub mod bar;
 #[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]

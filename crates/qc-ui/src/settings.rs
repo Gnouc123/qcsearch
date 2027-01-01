@@ -5,12 +5,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
+use qc_look::startup;
 use qc_service::security::wide;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
 use windows_sys::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL};
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW,
-    RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData, FOLDERID_Pictures,
@@ -18,6 +18,7 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::core::GUID;
 
+use crate::bar;
 use crate::com::take_text;
 use crate::hotkey::{Hotkey, Keys};
 use crate::start_button::Way;
@@ -36,7 +37,6 @@ const WIN_S: &str = "WinS";
 const START_BUTTON: &str = "StartButton";
 /// Không có trong cửa sổ Cài đặt: 0 là ô đè, 1 là nghe chuột.
 const START_BUTTON_WAY: &str = "StartButtonWay";
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const NAME: &str = "QCsearch";
 
 fn check(code: WIN32_ERROR) -> io::Result<()> {
@@ -67,15 +67,8 @@ fn read_number(key: &str, name: &str) -> Option<u32> {
     (code == ERROR_SUCCESS).then_some(value)
 }
 
-/// Giao diện sáng hay tối của Windows.
-pub fn is_dark() -> bool {
-    read_number(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0)
-}
-
-/// Taskbar sáng hay tối; chọn riêng được với giao diện của ứng dụng.
-pub(crate) fn taskbar_is_light() -> bool {
-    read_number(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme") == Some(1)
-}
+pub use qc_look::window::is_dark;
+pub(crate) use qc_look::window::taskbar_is_light;
 
 /// Dấu thập phân đang chọn trong Windows, để số được chép dán đúng vào Excel.
 pub fn decimal_mark() -> char {
@@ -108,6 +101,8 @@ pub struct Choices {
     /// Nút Start mở menu của QCsearch.
     pub start_button: bool,
     pub start_way: Way,
+    /// Dùng thanh QCsearch thay taskbar Windows.
+    pub bar: bool,
 }
 
 impl Choices {
@@ -130,6 +125,7 @@ impl Default for Choices {
             win_s: true,
             start_button: true,
             start_way: Way::default(),
+            bar: false,
         }
     }
 }
@@ -149,6 +145,7 @@ pub fn load() -> Choices {
         win_s: number(WIN_S).map_or(or.win_s, |n| n != 0),
         start_button: number(START_BUTTON).map_or(or.start_button, |n| n != 0),
         start_way: number(START_BUTTON_WAY).and_then(Way::from_u32).unwrap_or(or.start_way),
+        bar: bar::is_wanted(),
     }
 }
 
@@ -162,11 +159,14 @@ pub fn save(c: &Choices) -> io::Result<()> {
     write_number(WIN, u32::from(c.win))?;
     write_number(WIN_S, u32::from(c.win_s))?;
     write_number(START_BUTTON, u32::from(c.start_button))?;
-    if c.startup == starts_with_windows() {
-        return Ok(());
+    if c.startup != starts_with_windows() {
+        let program = std::env::current_exe()?;
+        start_with_windows(c.startup.then_some(&program))?;
     }
-    let program = std::env::current_exe()?;
-    start_with_windows(c.startup.then_some(&program))
+    if c.bar != bar::is_wanted() {
+        bar::set(c.bar)?;
+    }
+    Ok(())
 }
 
 fn write_number(name: &str, value: u32) -> io::Result<()> {
@@ -184,45 +184,19 @@ fn write_number(name: &str, value: u32) -> io::Result<()> {
 }
 
 pub fn starts_with_windows() -> bool {
-    // SAFETY: tên kết thúc bằng 0; không nhận dữ liệu, chỉ hỏi có hay không.
-    let code = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            wide(RUN).as_ptr(),
-            wide(NAME).as_ptr(),
-            RRF_RT_REG_SZ,
-            null_mut(),
-            null_mut(),
-            null_mut(),
-        )
-    };
-    code == ERROR_SUCCESS
+    startup::has(NAME)
 }
 
 /// Tự chạy `program` khi đăng nhập; `None` để tắt.
 pub fn start_with_windows(program: Option<&Path>) -> io::Result<()> {
-    let (key, name) = (wide(RUN), wide(NAME));
-    let Some(program) = program else {
-        // SAFETY: tên kết thúc bằng 0.
-        return gone_is_fine(check(unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) }));
-    };
-    let command = wide(&format!("\"{}\" --startup", program.display()));
-    // SAFETY: các chuỗi kết thúc bằng 0; độ dài tính cả số 0 cuối.
-    check(unsafe {
-        RegSetKeyValueW(
-            HKEY_CURRENT_USER,
-            key.as_ptr(),
-            name.as_ptr(),
-            REG_SZ,
-            command.as_ptr().cast(),
-            size_of_val(command.as_slice()) as u32,
-        )
-    })
+    let command = program.map(|p| format!("\"{}\" --startup", p.display()));
+    startup::set(NAME, command.as_deref())
 }
 
 /// Xóa mọi thứ QCsearch đã ghi vào registry.
 pub fn forget() -> io::Result<()> {
     start_with_windows(None)?;
+    startup::set(startup::BAR, None)?;
     // SAFETY: tên kết thúc bằng 0.
     gone_is_fine(check(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(KEY).as_ptr()) }))?;
     Ok(())

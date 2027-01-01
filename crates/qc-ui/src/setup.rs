@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::app::{QUIT, SHOW};
 use crate::open::{SERVICE_PROGRAM, is_code, run};
-use crate::{pins, settings};
+use crate::{bar, pins, settings};
 
 pub const CLASS: &str = "QCsearch.Window";
 const PROGRAM: &str = "qcsearch.exe";
@@ -129,6 +129,8 @@ pub fn install() -> io::Result<()> {
         return Ok(());
     }
     quit_running();
+    // Thanh đang mở thì đóng, để chép được bản mới; QCsearch mở lên sẽ mở lại nó.
+    bar::close_in(&program_folder()?)?;
     match run_elevated(&service, &format!("--install {}", Sid::current()?.as_str())).and_then(run) {
         Err(e) if is_code(&e, ERROR_CANCELLED) => return Ok(()),
         other => other?,
@@ -144,6 +146,8 @@ pub fn uninstall() -> io::Result<bool> {
     if !ask(question) {
         return Ok(false);
     }
+    // Trả taskbar Windows trước, khi chương trình trả nó vẫn còn.
+    bar::close_in(&program_folder()?)?;
     match run_elevated(&program_folder()?.join(SERVICE_PROGRAM), "--uninstall").and_then(run) {
         Err(e) if is_code(&e, ERROR_CANCELLED) => return Ok(false),
         other => other?,

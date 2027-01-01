@@ -12,9 +12,7 @@ const TILE: i32 = 72;
 /// Tên nhóm, và dòng "Mở gần đây".
 const TITLE: i32 = 26;
 
-pub fn scale(n: i32, dpi: u32) -> i32 {
-    (n * dpi as i32 + 48) / 96
-}
+pub use qc_look::scale;
 
 /// Chỗ của từng thứ, tính từ đầu bảng, chưa trừ phần đã cuộn.
 #[derive(Debug, Default, PartialEq, Eq)]

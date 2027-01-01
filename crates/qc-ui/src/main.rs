@@ -22,7 +22,7 @@ mod windows {
     use qc_service::pipe::PIPE_NAME;
     use qc_ui::app::{Options, run};
     use qc_ui::content::{pdf, pdf_helper};
-    use qc_ui::{open, settings, setup, start_menu};
+    use qc_ui::{bar, open, settings, setup, start_menu};
 
     /// - không tham số: file vừa tải về thì mời cài; bản đã cài thì chạy và hiện cửa sổ
     /// - `--startup`: chạy ẩn khi đăng nhập
@@ -41,6 +41,9 @@ mod windows {
         }
         if setup::show_running() {
             return Ok(());
+        }
+        if argument != Some("--run") {
+            bar::start_if_wanted();
         }
         run(Options {
             pipe: PIPE_NAME.into(),

@@ -13,6 +13,7 @@ workspace = true
 memchr = "2.8.4"
 miniz_oxide = "0.9.1"
 qc-core = { path = "../qc-core" }
+qc-look = { path = "../qc-look" }
 unicode-normalization = "0.1.26"
 
 [target.'cfg(windows)'.dependencies]

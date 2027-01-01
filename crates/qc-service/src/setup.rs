@@ -46,6 +46,8 @@ const WINDOW: &str = "qcsearch.exe";
 const OLD_DICTIONARY: &str = "tu-dien.qcd";
 /// Chương trình nhận dạng chữ trong ảnh. Thiếu nó thì chỉ mất phần tìm trong ảnh.
 pub const PICTURES: &str = "qcsearch-ocr.exe";
+/// Thanh tác vụ, người canh nó, và file trả taskbar Windows khi cả hai đã hỏng.
+const BAR: [&str; 3] = ["qcbar.exe", "qcshell.exe", "Tra ve Taskbar.cmd"];
 /// Đuôi của file cũ đang chạy, đã được dời đi để chờ xóa.
 const PARKED: &str = "cu";
 
@@ -314,8 +316,9 @@ pub fn install(user: &Sid) -> io::Result<()> {
     sweep(&folder)?;
     let (from, to) = (std::env::current_exe()?, folder.join(PROGRAM));
     if fs::canonicalize(&from)? != fs::canonicalize(&to).unwrap_or_default() {
-        let others = [WINDOW, PICTURES].map(|name| (from.with_file_name(name), folder.join(name)));
-        for (from, to) in others.into_iter().chain([(from, to.clone())]) {
+        let others =
+            [WINDOW, PICTURES].into_iter().chain(BAR).map(|name| (from.with_file_name(name), folder.join(name)));
+        for (from, to) in others.chain([(from.clone(), to.clone())]) {
             if from.exists() {
                 remove_program(&to)?;
                 fs::copy(&from, &to)?;
@@ -352,7 +355,7 @@ pub fn uninstall() -> io::Result<Vec<String>> {
     }
     let folder = program_folder()?;
     if folder.exists() {
-        for name in [WINDOW, OLD_DICTIONARY, PICTURES, PROGRAM] {
+        for name in [WINDOW, OLD_DICTIONARY, PICTURES, PROGRAM].into_iter().chain(BAR) {
             remove_program(&folder.join(name))?;
         }
         sweep(&folder)?;

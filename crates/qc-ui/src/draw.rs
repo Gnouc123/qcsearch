@@ -4,8 +4,10 @@
 use std::ptr::null_mut;
 
 use qc_core::text::wtf8_to_utf16;
-use qc_service::security::wide;
-use windows_sys::Win32::Foundation::{COLORREF, HWND, RECT, SIZE};
+use qc_look::colors::{Colors, DARK, LIGHT, rgb};
+pub use qc_look::gdi::Font;
+use qc_look::gdi::{Brush, Sheet, width_of, write};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Controls::EM_GETRECT;
 use windows_sys::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, GetClientRect, HICON, SendMessageW};
@@ -89,150 +91,6 @@ pub enum Spot {
     Button(Button),
 }
 
-/// Đổi qua lại giữa `0xRRGGBB` và cách viết màu của Windows.
-const fn rgb(hex: u32) -> COLORREF {
-    (hex & 0xFF) << 16 | hex & 0xFF00 | hex >> 16
-}
-
-/// Màu viết `0xRRGGBB`, trừ màu chữ.
-pub struct Colors {
-    pub back: u32,
-    /// Dải dưới cùng.
-    band: u32,
-    pub text: COLORREF,
-    dim: COLORREF,
-    line: u32,
-    /// Viền quanh cửa sổ.
-    rim: u32,
-    hover: u32,
-    selected: u32,
-    accent: u32,
-    on_accent: COLORREF,
-}
-
-const LIGHT: Colors = Colors {
-    back: 0xFFFFFF,
-    band: 0xF1F3F6,
-    text: rgb(0x1C2024),
-    dim: rgb(0x5C646E),
-    line: 0xE1E5EA,
-    rim: 0xAEB6C0,
-    hover: 0xE6EBF1,
-    selected: 0xDCE9F8,
-    accent: 0x1763B6,
-    on_accent: rgb(0xFFFFFF),
-};
-const DARK: Colors = Colors {
-    back: 0x282C31,
-    band: 0x1E2125,
-    text: rgb(0xF1F3F5),
-    dim: rgb(0xA9B1BB),
-    line: 0x383D44,
-    rim: 0x454B53,
-    hover: 0x343A41,
-    selected: 0x2B4562,
-    accent: 0x6FB2F5,
-    on_accent: rgb(0x0C1A28),
-};
-
-pub struct Font(HFONT);
-
-impl Font {
-    pub fn raw(&self) -> HFONT {
-        self.0
-    }
-
-    pub fn new(name: &str, height: i32, dpi: u32) -> Self {
-        Self::with_weight(name, height, FW_NORMAL, dpi)
-    }
-
-    fn with_weight(name: &str, height: i32, weight: u32, dpi: u32) -> Self {
-        let (height, name) = (-scale(height, dpi), wide(name));
-        let (charset, quality) = (u32::from(DEFAULT_CHARSET), u32::from(CLEARTYPE_QUALITY));
-        // SAFETY: tên font kết thúc bằng 0.
-        Self(unsafe { CreateFontW(height, 0, 0, 0, weight as i32, 0, 0, 0, charset, 0, 0, quality, 0, name.as_ptr()) })
-    }
-}
-
-impl Drop for Font {
-    fn drop(&mut self) {
-        // SAFETY: font do ta tạo; cửa sổ và DC đã thôi dùng.
-        unsafe { DeleteObject(self.0) };
-    }
-}
-
-pub struct Brush(pub HBRUSH);
-
-impl Brush {
-    fn new(color: u32) -> Self {
-        // SAFETY: không nhận con trỏ.
-        Self(unsafe { CreateSolidBrush(rgb(color)) })
-    }
-}
-
-/// Ảnh của Windows mà ta đọc, ghi được từng điểm.
-struct Sheet {
-    dc: HDC,
-    bitmap: HBITMAP,
-    old: HGDIOBJ,
-    pixels: *mut u32,
-    width: i32,
-    height: i32,
-}
-
-impl Sheet {
-    fn new(width: i32, height: i32) -> Option<Self> {
-        let mut info = BITMAPINFO::default();
-        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-        // Chiều cao âm: hàng trên cùng đứng trước.
-        (info.bmiHeader.biWidth, info.bmiHeader.biHeight) = (width, -height);
-        (info.bmiHeader.biPlanes, info.bmiHeader.biBitCount) = (1, 32);
-        let mut pixels = null_mut();
-        // SAFETY: `info` mô tả đúng ảnh 32 bit; các handle được kiểm tra và trả lại trong `drop`.
-        unsafe {
-            let dc = CreateCompatibleDC(null_mut());
-            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
-            if bitmap.is_null() {
-                DeleteDC(dc);
-                return None;
-            }
-            let old = SelectObject(dc, bitmap);
-            Some(Self { dc, bitmap, old, pixels: pixels.cast(), width, height })
-        }
-    }
-
-    fn len(&self) -> usize {
-        (self.width * self.height) as usize
-    }
-
-    fn put(&self, picture: &Picture) {
-        assert_eq!(picture.pixels.len(), self.len());
-        // SAFETY: hai vùng nhớ cùng dài và không chung nhau; lệnh vẽ trước đó đã xong nhờ GdiFlush.
-        unsafe {
-            GdiFlush();
-            std::ptr::copy_nonoverlapping(picture.pixels.as_ptr(), self.pixels, self.len());
-        }
-    }
-}
-
-impl Drop for Sheet {
-    fn drop(&mut self) {
-        // SAFETY: các handle do `new` tạo, trả lại đúng một lần.
-        unsafe {
-            SelectObject(self.dc, self.old);
-            DeleteObject(self.bitmap);
-            DeleteDC(self.dc);
-        }
-    }
-}
-
-impl Drop for Brush {
-    fn drop(&mut self) {
-        // SAFETY: cọ do ta tạo; DC đã thôi dùng.
-        unsafe { DeleteObject(self.0) };
-    }
-}
-
 /// Mọi thứ cần để vẽ, ứng với một DPI và một giao diện sáng/tối.
 pub struct Look {
     pub dpi: u32,
@@ -277,7 +135,7 @@ impl Look {
     }
 
     pub fn input_font(&self) -> HFONT {
-        self.input.0
+        self.input.raw()
     }
 
     fn px(&self, n: i32) -> i32 {
@@ -389,16 +247,6 @@ fn bar(font: &Font, dpi: u32) -> [i32; 4] {
     widths
 }
 
-fn width_of(dc: HDC, text: &[u16], font: &Font) -> i32 {
-    let mut size = SIZE::default();
-    // SAFETY: độ dài chữ khớp với mảng; `size` là nơi nhận; DC và font còn sống.
-    unsafe {
-        SelectObject(dc, font.0);
-        GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size);
-    }
-    size.cx
-}
-
 pub struct Row<'a> {
     pub line: Line<'a>,
     pub icon: Option<HICON>,
@@ -477,7 +325,7 @@ pub fn paint_input(edit: HWND, look: &Look, is_empty: bool, print: impl FnOnce(H
                 let mut area = client;
                 SendMessageW(edit, EM_GETRECT, 0, (&raw mut area) as isize);
                 SetBkMode(sheet.dc, TRANSPARENT as i32);
-                SelectObject(sheet.dc, look.input.0);
+                SelectObject(sheet.dc, look.input.raw());
                 SetTextColor(sheet.dc, look.colors.dim);
                 let text = utf16(PLACEHOLDER);
                 let style = DT_SINGLELINE | DT_NOPREFIX | DT_LEFT | DT_TOP | DT_END_ELLIPSIS;
@@ -633,17 +481,8 @@ impl Canvas<'_> {
         }
     }
 
-    fn text(&self, text: &[u16], mut area: RECT, font: &Font, color: COLORREF, style: DRAW_TEXT_FORMAT) {
-        if text.is_empty() {
-            return;
-        }
-        let style = style | DT_SINGLELINE | DT_NOPREFIX | DT_VCENTER;
-        // SAFETY: độ dài chữ khớp với mảng; DC và font còn sống.
-        unsafe {
-            SelectObject(self.dc, font.0);
-            SetTextColor(self.dc, color);
-            DrawTextW(self.dc, text.as_ptr(), text.len() as i32, &mut area, style);
-        }
+    fn text(&self, text: &[u16], area: RECT, font: &Font, color: COLORREF, style: DRAW_TEXT_FORMAT) {
+        write(self.dc, text, area, font, color, style);
     }
 
     fn draw(&self, client: RECT, frame: &Frame) {

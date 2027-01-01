@@ -101,7 +101,10 @@ Try-Read 'Khay' {
         $window = $root.FindFirst('Children', $byClass)
         if ($window) {
             $isButton = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
-            foreach ($b in $window.FindAll('Descendants', $isButton)) { "${class}: $($b.Current.ClassName) | $($b.Current.Name -replace '\s+', ' ')" }
+            $found = $window.FindAll('Descendants', $isButton)
+            # Windows 10 giấu các biểu tượng khỏi cách đọc này; phải nhìn bằng mắt.
+            if ($found.Count -eq 0) { "${class}: không đọc được" }
+            foreach ($b in $found) { "${class}: $($b.Current.ClassName) | $($b.Current.Name -replace '\s+', ' ')" }
         }
     }
 }
