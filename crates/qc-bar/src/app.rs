@@ -12,7 +12,6 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use qc_look::shapes::Area;
-use qc_look::startup;
 use qc_look::window::{all_of_class, area_of, class_of, exists, is_dark, owner_of, program_path, wide};
 use qc_look::{BAR_CLASS, BAR_START_CLASS};
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, SYSTEMTIME, WPARAM};
@@ -816,18 +815,15 @@ impl App {
     }
 
     fn bar_menu(&self, at: (i32, i32)) {
-        let leave = if self.mode == Mode::Replace { "Trả taskbar Windows" } else { "Đóng thanh QCsearch" };
-        let items = [Item::text("Quản lý tác vụ"), Item::text("Màn hình nền"), Item::Line, Item::text(leave)];
+        let mut items = vec![Item::text("Quản lý tác vụ"), Item::text("Màn hình nền")];
+        // Trả taskbar Windows chỉ có trong Cài đặt, vì ở đây dễ bấm nhầm.
+        if self.mode != Mode::Replace {
+            items.extend([Item::Line, Item::text("Đóng thanh QCsearch")]);
+        }
         match self.choose(at, &items) {
             Some(0) => run("taskmgr.exe", ""),
             Some(1) => show_desktop(),
-            Some(3) => {
-                if self.mode == Mode::Replace {
-                    // Trả hẳn: lần đăng nhập sau thanh cũng không tự mở.
-                    _ = startup::set(startup::BAR, None);
-                }
-                self.quit();
-            }
+            Some(3) => self.quit(),
             _ => {}
         }
     }

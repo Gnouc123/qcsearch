@@ -225,6 +225,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Ba mức hiệu năng** dùng `PowerSetActiveOverlayScheme` và `PowerGetActualOverlayScheme` của `powrprof.dll`. Microsoft ghi mã của các mức nhưng không có tài liệu cho hai hàm, nên chỉ nạp khi có; không có, hoặc gói nguồn không phải Balanced, thì đổi gói nguồn bằng hàm chính thức.
 - **Lấy ghim từ taskbar Windows** chỉ một lần, khi chưa có `ghim.txt`. Chép lối tắt sang thư mục của thanh, để bỏ ghim bên kia không làm hỏng nút bên này. Thứ tự đọc từ giá trị `Favorites` của `Taskband`: chỉ tìm tên lối tắt trong đó, không phân tích định dạng; không thấy thì xếp theo tên.
 - **Nhận ra cửa sổ của ứng dụng ghim**: cả hai có tên gộp nút thì so tên đó, nếu không thì so file chương trình. Nhờ vậy ứng dụng cài từ trình duyệt không bị gộp vào trình duyệt.
+- **Bỏ "Trả taskbar Windows" khỏi menu của thanh** theo yêu cầu người dùng, vì dễ bấm nhầm. Còn ba đường trả lại: Cài đặt, người canh, `Tra ve Taskbar.cmd`.
 - **Rìa phải** dùng Win+D nên lần bấm thứ hai trả lại đúng các cửa sổ cũ.
 
 ## Đường hỏi cho QCfile
