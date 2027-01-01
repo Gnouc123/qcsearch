@@ -13,6 +13,8 @@ Máy Windows của GitHub, 3.000 file Word, Excel, chữ; số giữa của 5 l�
 | Kho đầy, 200 file khớp | 123 |
 | Kho đầy, 50 file vừa sửa | 88 |
 
+Ở commit 61081d8 (máy chạy chậm hơn): đọc thẳng 2.932, kho trống 3.152 (+7,5%), kho đầy 76 đến 90.
+
 Riêng hỏi giờ sửa của 3.000 file: 50 ms. Cỡ kho: 95 MB chữ gốc và 76 MB chữ bỏ dấu.
 
 Đo lại: `cargo test -p qc-ui --release --test store -- --ignored --nocapture`
