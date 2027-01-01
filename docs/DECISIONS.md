@@ -123,6 +123,9 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Mã kiểm tra được so mỗi lần đọc.** Hỏng chỗ nào thì file đó coi như chưa nhớ. Kho không mở được thì tìm theo cách cũ.
 - **Ghi từng khoảng 1 MB, ở mức ưu tiên thường.** Ở chế độ nền, Windows hoãn mỗi lần ghi vài mili giây: đo trên máy GitHub (01/01/2027), ghi kho 180 MB mất 10 giây, làm lần tìm đầu chậm gấp 7. Ghi kiểu này mất chưa tới 0,1 giây. Việc đọc file vẫn ở chế độ nền như trước. Tắt máy đột ngột thì mất tối đa khoảng 1 MB chưa ghi, các file đó được đọc lại.
 - Tối đa 4 MB chữ mỗi file và 300 MB cho cả kho; quá thì đọc theo cách cũ.
+- **Đọc trước lúc máy rảnh** cùng luồng và cùng điều kiện với ảnh: 60 giây không đụng chuột phím, cắm điện, không toàn màn hình. Chỉ đọc loại `loai:tailieu` ở các thư mục quen thuộc; file mã nguồn, nhật ký chỉ được nhớ khi người dùng tìm trúng chúng.
+- **Dọn kho** ở lượt chạy nền đầu tiên và mỗi ngày một lần: bỏ chữ của file đã xóa, của ổ bị tắt và thư mục bị loại trừ; viết lại kho khi phần bỏ đi quá một phần năm.
+- **Mặc định bật** "Nhớ sẵn chữ trong tài liệu", vì người dùng đặt tốc độ tìm lên trước (25/12/2026). Tắt là xóa ngay.
 - Không đổi file `chu-trong-anh.dat`, để ảnh không phải nhận dạng lại.
 
 ## Chữ trong ảnh và PDF quét

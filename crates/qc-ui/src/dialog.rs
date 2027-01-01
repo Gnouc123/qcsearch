@@ -42,6 +42,7 @@ pub const INSIDE: i32 = 111;
 pub const WIN: i32 = 113;
 pub const WIN_S: i32 = 114;
 pub const PICTURES: i32 = 115;
+pub const DOCUMENTS: i32 = 120;
 pub const START_BUTTON: i32 = 117;
 pub const BAR: i32 = 118;
 pub const GIVE_BACK: i32 = 119;
@@ -267,6 +268,9 @@ impl Dialog {
         check("Mục Tất cả: tìm luôn chữ bên trong file", INSIDE, c.inside, [MARGIN, y, inner, 20]);
         y += 24;
         check("Đọc chữ trong ảnh và PDF quét (làm lúc máy rảnh)", PICTURES, c.pictures, [MARGIN, y, inner, 20]);
+        y += 24;
+        let documents = "Nhớ sẵn chữ trong tài liệu để tìm nhanh (tắt thì xóa phần đã nhớ)";
+        check(documents, DOCUMENTS, c.documents, [MARGIN, y, inner, 20]);
         y += 34;
 
         label("Ổ được tìm", y);
@@ -341,6 +345,7 @@ impl Dialog {
             tray: on(TRAY),
             inside: on(INSIDE),
             pictures: on(PICTURES),
+            documents: on(DOCUMENTS),
             win: on(WIN),
             win_s: on(WIN_S),
             start_button: on(START_BUTTON),

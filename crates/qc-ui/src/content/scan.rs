@@ -194,7 +194,7 @@ pub fn scan(
         let _quiet = Quiet::start();
         let mut reader = pdfs.reader(Pace::Waited);
         for i in unfinished.into_inner().unwrap_or_else(|e| e.into_inner()) {
-            if !remember(&files[i].path, store, &mut reader, &mut || !ticket.is_cancelled()) {
+            if remember(&files[i].path, store, &mut reader, &mut || !ticket.is_cancelled()) == Remembered::Stopped {
                 break;
             }
         }
@@ -202,16 +202,29 @@ pub fn scan(
     }
 }
 
-/// Đọc hết một file và ghi vào kho. Trả về `false` nếu `go` bảo thôi.
-pub fn remember(path: &[u8], store: &Store, reader: &mut Reader, go: &mut dyn FnMut() -> bool) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remembered {
+    Yes,
+    /// Không đọc được lúc này, quá dài, hoặc kho đã đầy.
+    No,
+    /// `go` bảo thôi.
+    Stopped,
+}
+
+/// Đọc hết một file và ghi vào kho.
+pub fn remember(path: &[u8], store: &Store, reader: &mut Reader, go: &mut dyn FnMut() -> bool) -> Remembered {
     let native = native_path(path);
-    let Ok(meta) = std::fs::symlink_metadata(&native) else { return go() };
+    let Ok(meta) = std::fs::symlink_metadata(&native) else { return Remembered::No };
     let stamp = Stamp::of(&meta);
-    if is_cloud_only(&meta) || meta.len() > MAX_SIZE || store.has(path, stamp) {
-        return go();
+    if store.has(path, stamp) {
+        return Remembered::Yes;
+    }
+    if is_cloud_only(&meta) || meta.len() > MAX_SIZE {
+        return Remembered::No;
     }
     let extension = extension(path);
     let (mut text, mut letters, mut stopped) = (String::new(), 0, false);
+    let mut asked = false;
     // `go` được hỏi cả giữa các đoạn chữ lẫn trong lúc chờ tiến trình đọc PDF.
     let go = std::cell::RefCell::new(go);
     let mut sink = |part: &str| {
@@ -219,7 +232,8 @@ pub fn remember(path: &[u8], store: &Store, reader: &mut Reader, go: &mut dyn Fn
             letters += count_letters(part);
         }
         clean(part, &mut text);
-        stopped = text.len() > MAX_TEXT || !(go.borrow_mut())();
+        asked = !(go.borrow_mut())();
+        stopped = asked || text.len() > MAX_TEXT;
         if stopped { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
     };
     let read = if extension == "pdf" {
@@ -227,10 +241,13 @@ pub fn remember(path: &[u8], store: &Store, reader: &mut Reader, go: &mut dyn Fn
     } else {
         read_words(&native, &extension, &mut sink)
     };
+    if asked || read.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::Interrupted) {
+        return Remembered::Stopped;
+    }
     if let (false, Some(end)) = (stopped, End::of(&read)) {
         learn(store, path, stamp, &Document { end, letters, text: Text::new(text) });
     }
-    (go.borrow_mut())()
+    if store.has(path, stamp) { Remembered::Yes } else { Remembered::No }
 }
 
 /// Ghi vào kho, trừ khi file đổi trong lúc đọc.
@@ -273,7 +290,13 @@ pub fn read_picture(
 
 /// Số chữ đọc được theo cách thường, nếu file này là ảnh hoặc PDF quét chưa được nhận dạng.
 /// `go` trả về `false` thì thôi đọc PDF, và kết quả là `None`.
-pub fn unread_picture(path: &[u8], texts: &Texts, reader: &mut Reader, go: &mut dyn FnMut() -> bool) -> Option<u32> {
+pub fn unread_picture(
+    path: &[u8],
+    texts: &Texts,
+    store: Option<&Store>,
+    reader: &mut Reader,
+    go: &mut dyn FnMut() -> bool,
+) -> Option<u32> {
     let native = native_path(path);
     let meta = std::fs::symlink_metadata(&native).ok()?;
     let stamp = Stamp::of(&meta);
@@ -284,12 +307,16 @@ pub fn unread_picture(path: &[u8], texts: &Texts, reader: &mut Reader, go: &mut 
     if extension != "pdf" {
         return PICTURE_EXTENSIONS.contains(&extension.as_str()).then_some(0);
     }
-    let mut letters = 0;
+    let known = store.and_then(|s| s.letters(path, stamp));
+    let mut letters = known.as_ref().map_or(0, |k| k.1);
     let mut count = |text: &str| {
         letters += count_letters(text);
         if letters >= SURELY_TEXT { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
     };
-    let read = reader.read(path, stamp, &mut count, go);
+    let read = match known {
+        Some((end, _)) => end.result(),
+        None => reader.read(path, stamp, &mut count, go),
+    };
     if letters >= SURELY_TEXT {
         // Nhớ là không cần nhận dạng, để lần sau khỏi mở lại.
         texts.put(path, stamp, Known::Text(String::new()));

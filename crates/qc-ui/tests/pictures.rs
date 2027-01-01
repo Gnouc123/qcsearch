@@ -17,9 +17,11 @@ use qc_service::pipe::listen;
 use qc_service::security::{Permissions, Sid};
 use qc_ui::content::background::{Background, is_idle};
 use qc_ui::content::needle::Needle;
+use qc_ui::content::needle::Text;
 use qc_ui::content::pdf_helper::Pdfs;
 use qc_ui::content::recognise::{Helper, Pace, Partial, Recognise};
 use qc_ui::content::scan::{Extras, MAX_FOUND, Progress, scan};
+use qc_ui::content::store::{Document, End, Store};
 use qc_ui::content::texts::{Known, Stamp, Texts};
 
 const PAPER: &[u8] = include_bytes!("anh/quet.jpg");
@@ -136,13 +138,26 @@ fn pictures_are_read_in_the_background() {
     std::fs::write(p.join("b.pdf"), common::scanned_pdf(PAPER, PAPER_SIZE, 1)).unwrap();
     let pipe = format!(r"\\.\pipe\QCsearch-nen-{}", std::process::id());
     let stop = Arc::new(Event::new().unwrap());
-    let catalog = catalog::catalog(&p, &["a.png", "b.pdf"]);
+    std::fs::write(p.join("c.docx"), common::docx("Số lô 42")).unwrap();
+    let catalog = catalog::catalog(&p, &["a.png", "b.pdf", "c.docx"]);
+    // Thư mục bị loại trừ, viết khác hoa thường và dấu như dịch vụ cho phép.
+    let hidden = p.join("Bí mật");
+    std::fs::create_dir(&hidden).unwrap();
+    std::fs::write(hidden.join("d.txt"), "rieng tu").unwrap();
+    let excluded = vec![p.join("bi MAT").to_str().unwrap().to_owned()];
+    catalog.set_scope(qc_core::protocol::Scope { off: Vec::new(), excluded }).unwrap();
     let mine = Permissions::parse(&format!("D:P(A;;GA;;;{})", Sid::current().unwrap().as_str())).unwrap();
     let store = folder("nen-chu").join("chu.dat");
     let texts = Arc::new(Texts::new(store.clone()));
     let folders = vec![p.to_str().unwrap().to_owned()];
-    let new =
-        |idle| Background::new(pipe.clone(), folders.clone(), program(), Arc::new(pdfs()), Arc::clone(&texts), idle);
+    let documents = Arc::new(Store::new(store.with_file_name("kho.dat")));
+    let stamp = |path: &std::path::Path| Stamp::of(&std::fs::metadata(path).unwrap());
+    let has = |path: &std::path::Path| documents.has(path.to_str().unwrap().as_bytes(), stamp(path));
+    let secret = hidden.join("d.txt");
+    let old = Document { end: End::Fine, letters: 0, text: Text::new("rieng tu".into()) };
+    documents.put(secret.to_str().unwrap().as_bytes(), stamp(&secret), &old);
+    let new = |idle| Background::new(pipe.clone(), folders.clone(), Arc::new(pdfs()), idle);
+    let start = |b: &Background| b.start(Some((Arc::clone(&texts), program())), Some(Arc::clone(&documents)));
     let (busy, rested) = (new(|| false), new(|| true));
     let known = |name: &str| {
         let path = p.join(name);
@@ -151,11 +166,11 @@ fn pictures_are_read_in_the_background() {
     std::thread::scope(|s| {
         s.spawn(|| listen(&pipe, &mine, &catalog, &stop));
         std::thread::sleep(Duration::from_millis(500));
-        busy.start();
+        start(&busy);
         std::thread::sleep(Duration::from_secs(3));
         assert_eq!(known("a.png"), None, "máy đang bận thì không được chạy");
         busy.stop();
-        rested.start();
+        start(&rested);
         let clock = Instant::now();
         while (known("a.png").is_none() || known("b.pdf").is_none()) && clock.elapsed() < Duration::from_secs(60) {
             std::thread::sleep(Duration::from_millis(50));
@@ -165,7 +180,10 @@ fn pictures_are_read_in_the_background() {
     let Some(Known::Text(text)) = known("b.pdf") else { panic!("chưa đọc PDF") };
     assert!(qc_core::text::fold(&text).contains("so lo 42"), "{text}");
     assert!(matches!(known("a.png"), Some(Known::Text(t)) if t.contains("doanh thu")));
-    rested.forget();
+    assert!(has(&p.join("b.pdf")) && has(&p.join("c.docx")), "tài liệu phải vào kho");
+    assert!(!has(&secret), "chữ trong thư mục bị loại trừ phải bị bỏ");
+    rested.stop();
+    texts.forget().unwrap();
     assert!(!store.exists() && known("a.png").is_none());
     std::fs::remove_dir_all(&p).unwrap();
 }

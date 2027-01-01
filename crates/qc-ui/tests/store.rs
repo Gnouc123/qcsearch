@@ -12,7 +12,8 @@ use qc_core::engine::CancelToken;
 use qc_core::protocol::FileHit;
 use qc_ui::content::needle::{Needle, Snippet, Text};
 use qc_ui::content::pdf_helper::Pdfs;
-use qc_ui::content::scan::{Extras, MAX_FOUND, Skipped, scan};
+use qc_ui::content::recognise::Pace;
+use qc_ui::content::scan::{Extras, MAX_FOUND, Remembered, Skipped, remember, scan};
 use qc_ui::content::store::{Document, End, Store};
 use qc_ui::content::texts::Stamp;
 
@@ -128,6 +129,52 @@ fn a_damaged_store_never_gives_wrong_text() {
         std::fs::remove_file(path).unwrap();
         check(format!("mất {}", path.display()));
     }
+}
+
+#[test]
+fn text_of_deleted_files_is_removed() {
+    let f = Folder::new("don");
+    let s = f.store();
+    for (path, t) in [("a", "Cũ kỹ"), ("b", "Bí mật"), ("c", "Còn lại"), ("a", "Mới")] {
+        s.put(path.as_bytes(), if t == "Mới" { B } else { A }, &document(t));
+    }
+    let raw = || {
+        let read = |n| String::from_utf8_lossy(&std::fs::read(f.0.join(n)).unwrap()).into_owned();
+        read("kho.dat") + &read("kho.idx")
+    };
+    s.tidy(|p| p != b"b", || false).unwrap();
+    assert!(text(&s, "b", A).is_some(), "bị bảo thôi thì giữ nguyên");
+    s.tidy(|p| p != b"b", || true).unwrap();
+    for s in [s, f.store()] {
+        assert_eq!((text(&s, "a", B).as_deref(), text(&s, "b", A)), (Some("Mới"), None));
+        assert_eq!(text(&s, "c", A).as_deref(), Some("Còn lại"));
+        s.put(b"d", A, &document("Thêm"));
+        assert_eq!(text(&s, "d", A).as_deref(), Some("Thêm"));
+        drop(s);
+        let raw = raw();
+        assert!(["Cũ kỹ", "cu ky", "Bí mật", "bi mat"].iter().all(|t| !raw.contains(t)));
+    }
+    let s = f.store();
+    s.forget().unwrap();
+    s.put(b"a", A, &document("x"));
+    assert!(!s.has(b"a", A));
+    s.resume();
+    s.put(b"a", A, &document("x"));
+    assert!(s.has(b"a", A));
+}
+
+#[test]
+fn a_file_is_remembered_without_searching() {
+    let f = Folder::new("doc-truoc");
+    let s = f.store();
+    let files = [f.add("a.txt", "Số lô 42".as_bytes()), f.add("lon.txt", "a b ".repeat(2_000_000).as_bytes())];
+    let pdfs = Pdfs::new(app());
+    let mut reader = pdfs.reader(Pace::Idle);
+    let mut read = |file: &FileHit, go: bool| remember(&file.path, &s, &mut reader, &mut || go);
+    assert_eq!(read(&files[0], false), Remembered::Stopped);
+    assert_eq!(read(&files[0], true), Remembered::Yes);
+    assert_eq!(read(&files[1], true), Remembered::No, "quá dài");
+    assert_eq!(look(&files[..1], "số lô", Some(&s), MAX_FOUND).0.len(), 1);
 }
 
 struct Random(u64);
