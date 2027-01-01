@@ -22,6 +22,8 @@ use super::texts::{Stamp, open};
 pub const MAX_TEXT: usize = 4 << 20;
 /// Tổng dung lượng hai file.
 const MAX_TOTAL: u64 = 300 << 20;
+/// Ghi ra đĩa mỗi khi có chừng này. Ghi từng mục thì Windows bắt luồng nền chờ vài mili giây mỗi lần.
+const BATCH: usize = 1 << 20;
 const HEADER: &[u8; 16] = b"QCsearch kho 1\r\n";
 /// Phần đầu của mỗi mục: mã kiểm tra của phần đầu và đường dẫn, rồi các trường của [`Head`].
 const FIXED: usize = 8 + 8 + 8 + 1 + 4 + 8 + 4 + 8 + 4 + 8 + 4;
@@ -161,10 +163,32 @@ struct Inner {
     /// `None` khi chưa mở, hoặc không mở được.
     files: Option<Arc<Files>>,
     tried: bool,
+    /// Cuối hai file, tính cả phần chưa ghi ra đĩa.
     text_end: u64,
     folded_end: u64,
+    /// Phần cuối của hai file, chưa ghi ra đĩa.
+    text_tail: Vec<u8>,
+    folded_tail: Vec<u8>,
     /// Theo mã băm của đường dẫn; đường dẫn luôn được so lại khi đọc.
     places: HashMap<u64, Place>,
+}
+
+impl Inner {
+    /// Ghi phần còn chờ. Không ghi được thì thôi nhớ cho đến lần chạy sau.
+    fn flush(&mut self) {
+        let Some(files) = &self.files else { return };
+        let (text, folded) = (std::mem::take(&mut self.text_tail), std::mem::take(&mut self.folded_tail));
+        if folded.is_empty() {
+            return;
+        }
+        let (text_at, at) = (self.text_end - text.len() as u64, self.folded_end - folded.len() as u64);
+        // Chữ gốc trước, để mục nào đã ghi xong thì chữ của nó cũng đã có.
+        let written =
+            unhurried(|| write_at(&files.text, &text, text_at).and_then(|()| write_at(&files.folded, &folded, at)));
+        if written.is_err() {
+            *self = Self { tried: true, ..Self::default() };
+        }
+    }
 }
 
 pub struct Store {
@@ -230,8 +254,11 @@ impl Store {
     /// `None` nếu chưa nhớ file này, hoặc file đã đổi từ lúc đó. `buf` để dùng lại bộ nhớ giữa các lần gọi.
     pub fn look(&self, path: &[u8], stamp: Stamp, needle: &Finder, buf: &mut Vec<u8>) -> Option<Saved> {
         let (place, files) = {
-            let inner = self.opened();
+            let mut inner = self.opened();
             let place = *inner.places.get(&self.hasher.hash_one(path)).filter(|p| p.stamp == stamp)?;
+            if place.at + u64::from(place.len) > inner.folded_end - inner.folded_tail.len() as u64 {
+                inner.flush();
+            }
             (place, Arc::clone(inner.files.as_ref()?))
         };
         buf.resize(place.len as usize, 0);
@@ -272,7 +299,9 @@ impl Store {
         }
         let (text_sum, folded_sum) = (checksum(text), checksum(folded));
         let mut inner = self.opened();
-        let Some(files) = inner.files.clone() else { return };
+        if inner.files.is_none() {
+            return;
+        }
         let head = Head {
             stamp,
             end: document.end,
@@ -289,15 +318,35 @@ impl Store {
         if inner.text_end + text_len + inner.folded_end + len > MAX_TOTAL {
             return;
         }
-        // Chữ gốc trước, để mục nào đã ghi xong thì chữ của nó cũng đã có.
         let at = inner.folded_end;
-        if write_at(&files.text, text, head.text_at).is_err() || write_at(&files.folded, &entry, at).is_err() {
-            return;
-        }
+        inner.text_tail.extend(text);
+        inner.folded_tail.extend(entry);
         inner.text_end += text_len;
         inner.folded_end += len;
         inner.places.insert(self.hasher.hash_one(path), Place { at, len: len as u32, stamp });
+        if inner.text_tail.len() + inner.folded_tail.len() >= BATCH {
+            inner.flush();
+        }
     }
+
+    /// Ghi ngay phần còn chờ ra đĩa và trả lại bộ nhớ.
+    pub fn flush(&self) {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).flush();
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+/// Chạy `f` ở mức ưu tiên thường. Ở chế độ nền, Windows hoãn mỗi lần ghi vài mili giây dù ổ đĩa đang rảnh: đo với kho
+/// 180 MB, ghi hết 10 giây thay cho chưa tới 0,1 giây.
+fn unhurried<T>(f: impl FnOnce() -> T) -> T {
+    #[cfg(windows)]
+    let _normal = super::pdf::Normal::start();
+    f()
 }
 
 fn remove(path: &Path) -> io::Result<()> {

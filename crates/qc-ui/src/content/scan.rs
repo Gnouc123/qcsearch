@@ -154,6 +154,9 @@ pub fn scan(
             s.spawn(work);
         }
     });
+    if let Some(store) = store {
+        store.flush();
+    }
     let mut t = tally.into_inner().unwrap_or_else(|e| e.into_inner());
     if let (Some(texts), Some(helper)) = (texts, &mut extras.helper) {
         // File thường xong hết rồi mới tới phần chậm, theo thứ tự ban đầu.
@@ -192,9 +195,10 @@ pub fn scan(
         let mut reader = pdfs.reader(Pace::Waited);
         for i in unfinished.into_inner().unwrap_or_else(|e| e.into_inner()) {
             if !remember(&files[i].path, store, &mut reader, &mut || !ticket.is_cancelled()) {
-                return;
+                break;
             }
         }
+        store.flush();
     }
 }
 

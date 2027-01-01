@@ -121,6 +121,7 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Chỉ nhớ kết quả chắc chắn:** file bị khóa, không có quyền mở, hay PDF làm sập tiến trình phụ thì lần sau thử lại.
 - **File khớp thường chưa đọc hết** (thấy chữ là dừng), nên được đọc nốt sau khi đã báo xong kết quả.
 - **Mã kiểm tra được so mỗi lần đọc.** Hỏng chỗ nào thì file đó coi như chưa nhớ. Kho không mở được thì tìm theo cách cũ.
+- **Ghi từng khoảng 1 MB, ở mức ưu tiên thường.** Ở chế độ nền, Windows hoãn mỗi lần ghi vài mili giây: đo trên máy GitHub (01/01/2027), ghi kho 180 MB mất 10 giây, làm lần tìm đầu chậm gấp 7. Ghi kiểu này mất chưa tới 0,1 giây. Việc đọc file vẫn ở chế độ nền như trước. Tắt máy đột ngột thì mất tối đa khoảng 1 MB chưa ghi, các file đó được đọc lại.
 - Tối đa 4 MB chữ mỗi file và 300 MB cho cả kho; quá thì đọc theo cách cũ.
 - Không đổi file `chu-trong-anh.dat`, để ảnh không phải nhận dạng lại.
 
