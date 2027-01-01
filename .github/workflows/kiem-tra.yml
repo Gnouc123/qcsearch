@@ -54,6 +54,8 @@ jobs:
           ./scripts/thu-tren-windows.ps1 -Tests thu -Service
       - name: Đo tốc độ lõi với 1 triệu file giả lập
         run: target/release/qc-bench.exe
+      - name: Đo tìm trong nội dung, có và không có kho chữ
+        run: cargo test --release -p qc-ui --test store -- --ignored --nocapture
       - name: Đổi ảnh chụp cửa sổ sang PNG
         if: always()
         shell: pwsh

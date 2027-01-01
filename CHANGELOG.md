@@ -1,5 +1,9 @@
 # Nhật ký thay đổi
 
+## Chưa phát hành
+
+- Tìm chữ trong file (`nd:`) nhanh hơn nhiều từ lần thứ hai: QCsearch nhớ chữ của tài liệu đã đọc, lần sau chỉ đọc lại file đã đổi. Kết quả giống hệt như trước. Phần đã nhớ nằm trong `%LOCALAPPDATA%\QCsearch`, tối đa 300 MB, không gửi đi đâu, và bị xóa khi gỡ QCsearch.
+
 ## 2.1.0 (01/01/2027)
 
 - Ghim ứng dụng lên thanh: chuột phải vào nút, chọn "Ghim vào thanh" hoặc "Bỏ ghim khỏi thanh"; kéo nút đã ghim để đổi chỗ. Lần chạy đầu, thanh lấy sẵn các ứng dụng đang ghim trên taskbar Windows (chỉ đọc, không đổi gì của Windows).

@@ -50,6 +50,7 @@ fn measure() {
         apps: Vec::new,
         history: None,
         pictures: None,
+        documents: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
         act: Arc::new(|_| Ok(())),
     };
@@ -205,6 +206,7 @@ fn with_real_apps() {
         apps: start_menu::list,
         history: Some(folder.join("history.txt")),
         pictures: None,
+        documents: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
         act: Arc::new(|_| Ok(())),
     };

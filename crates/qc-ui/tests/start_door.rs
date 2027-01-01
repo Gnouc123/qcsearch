@@ -210,6 +210,7 @@ fn the_program() {
         },
         history: Some(folder.join("history.txt")),
         pictures: None,
+        documents: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
         act: Arc::new(move |a| {
             if let Action::Open(path) | Action::RunAsAdmin(path) = a {

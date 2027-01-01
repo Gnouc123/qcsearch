@@ -15,7 +15,7 @@ use qc_ui::content::Sink;
 use qc_ui::content::needle::Needle;
 use qc_ui::content::pdf_helper::{ARGUMENT, Pdfs, serve};
 use qc_ui::content::recognise::{Partial, Recognise, Stop};
-use qc_ui::content::scan::{MAX_FOUND, Pictures, Progress, scan};
+use qc_ui::content::scan::{Extras, MAX_FOUND, Progress, scan};
 use qc_ui::content::texts::{Known, Texts};
 
 const PATIENCE: Duration = Duration::from_millis(1500);
@@ -120,15 +120,15 @@ fn hit(folder: &Path, name: &str) -> FileHit {
 
 trait Look {
     fn look(&self, files: &[FileHit]) -> (Vec<String>, Progress);
-    fn look_with(&self, files: &[FileHit], pictures: Pictures) -> (Vec<String>, Progress);
+    fn look_with(&self, files: &[FileHit], pictures: Extras) -> (Vec<String>, Progress);
 }
 
 impl Look for Pdfs {
     fn look(&self, files: &[FileHit]) -> (Vec<String>, Progress) {
-        self.look_with(files, Pictures::default())
+        self.look_with(files, Extras::default())
     }
 
-    fn look_with(&self, files: &[FileHit], pictures: Pictures) -> (Vec<String>, Progress) {
+    fn look_with(&self, files: &[FileHit], pictures: Extras) -> (Vec<String>, Progress) {
         let all = Mutex::new(Vec::new());
         let ticket = CancelToken::default().begin();
         let report = |p| all.lock().unwrap().push(p);
@@ -252,7 +252,7 @@ fn only_empty_files_are_recognised() {
         f.add("dodang-2.pdf", "có số lô 42"),
     ];
     let texts = Texts::new(f.0.join("chu.dat"));
-    let pictures = Pictures { texts: Some(&texts), helper: Some(Box::new(Fake)) };
+    let pictures = Extras { texts: Some(&texts), helper: Some(Box::new(Fake)), ..Extras::default() };
     let (names, last) = fake().look_with(&files, pictures);
     assert_eq!(names, ["dodang-2.pdf", "quet.pdf"]);
     assert_eq!((last.checked, last.skipped.unreadable), (6, 4));
@@ -266,7 +266,7 @@ fn a_cancelled_search_stops_the_process_at_once() {
     let pdfs = Pdfs::with_patience(std::env::current_exe().unwrap(), FOREVER);
     std::thread::scope(|s| {
         let search =
-            s.spawn(|| scan(&files, &needle, MAX_FOUND, &ticket, &pdfs, Pictures::default(), &|_| panic!("đã hủy")));
+            s.spawn(|| scan(&files, &needle, MAX_FOUND, &ticket, &pdfs, Extras::default(), &|_| panic!("đã hủy")));
         let processes = [f.wait_for("treo.pdf"), f.wait_for("treo-2.pdf")];
         let clock = Instant::now();
         token.begin();
@@ -278,7 +278,7 @@ fn a_cancelled_search_stops_the_process_at_once() {
     std::fs::remove_file(f.0.join("nhat-ky")).unwrap();
     let ticket = token.begin();
     std::thread::scope(|s| {
-        s.spawn(|| scan(&files, &needle, MAX_FOUND, &ticket, &pdfs, Pictures::default(), &|_| panic!("đã hủy")));
+        s.spawn(|| scan(&files, &needle, MAX_FOUND, &ticket, &pdfs, Extras::default(), &|_| panic!("đã hủy")));
         f.wait_for("treo.pdf");
         token.begin();
     });

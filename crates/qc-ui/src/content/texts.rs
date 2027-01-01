@@ -219,7 +219,7 @@ impl Texts {
     }
 }
 
-fn open(path: &Path) -> io::Result<File> {
+pub(super) fn open(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     // Hai QCsearch cùng ghi một file thì sẽ đè lên nhau.

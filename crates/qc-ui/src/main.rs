@@ -55,6 +55,7 @@ mod windows {
             apps: start_menu::list,
             history: settings::history_file(),
             pictures: settings::picture_file().zip(setup::picture_program()),
+            documents: settings::document_file(),
             pdf_reader: std::env::current_exe()?,
             act: Arc::new(open::act),
         })
