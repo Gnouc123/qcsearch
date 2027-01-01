@@ -339,6 +339,8 @@ pub fn run_bar(mode: Mode) -> i32 {
         hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE);
         hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
     }
+    // Cửa sổ mở trong lúc thanh đang dựng, trước khi có các tin trên, thì chưa ai thấy.
+    app.ask_scan();
     log(&format!("thanh đã chạy, {mode:?}"));
 
     let mut m = MSG::default();

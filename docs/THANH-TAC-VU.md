@@ -30,9 +30,9 @@ Các phần này ngủ khi Explorer đang chạy. Đã viết, **chưa chạy tr
 
 | Việc | Ở đâu | Đã xem |
 |---|---|---|
-| Phím Win+E, R, D, M, X, I, 1 đến 9, mũi tên; Ctrl+Esc; phím cứu Ctrl+Alt+Shift+E | `qc-shell/shell.rs` | Chưa |
-| Dính mép khi kéo và bằng phím | `qc-shell/snap.rs` | Phần tính toán có bài thử |
-| Ứng dụng tự chạy, mỗi lần đăng nhập một lần | `qc-shell/startup.rs`, `run_apps.rs` | Phần chọn có bài thử |
+| Phím Win+E, R, D, M, X, I, 1 đến 9, mũi tên; Ctrl+Esc; phím cứu Ctrl+Alt+Shift+E | `qc-shell/shell.rs` | Wine: Win+mũi tên và phím cứu (Explorer mở lại, khai báo `Shell` bị bỏ); các phím khác chưa |
+| Dính mép khi kéo và bằng phím | `qc-shell/snap.rs` | Wine: nửa phải, góc trên phải; kéo bằng chuột chưa |
+| Ứng dụng tự chạy, mỗi lần đăng nhập một lần | `qc-shell/startup.rs`, `run_apps.rs` | Wine: mở đúng một lần |
 | Phím âm lượng, cảnh báo pin 10% và 5% | `qc-bar/app.rs`, `battery.rs` | Mức báo pin có bài thử |
 | Lời báo của ứng dụng | `qc-bar/note.rs` | Wine: hiện, xuống dòng, bấm thì ứng dụng nhận được |
 | Bảng Wi-Fi | `qc-bar/wifi.rs`, `panel.rs` | Wine: bảng trống; chưa thấy mạng thật |
@@ -78,6 +78,7 @@ Bài học:
 
 - Windows 10 gửi gói biểu tượng dài 1484 byte, không phải 960.
 - Cửa sổ giả mời mọi ứng dụng đăng ký lại bằng tin `TaskbarCreated`; chính thanh cũng nhận tin đó, đừng dựng lại thanh vì nó.
+- Ứng dụng tự chạy mở đúng lúc thanh đang dựng thì bị sót nút (Wine, khoảng 1/3 lần; bản f831ef0 cũng vậy). Xem lại danh sách sau khi đã đăng ký nhận tin thì hết, 5/5 lần.
 - Lệnh ẩn không chờ (`ShowWindowAsync`) có thể tới sau lệnh hiện. Khi trả taskbar phải chờ đến khi nó hiện ổn định.
 
 Chưa thử trên máy thật: hai màn hình, đổi độ phân giải và mức phóng, ngủ dậy, khóa và mở khóa, Explorer khởi động lại, chạy 8 giờ, game toàn màn hình, cài đè và gỡ.
