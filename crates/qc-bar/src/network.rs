@@ -23,6 +23,8 @@ use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 
 use crate::app::{Event, Mail};
 
+pub const WIFI: u16 = 0xE701;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Link {
     #[default]
@@ -45,7 +47,7 @@ impl Network {
             Link::None => 0xE774,
             Link::Wired => 0xE839,
             // Ký hiệu theo mức sóng của bộ chữ này chỉ là một mảnh, đặt cạnh loa và pin thì trông lệch.
-            Link::Wifi(..) => 0xE701,
+            Link::Wifi(..) => WIFI,
         }
     }
 

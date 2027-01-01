@@ -22,6 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use crate::app::{APPBAR, App};
 use crate::filter::has_button;
 use crate::layout::{Layout, Right, Sizes, Spot, Status};
+use crate::network::WIFI;
 use crate::windows::facts;
 
 /// Màu và chữ cho một mức phóng.
@@ -352,6 +353,9 @@ impl Bar {
                     Spot::Drawer => text(&[0xE70E], a, &look.chevron, colors.text),
                     Spot::Status(s) => {
                         let (symbol, strong) = app.status_symbol(*s);
+                        // Hình Wi-Fi trong bộ chữ của Windows 10 nằm thấp hơn loa và pin.
+                        let up = if symbol == WIFI { px(2) } else { 0 };
+                        let a = &Area::new(a.left, a.top - up, a.right, a.bottom - up);
                         text(&[symbol], a, &look.symbol, if strong { colors.text } else { colors.dim });
                     }
                     Spot::Clock => {

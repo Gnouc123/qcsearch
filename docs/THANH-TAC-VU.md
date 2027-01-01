@@ -37,4 +37,23 @@ Phần không gọi Windows (lọc cửa sổ, nhóm nút, chia chỗ, lịch, �
 
 ## Thử trên máy thật
 
-Chưa thử.
+01/01/2027, bản 17eb1f7 dựng tại chỗ, chưa cài. Một màn hình 150%, chế độ tối.
+
+| Mục | Kết quả |
+|---|---|
+| Mở thanh, ẩn taskbar | 345 ms |
+| Đóng ngang `qcbar` 20 lần | 20/20 thanh hoặc taskbar về trong 192 ms trở xuống |
+| `Tra ve Taskbar.cmd`, có và không có `qcbar.exe` | Đạt |
+| Tắt ngay khi vừa mở, 10 lần | Đạt (bản đầu hỏng 8/8) |
+| Cửa sổ phóng to dừng trên thanh, 10 lần | Đạt (bản đầu sai 8/14) |
+| Biểu tượng ứng dụng, menu của chúng, kéo thả, nhớ chỗ | Đạt |
+| Cửa sổ toàn màn hình | Thanh lùi xuống rồi trở lại |
+| Để yên 60 giây | CPU 0 ms; RAM riêng `qcbar` 1,9 MB, `qcshell` 0,6 MB |
+
+Bài học:
+
+- Windows 10 gửi gói biểu tượng dài 1484 byte, không phải 960.
+- Cửa sổ giả mời mọi ứng dụng đăng ký lại bằng tin `TaskbarCreated`; chính thanh cũng nhận tin đó, đừng dựng lại thanh vì nó.
+- Lệnh ẩn không chờ (`ShowWindowAsync`) có thể tới sau lệnh hiện. Khi trả taskbar phải chờ đến khi nó hiện ổn định.
+
+Chưa thử trên máy thật: hai màn hình, đổi độ phân giải và mức phóng, ngủ dậy, khóa và mở khóa, Explorer khởi động lại, chạy 8 giờ, game toàn màn hình, cài đè và gỡ.

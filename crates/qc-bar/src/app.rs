@@ -145,6 +145,10 @@ pub struct App {
     held: Cell<Option<Held>>,
     /// Đang mở menu thì không hiện chú thích đè lên.
     in_menu: Cell<bool>,
+    /// Vừa bấm ô này: không hiện chú thích nữa cho đến khi chuột sang ô khác, kẻo đè lên menu của ứng dụng.
+    quiet: Cell<bool>,
+    /// Chỗ của các biểu tượng như đang có trên đĩa.
+    saved: RefCell<String>,
     /// Ô vừa được nhấn, để lần nhả ở ô khác không tính là bấm.
     pressed: Cell<Option<Spot>>,
     shell_message: u32,
@@ -281,6 +285,8 @@ pub fn run_bar(mode: Mode) -> i32 {
         host: RefCell::new(None),
         held: Cell::new(None),
         in_menu: Cell::new(false),
+        quiet: Cell::new(false),
+        saved: RefCell::new(places),
         pressed: Cell::new(None),
         shell_message: message_id("SHELLHOOK"),
         quit_message: message_id(QUIT),
@@ -694,8 +700,12 @@ impl App {
     // ----- Biểu tượng của ứng dụng -----
 
     fn save_places(&self) {
-        if let Some(f) = place_files::icons() {
-            _ = std::fs::write(f, self.shared.shelf().save());
+        let now = self.shared.shelf().save();
+        if *self.saved.borrow() != now
+            && let Some(f) = place_files::icons()
+            && std::fs::write(f, &now).is_ok()
+        {
+            *self.saved.borrow_mut() = now;
         }
     }
 
@@ -722,6 +732,7 @@ impl App {
     /// Nhấn chuột trái trên biểu tượng, từ thanh hoặc từ ngăn ẩn.
     pub fn icon_down(&self, window: HWND, id: Id, double: bool) {
         self.hide_hint();
+        self.quiet.set(true);
         self.held.set(Some(Held { id, from: cursor(), moving: false }));
         // SAFETY: cửa sổ do luồng này tạo.
         unsafe { SetCapture(window) };
@@ -774,6 +785,7 @@ impl App {
 
     pub fn icon_right(&self, id: Id, up: bool) {
         self.hide_hint();
+        self.quiet.set(true);
         self.send_mouse(&id, if up { Mouse::RightUp } else { Mouse::RightDown });
     }
 
@@ -843,6 +855,7 @@ impl App {
                 }
                 Event::Tray => {
                     self.shared.seen();
+                    self.save_places();
                     again = true;
                 }
                 Event::Sound(s) => {
@@ -898,7 +911,7 @@ impl App {
     }
 
     fn hint(&self, bar: &Bar) {
-        if self.in_menu.get() {
+        if self.in_menu.get() || self.quiet.get() {
             return;
         }
         let Some(spot) = bar.hot.get().filter(|s| self.panel_spot() != Some(*s)) else { return self.hide_hint() };
@@ -919,6 +932,7 @@ impl App {
             self.send_mouse(&id, Mouse::Move);
         }
         if bar.hot.replace(spot) != spot {
+            self.quiet.set(false);
             bar.redraw();
             if self.is_hint_shown() {
                 self.hint(bar);
@@ -966,6 +980,7 @@ impl App {
             WM_MOUSEMOVE => self.hover(bar, at),
             WM_MOUSEHOVER => self.hint(bar),
             WM_MOUSELEAVE => {
+                self.quiet.set(false);
                 if bar.hot.take().is_some() {
                     bar.redraw();
                 }
