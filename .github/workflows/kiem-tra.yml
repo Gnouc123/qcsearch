@@ -5,14 +5,21 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# Ba việc chạy cùng lúc trên ba máy để có kết quả sớm. Không thêm `-p` vào các lệnh cargo:
+# mỗi cách chọn gói làm thư viện bị dựng lại, mất thêm nửa phút đến vài phút.
 jobs:
-  windows:
+  soat-ma:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+  bai-thu:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
       - name: Đặt hình nền và chế độ tối cho ảnh chụp
         shell: pwsh
         run: |
@@ -25,21 +32,53 @@ jobs:
           $env:QC_PICTURES = (New-Item -ItemType Directory -Force anh).FullName
           cargo test
       - name: Mở thư mục và ứng dụng thật
-        run: cargo test -p qc-ui --test open --test start_menu -- --ignored --nocapture --test-threads 1
+        run: cargo test --test open --test start_menu -- --ignored --nocapture --test-threads 1
       - name: Win+Space khi đang dùng chương trình khác
-        run: cargo test -p qc-ui --test win_space -- --ignored
+        run: cargo test --test win_space -- --ignored
+      - name: Đổi ảnh chụp cửa sổ sang PNG
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem anh -Filter *.bmp -ErrorAction SilentlyContinue | ForEach-Object {
+            $image = [Drawing.Image]::FromFile($_.FullName)
+            $image.Save([IO.Path]::ChangeExtension($_.FullName, 'png'), [Drawing.Imaging.ImageFormat]::Png)
+            $image.Dispose()
+          }
+          # In kèm vào nhật ký để xem được ảnh mà không cần tải artifact.
+          Get-ChildItem anh -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "::group::$($_.Name)"
+            Write-Host "PNG:$($_.BaseName):$([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))"
+            Write-Host '::endgroup::'
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: anh-chup-bai-thu
+          path: anh/*.png
+  ban-dung:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Đặt hình nền và chế độ tối cho ảnh chụp
+        shell: pwsh
+        run: |
+          Add-Type -Name Desktop -Namespace Win -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);'
+          [Win.Desktop]::SystemParametersInfo(20, 0, 'C:\Windows\Web\Wallpaper\Windows\img0.jpg', 3)
+          Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0 -Type DWord
       - run: cargo build --release
       - name: Đọc chữ trong ảnh và PDF quét
         shell: pwsh
         run: |
           $env:QC_OCR = (Resolve-Path target/release/qcsearch-ocr.exe).Path
-          cargo test --release -p qc-ui --test pictures -- --ignored --nocapture --test-threads 1
+          cargo test --release --test pictures -- --ignored --nocapture --test-threads 1
       - run: Copy-Item HUONG-DAN.txt target/release/
       - name: Thử trên ổ NTFS ảo và cài dịch vụ
         shell: pwsh
         run: |
           New-Item -ItemType Directory thu | Out-Null
-          $built = cargo test --release --no-run --message-format=json -p qc-ntfs -p qc-service -p qc-ui | ConvertFrom-Json |
+          $built = cargo test --release --no-run --message-format=json --lib --test windows_volume --test pipe --test real_service | ConvertFrom-Json |
             Where-Object { $_.profile.test -and $_.executable }
           foreach ($b in $built) {
             if ($b.target.name -eq 'windows_volume') { Copy-Item $b.executable thu/windows_volume.exe }
@@ -55,7 +94,7 @@ jobs:
       - name: Đo tốc độ lõi với 1 triệu file giả lập
         run: target/release/qc-bench.exe
       - name: Đo tìm trong nội dung, có và không có kho chữ
-        run: cargo test --release -p qc-ui --test store -- --ignored --nocapture
+        run: cargo test --release --test store -- --ignored --nocapture
       - name: Đổi ảnh chụp cửa sổ sang PNG
         if: always()
         shell: pwsh
