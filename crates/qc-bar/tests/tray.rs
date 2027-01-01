@@ -200,3 +200,15 @@ fn glyphs_keep_their_color_when_resized() {
     assert_eq!(p.pixels, [0x00FF00, 0x123456, 0x123456, 0x00FF00, 0x123456, 0x123456, 0x123456, 0x123456, 0x123456]);
     assert_eq!(Glyph::new(3, &[0; 4], None), None);
 }
+
+/// Cỡ gói đo được trên Windows 10 (19044).
+#[test]
+fn packets_from_windows_10_are_longer_and_still_read() {
+    let mut data = vec![0u8; 1484];
+    data[..4].copy_from_slice(&0x3475_3423u32.to_le_bytes());
+    data[12..16].copy_from_slice(&7u32.to_le_bytes());
+    data[20..24].copy_from_slice(&1u32.to_le_bytes());
+    data[24..28].copy_from_slice(&0x8001u32.to_le_bytes());
+    let Some(Message::Add(id, change)) = parse(&data) else { panic!("không đọc được") };
+    assert_eq!((id.window, change.callback), (7, Some(0x8001)));
+}

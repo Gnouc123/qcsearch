@@ -44,9 +44,7 @@ impl Network {
         match self.link {
             Link::None => 0xE774,
             Link::Wired => 0xE839,
-            Link::Wifi(0..=25, _) => 0xE872,
-            Link::Wifi(26..=50, _) => 0xE873,
-            Link::Wifi(51..=75, _) => 0xE874,
+            // Ký hiệu theo mức sóng của bộ chữ này chỉ là một mảnh, đặt cạnh loa và pin thì trông lệch.
             Link::Wifi(..) => 0xE701,
         }
     }
@@ -54,9 +52,8 @@ impl Network {
     pub fn words(&self) -> String {
         let name = match &self.link {
             Link::None => return "Chưa nối mạng".into(),
-            Link::Wired => "Mạng dây",
-            Link::Wifi(_, name) if name.is_empty() => "Wi-Fi",
-            Link::Wifi(_, name) => name,
+            Link::Wired => "Mạng dây".into(),
+            Link::Wifi(wave, name) => format!("{}, sóng {wave}%", if name.is_empty() { "Wi-Fi" } else { name }),
         };
         format!("{name}\n{}", if self.internet { "Có Internet" } else { "Không có Internet" })
     }

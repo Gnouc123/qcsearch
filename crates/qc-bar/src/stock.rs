@@ -4,11 +4,12 @@
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use qc_look::window::{all_of_class, is_visible, owner_of, program_of};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage};
-use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNA, ShowWindow, ShowWindowAsync};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNA, ShowWindowAsync};
 
 use crate::place_files;
 
@@ -54,21 +55,42 @@ pub fn hide_again() -> usize {
     shown.len()
 }
 
+/// Cho mọi thanh của Explorer hiện lại, chờ đến khi chắc chắn. Lệnh ẩn gửi trước đó có thể chưa được Explorer làm
+/// tới, nên "đang hiện" chưa đủ tin: gửi lệnh hiện cho cả thanh đang hiện, để nó xếp sau lệnh ẩn.
+fn show() -> bool {
+    const STEP: Duration = Duration::from_millis(50);
+    let mut calm = 0;
+    for _ in 0..40 {
+        let bars = taskbars();
+        for w in &bars {
+            if calm == 0 || !is_visible(*w) {
+                calm = 0;
+                // SAFETY: handle sai thì hàm chỉ báo lỗi; không chờ Explorer.
+                unsafe { ShowWindowAsync(*w, SW_SHOWNA) };
+            }
+        }
+        std::thread::sleep(STEP);
+        if bars.iter().all(|w| is_visible(*w)) {
+            calm += 1;
+        }
+        if calm == 4 {
+            return true;
+        }
+    }
+    false
+}
+
 /// Trả taskbar về như trước khi ẩn. Gọi lúc nào cũng được, kể cả khi chưa từng ẩn.
 pub fn restore() {
     HIDDEN.store(false, Ordering::SeqCst);
     let file = place_files::stock();
     let old = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
-    for w in taskbars() {
-        if !is_visible(w) {
-            // SAFETY: như trên. Chờ Explorer hiện xong để lần ẩn khác, nếu có, không đến trước.
-            unsafe { ShowWindow(w, SW_SHOWNA) };
-        }
-    }
+    let shown = show();
     if let Some(old) = old {
         // File hỏng thì coi như taskbar luôn hiện, là mặc định của Windows.
         ask(ABM_SETSTATE, old.trim().parse().unwrap_or(0) & 3);
-        if let Some(file) = file {
+        // Chưa hiện được thì giữ file, để lần gọi sau còn biết phải trả gì.
+        if let Some(file) = file.filter(|_| shown) {
             _ = std::fs::remove_file(file);
         }
     }

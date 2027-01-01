@@ -12,6 +12,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::core::BSTR;
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -111,12 +112,40 @@ impl Program {
 
     /// Tên ngắn để hiện khi nút gộp nhiều cửa sổ.
     pub fn name(&self) -> String {
-        Path::new(&self.path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        let stem = Path::new(&self.path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        described(&self.path).unwrap_or(stem)
     }
 
     /// Mở thêm một cửa sổ.
     pub fn open(&self) {
         if self.is_store() { run(&self.shell_name(), "") } else { run(&self.path, "") }
+    }
+}
+
+/// Tên mà hãng làm ghi trong file chương trình.
+fn described(path: &str) -> Option<String> {
+    let path = wide(path);
+    let (mut data, mut len) = (null_mut(), 0);
+    // SAFETY: các chuỗi kết thúc bằng 0; `info` dài đúng như Windows báo; con trỏ trả về nằm trong `info`, còn
+    // sống khi được đọc, và độ dài của nó được kiểm tra.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(path.as_ptr(), null_mut());
+        let mut info = vec![0u8; size as usize];
+        if size == 0 || GetFileVersionInfoW(path.as_ptr(), 0, size, info.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let list = wide(r"\VarFileInfo\Translation");
+        if VerQueryValueW(info.as_ptr().cast(), list.as_ptr(), &mut data, &mut len) == 0 || len < 4 {
+            return None;
+        }
+        let [language, code] = data.cast::<[u16; 2]>().read_unaligned();
+        let name = wide(&format!(r"\StringFileInfo\{language:04x}{code:04x}\FileDescription"));
+        if VerQueryValueW(info.as_ptr().cast(), name.as_ptr(), &mut data, &mut len) == 0 || len == 0 {
+            return None;
+        }
+        let text = std::slice::from_raw_parts(data.cast::<u16>(), len as usize);
+        let text = String::from_utf16_lossy(text.split(|u| *u == 0).next()?);
+        Some(text.trim().to_owned()).filter(|t| !t.is_empty())
     }
 }
 

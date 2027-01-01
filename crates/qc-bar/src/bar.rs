@@ -173,6 +173,19 @@ impl Bar {
         }
     }
 
+    /// Cửa sổ phóng to có dừng trên thanh không.
+    pub fn has_room(&self) -> bool {
+        monitor_areas(self.monitor).1.bottom <= self.area.get().top
+    }
+
+    /// Tự đặt vùng cho cửa sổ phóng to, khi Explorer không làm.
+    pub fn reserve(&self) {
+        let work = monitor_areas(self.monitor).1;
+        let mut r = RECT { bottom: self.area.get().top, ..rect(&work) };
+        // SAFETY: `r` sống hết lời gọi; Windows áp dụng cho màn hình chứa khung này.
+        unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, (&raw mut r).cast(), SPIF_SENDCHANGE) };
+    }
+
     /// Nhường chỗ khi màn hình này đang có video hay game toàn màn hình, và trở lại khi hết.
     pub fn make_way(&self) {
         let covered = self.is_covered();

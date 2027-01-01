@@ -10,8 +10,8 @@ pub const ICON_PLACE: usize = 3;
 const MARK: u32 = 0x3475_3423;
 /// Gói biểu tượng có bố cục 32 bit, kể cả trên Windows 64 bit.
 const ICON_BYTES: usize = 960;
-/// Gói dài hơn nhiều so với mọi bản Windows thì không phải gói này.
-const ICON_MOST: usize = 1200;
+/// Windows 10 gửi 1484 byte: sau phần ta đọc còn đường dẫn chương trình. Dài hơn nhiều thì không phải gói này.
+const ICON_MOST: usize = 4096;
 const PLACE_BYTES: usize = 40;
 
 const NIF_MESSAGE: u32 = 1;

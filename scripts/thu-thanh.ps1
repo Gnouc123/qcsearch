@@ -13,6 +13,9 @@ Add-Type -Namespace QC -Name T -MemberDefinition @'
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(int m, ref D d);
+[DllImport("user32.dll")] static extern bool SystemParametersInfo(int a, int b, ref R r, int c);
+[StructLayout(LayoutKind.Sequential)] struct R { public int l, t, r, b; }
+public static int WorkBottom() { var r = new R(); SystemParametersInfo(48, 0, ref r, 0); return r.b; }
 [StructLayout(LayoutKind.Sequential)] public struct D { public int size; public IntPtr h; public int m; public int e; public int l; public int t; public int r; public int b; public IntPtr p; }
 '@
 [void][QC.T]::SetProcessDPIAware()
@@ -20,7 +23,7 @@ $file = Join-Path $env:LOCALAPPDATA 'QCsearch\thanh\taskbar-cu.txt'
 
 function Test-Window([string]$Class, [string]$Process) {
     $h = [IntPtr]::Zero
-    while (($h = [QC.T]::FindWindowEx([IntPtr]::Zero, $h, $Class, $null)) -ne [IntPtr]::Zero) {
+    while (($h = [QC.T]::FindWindowEx([IntPtr]::Zero, $h, $Class, [NullString]::Value)) -ne [IntPtr]::Zero) {
         $id = [uint32]0; [void][QC.T]::GetWindowThreadProcessId($h, [ref]$id)
         $name = (Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName
         if ($name -eq $Process -and [QC.T]::IsWindowVisible($h)) { return $true }
@@ -59,7 +62,7 @@ try {
     Say 'mở thanh, ẩn taskbar' ($ms -ge 0) "$ms ms"
     Start-Sleep 3
     Save-Screen '1-thanh'
-    Say 'chỗ của cửa sổ phóng to' $true "trước $work, nay $(Get-Work)"
+    Say 'chỗ của cửa sổ phóng to' ((1..10 | ForEach-Object { Start-Sleep -Milliseconds 300; [Windows.Forms.Screen]::PrimaryScreen.Bounds.Bottom - [QC.T]::WorkBottom() }) -notcontains 0) "trước $work, nay $(Get-Work)"
 
     $p = Get-Process qcbar; $cpu = $p.TotalProcessorTime.TotalMilliseconds
     Start-Sleep 20
@@ -94,7 +97,16 @@ try {
 
     Start-Watcher; [void](Wait-For { Test-Bar } 10)
     Start-Process (Join-Path $Folder 'qcbar.exe') '--dong' -Wait
+    Start-Sleep 1
     Say 'tắt bình thường' ((Wait-For { (Test-Stock) -and -not (Get-Process qcbar, qcshell -ErrorAction SilentlyContinue) }) -ge 0 -and (Get-State) -eq $state)
+
+    $wrong = foreach ($wait in 0, 50, 150, 300, 500, 1000, 0, 50, 150, 300) {
+        Start-Watcher; [void](Wait-For { Test-Bar } 10); Start-Sleep -Milliseconds $wait
+        Start-Process (Join-Path $Folder 'qcbar.exe') '--dong' -Wait
+        Start-Sleep -Milliseconds 1500
+        if (-not (Test-Stock) -or (Test-Path $file)) { $wait; Start-Process (Join-Path $Folder 'qcbar.exe') '--tra-taskbar' -Wait }
+    }
+    Say 'tắt ngay khi vừa mở, 10 lần' (-not $wrong) "hỏng ở: $wrong"
 } finally {
     Stop-Ours qcshell; Stop-Ours qcbar
     Start-Process (Join-Path $Folder 'qcbar.exe') '--tra-taskbar' -Wait

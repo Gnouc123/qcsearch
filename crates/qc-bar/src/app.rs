@@ -16,9 +16,7 @@ use qc_look::startup;
 use qc_look::window::{all_of_class, area_of, class_of, exists, is_dark, owner_of, program_path, wide};
 use qc_look::{BAR_CLASS, BAR_START_CLASS};
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, SYSTEMTIME, WPARAM};
-use windows_sys::Win32::Globalization::{
-    DATE_LONGDATE, DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
-};
+use windows_sys::Win32::Globalization::{DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
 use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Power::RegisterPowerSettingNotification;
@@ -38,7 +36,7 @@ use crate::battery::{self, Battery};
 use crate::filter::has_button;
 use crate::glyph::Glyph;
 use crate::layout::{Spot, Status};
-use crate::menu::{Item, choose};
+use crate::menu::{Item, choose, follow_dark_mode};
 use crate::network::{self, Network};
 use crate::panel::{HINT_CLASS, Hint, PANEL_CLASS, Panel};
 use crate::place_files::{self, log};
@@ -76,6 +74,9 @@ const SCAN_MS: u32 = 40;
 const CLOCK: usize = 2;
 const REBUILD: usize = 3;
 const REBUILD_MS: u32 = 300;
+/// Xem dải dành cho thanh có còn không.
+const ROOM: usize = 4;
+const ROOM_MS: u32 = 400;
 /// Để chuột yên chừng này thì hiện chú thích.
 const HOVER_MS: u32 = 400;
 /// Hình của cửa sổ nào đã xin thì trong khoảng này không xin lại.
@@ -147,10 +148,11 @@ pub struct App {
     /// Ô vừa được nhấn, để lần nhả ở ô khác không tính là bấm.
     pressed: Cell<Option<Spot>>,
     shell_message: u32,
-    created_message: u32,
     quit_message: u32,
     /// Lúc bắt đầu đếm và số lần phải ẩn lại taskbar từ đó.
     hides: Cell<(u64, u32)>,
+    /// Lúc bắt đầu đếm và số lần phải xin lại dải dành cho thanh từ đó.
+    asks: Cell<(u64, u32)>,
 }
 
 thread_local! {
@@ -185,7 +187,9 @@ fn date(t: &SYSTEMTIME, style: u32) -> String {
 }
 
 pub fn long_date(t: &SYSTEMTIME) -> String {
-    date(t, DATE_LONGDATE)
+    const DAYS: [&str; 7] = ["Chủ nhật", "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy"];
+    let name = DAYS[usize::from(t.wDayOfWeek) % 7];
+    format!("{name}, {} tháng {}, {}", t.wDay, t.wMonth, t.wYear)
 }
 
 fn cursor() -> (i32, i32) {
@@ -279,11 +283,12 @@ pub fn run_bar(mode: Mode) -> i32 {
         in_menu: Cell::new(false),
         pressed: Cell::new(None),
         shell_message: message_id("SHELLHOOK"),
-        created_message: message_id("TaskbarCreated"),
         quit_message: message_id(QUIT),
         hides: Cell::new((0, 0)),
+        asks: Cell::new((0, 0)),
     }));
     APP.with(|a| _ = a.set(app));
+    follow_dark_mode();
     app.tick();
     app.scan();
     app.rebuild();
@@ -388,6 +393,35 @@ impl App {
         self.arrange();
         self.tell_area();
         self.make_way();
+        self.ask_room();
+    }
+
+    fn ask_room(&self) {
+        // SAFETY: như trong `ask_scan`.
+        unsafe { SetTimer(self.control, ROOM, ROOM_MS, None) };
+    }
+
+    /// Cửa sổ phóng to phải dừng trên thanh. Explorer có lúc quên dải đã hứa; xin lại, không được thì tự đặt.
+    fn check_room(&self) {
+        const EACH_MS: u64 = 60_000;
+        const MOST: u32 = 6;
+        // SAFETY: không nhận con trỏ.
+        let now = unsafe { GetTickCount64() };
+        for b in self.bars.borrow().clone().iter().filter(|b| !b.has_room()) {
+            let (since, count) = self.asks.get();
+            let (since, count) = if now - since > EACH_MS { (now, 0) } else { (since, count) };
+            self.asks.set((since, count + 1));
+            if count >= MOST {
+                return;
+            }
+            log(&format!("cửa sổ phóng to đang bị thanh che, xin lại chỗ lần {}", count + 1));
+            if count == 0 {
+                b.dock()
+            } else {
+                b.reserve()
+            }
+            self.ask_room();
+        }
     }
 
     fn tell_area(&self) {
@@ -998,6 +1032,7 @@ impl App {
                 ABN_POSCHANGED => {
                     let before = bar.area.get();
                     bar.dock();
+                    self.ask_room();
                     if bar.area.get() != before {
                         bar.arrange(self);
                         bar.redraw();
@@ -1050,11 +1085,18 @@ impl App {
                 unsafe { KillTimer(self.control, REBUILD) };
                 self.rebuild();
             }
+            WM_TIMER if w == ROOM => {
+                // SAFETY: như trên.
+                unsafe { KillTimer(self.control, ROOM) };
+                self.check_room();
+            }
             WM_TIMECHANGE => self.tick(),
             WM_DISPLAYCHANGE | WM_DPICHANGED => self.ask_rebuild(),
+            WM_SETTINGCHANGE if w == SPI_SETWORKAREA as usize => self.ask_room(),
             WM_SETTINGCHANGE => {
                 let other = self.main_bar().is_some_and(|b| b.look.borrow().dark != is_dark());
                 if other {
+                    follow_dark_mode();
                     self.ask_rebuild();
                 }
                 self.tick();
@@ -1075,7 +1117,6 @@ impl App {
             }
             _ if message == self.shell_message => self.shell(w as u32, l as HWND),
             _ if message == self.quit_message => self.quit(),
-            _ if message == self.created_message => self.ask_rebuild(),
             _ => return None,
         }
         Some(0)
