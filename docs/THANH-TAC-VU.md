@@ -81,4 +81,6 @@ Bài học:
 - Ứng dụng tự chạy mở đúng lúc thanh đang dựng thì bị sót nút (Wine, khoảng 1/3 lần; bản f831ef0 cũng vậy). Xem lại danh sách sau khi đã đăng ký nhận tin thì hết, 5/5 lần.
 - Lệnh ẩn không chờ (`ShowWindowAsync`) có thể tới sau lệnh hiện. Khi trả taskbar phải chờ đến khi nó hiện ổn định.
 
-Chưa thử trên máy thật: hai màn hình, đổi độ phân giải và mức phóng, ngủ dậy, khóa và mở khóa, Explorer khởi động lại, chạy 8 giờ, game toàn màn hình, cài đè và gỡ.
+01/01/2027, bản 5e07081 cài đè lên 1.8.0: tìm file và ba câu hỏi qua pipe giống 1.8.0; Win+Space, phím Windows, nút Start, menu Start nằm trên thanh đều đạt; lịch sử và bảng ghim còn nguyên; thanh khoảng 3 MB RAM.
+
+Chưa thử trên máy thật: hai màn hình, đổi độ phân giải và mức phóng, ngủ dậy, khóa và mở khóa, Explorer khởi động lại, chạy 8 giờ, game toàn màn hình, thanh tự bật sau khi đăng nhập lại, gỡ.
