@@ -25,6 +25,8 @@ mod panel;
 #[cfg(windows)]
 mod place_files;
 #[cfg(windows)]
+pub use place_files::log;
+#[cfg(windows)]
 mod sound;
 #[cfg(windows)]
 pub mod stock;

@@ -51,6 +51,10 @@ use crate::{icons, stock};
 pub const CONTROL_CLASS: &str = "QCsearch.Thanh.DieuKhien";
 /// Tin "hãy tự tắt" gửi tới cửa sổ điều khiển.
 pub const QUIT: &str = "QCsearch.Thanh.Tat";
+/// Tin người canh nhờ thanh làm: 0 là mở menu Start, 1 đến 9 là nút cửa sổ thứ mấy.
+pub const ORDER: &str = "QCsearch.Thanh.Lenh";
+pub const ORDER_DESKTOP: usize = 20;
+pub const ORDER_START_MENU: usize = 21;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -153,6 +157,9 @@ pub struct App {
     pressed: Cell<Option<Spot>>,
     shell_message: u32,
     quit_message: u32,
+    order_message: u32,
+    /// Các cửa sổ vừa thu nhỏ bằng Win+D, để hiện lại.
+    lowered: RefCell<Vec<Window>>,
     /// Lúc bắt đầu đếm và số lần phải ẩn lại taskbar từ đó.
     hides: Cell<(u64, u32)>,
     /// Lúc bắt đầu đếm và số lần phải xin lại dải dành cho thanh từ đó.
@@ -290,6 +297,8 @@ pub fn run_bar(mode: Mode) -> i32 {
         pressed: Cell::new(None),
         shell_message: message_id("SHELLHOOK"),
         quit_message: message_id(QUIT),
+        order_message: message_id(ORDER),
+        lowered: RefCell::default(),
         hides: Cell::new((0, 0)),
         asks: Cell::new((0, 0)),
     }));
@@ -644,9 +653,6 @@ impl App {
 
     fn start_menu(&self, at: (i32, i32)) {
         type Do = fn();
-        fn keys(k: u16) {
-            press(&[VK_LWIN, k]);
-        }
         let list: [(&str, Do); 16] = [
             ("Ứng dụng đã cài", || run("ms-settings:appsfeatures", "")),
             ("Nguồn điện", || run("ms-settings:powersleep", "")),
@@ -660,8 +666,8 @@ impl App {
             ("Quản lý tác vụ", || run("taskmgr.exe", "")),
             ("Cài đặt Windows", || run("ms-settings:", "")),
             ("Mở thư mục", || run("shell:MyComputerFolder", "")),
-            ("Chạy...", || keys(VK_R)),
-            ("Màn hình nền", || keys(VK_D)),
+            ("Chạy...", || run("rundll32.exe", "shell32.dll,#61")),
+            ("Màn hình nền", show_desktop),
             ("", || {}),
             ("Đăng xuất...", sign_out),
         ];
@@ -677,7 +683,7 @@ impl App {
         let items = [Item::text("Quản lý tác vụ"), Item::text("Màn hình nền"), Item::Line, Item::text(leave)];
         match self.choose(at, &items) {
             Some(0) => run("taskmgr.exe", ""),
-            Some(1) => press(&[VK_LWIN, VK_D]),
+            Some(1) => show_desktop(),
             Some(3) => {
                 if self.mode == Mode::Replace {
                     // Trả hẳn: lần đăng nhập sau thanh cũng không tự mở.
@@ -686,6 +692,41 @@ impl App {
                 self.quit();
             }
             _ => {}
+        }
+    }
+
+    /// Không có Explorer: thanh phải lo cả những việc Explorer vẫn lo.
+    fn is_alone(&self) -> bool {
+        // SAFETY: không nhận tham số.
+        unsafe { GetShellWindow() }.is_null() && stock::taskbars().is_empty()
+    }
+
+    /// Việc người canh nhờ, khi không có Explorer.
+    fn order(&self, what: usize) {
+        let Some(bar) = self.main_bar() else { return };
+        let corner = (bar.area.get().left, bar.area.get().top);
+        match what {
+            0 => self.open_start(bar.start),
+            ORDER_START_MENU => self.start_menu(corner),
+            ORDER_DESKTOP => self.toggle_desktop(),
+            n => {
+                if let Some(g) = n.checked_sub(1).and_then(|i| self.group(i)) {
+                    self.act(&g, corner);
+                }
+            }
+        }
+    }
+
+    /// Thu nhỏ mọi cửa sổ; lần sau thì hiện lại đúng những cửa sổ đó.
+    fn toggle_desktop(&self) {
+        let groups = self.tasks.borrow().groups();
+        let open: Vec<Window> =
+            groups.into_iter().flat_map(|g| g.windows).filter(|w| !windows::is_minimized(*w)).collect();
+        if open.is_empty() {
+            self.lowered.take().into_iter().rev().for_each(windows::show);
+        } else {
+            open.iter().for_each(|w| windows::minimize(*w));
+            *self.lowered.borrow_mut() = open;
         }
     }
 
@@ -1132,6 +1173,7 @@ impl App {
             }
             _ if message == self.shell_message => self.shell(w as u32, l as HWND),
             _ if message == self.quit_message => self.quit(),
+            _ if message == self.order_message => self.order(w),
             _ => return None,
         }
         Some(0)
@@ -1194,6 +1236,14 @@ fn press(keys: &[u16]) {
     let inputs: Vec<INPUT> = down.chain(up).collect();
     // SAFETY: mảng sống hết lời gọi, cỡ phần tử đúng kiểu.
     unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
+}
+
+fn show_desktop() {
+    match app() {
+        // Không có Explorer thì phím này chỉ về tới người canh; làm thẳng cho chắc.
+        Some(a) if a.is_alone() => a.toggle_desktop(),
+        _ => press(&[VK_LWIN, VK_D]),
+    }
 }
 
 /// Không kèm cờ buộc đóng: ứng dụng còn việc chưa lưu thì Windows hỏi.
