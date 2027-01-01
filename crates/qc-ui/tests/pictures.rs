@@ -19,7 +19,7 @@ use qc_ui::content::background::{Background, is_idle};
 use qc_ui::content::needle::Needle;
 use qc_ui::content::pdf_helper::Pdfs;
 use qc_ui::content::recognise::{Helper, Pace, Partial, Recognise};
-use qc_ui::content::scan::{MAX_FOUND, Pictures, Progress, scan};
+use qc_ui::content::scan::{Extras, MAX_FOUND, Progress, scan};
 use qc_ui::content::texts::{Known, Stamp, Texts};
 
 const PAPER: &[u8] = include_bytes!("anh/quet.jpg");
@@ -47,7 +47,7 @@ fn find(files: &[FileHit], text: &str, texts: &Texts, helper: bool) -> (Vec<Stri
     let all = Mutex::new(Vec::new());
     let helper = helper.then(|| Box::new(Helper::new(program(), Pace::Waited)) as Box<dyn Recognise>);
     let ticket = CancelToken::default().begin();
-    let pictures = Pictures { texts: Some(texts), helper };
+    let pictures = Extras { texts: Some(texts), helper, ..Extras::default() };
     let report = |p| all.lock().unwrap().push(p);
     scan(files, &Needle::new(text).unwrap(), MAX_FOUND, &ticket, &pdfs(), pictures, &report);
     let mut all: Vec<Progress> = all.into_inner().unwrap();

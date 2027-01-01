@@ -35,7 +35,8 @@ use crate::apps::App as Program;
 use crate::content::background::{Background, is_idle};
 use crate::content::pdf_helper::Pdfs;
 use crate::content::recognise::{Helper, Pace};
-use crate::content::scan::{Pictures, scan};
+use crate::content::scan::{Extras, scan};
+use crate::content::store::Store;
 use crate::content::texts::Texts;
 use crate::dialog::{Command, Dialog, pick_folder};
 use crate::draw::{self, Button, EDIT_HEIGHT, EDIT_LEFT, EDIT_RIGHT, Frame, INPUT, Look, Row, Spot, WIDTH, scale};
@@ -172,6 +173,8 @@ pub struct Options {
     pub history: Option<PathBuf>,
     /// Nơi giữ chữ đã nhận dạng từ ảnh, và chương trình nhận dạng. `None` thì không tìm trong ảnh.
     pub pictures: Option<(PathBuf, PathBuf)>,
+    /// Nơi nhớ chữ của tài liệu đã đọc. `None` thì lần nào cũng đọc lại.
+    pub documents: Option<PathBuf>,
     /// Chương trình đọc PDF: chính `qcsearch.exe`, được chạy thêm với tham số riêng.
     pub pdf_reader: PathBuf,
     pub act: Act,
@@ -247,6 +250,7 @@ struct App {
     /// Bắt đầu lượt mới là hủy lượt đọc file đang chạy.
     scans: CancelToken,
     pdfs: Arc<Pdfs>,
+    store: Option<Arc<Store>>,
     reading: Option<Reading>,
     act: Act,
     /// Hủy cùng `App` khi thoát, lúc đó chờ ghi xong.
@@ -360,6 +364,7 @@ pub fn run(options: Options) -> io::Result<()> {
         mail,
         scans: CancelToken::default(),
         pdfs,
+        store: options.documents.map(|f| Arc::new(Store::new(f))),
         reading,
         act: options.act,
         saver: options.history.map(Saver::new),
@@ -1030,16 +1035,17 @@ impl App {
         let (ticket, mail, pdfs) = (self.scans.begin(), Arc::clone(&self.mail), Arc::clone(&self.pdfs));
         let reading = self.reading.as_ref().filter(|_| self.choices.get().pictures);
         let reading = reading.map(|r| (Arc::clone(&r.texts), r.program.clone()));
+        let store = self.store.clone();
         std::thread::spawn(move || {
-            let mut pictures = Pictures::default();
+            let mut extras = Extras { store: store.as_deref(), ..Extras::default() };
             if let Some((texts, program)) = &reading {
-                pictures.texts = Some(texts);
+                extras.texts = Some(texts);
                 if job.patient {
-                    pictures.helper = Some(Box::new(Helper::new(program.clone(), Pace::Waited)));
+                    extras.helper = Some(Box::new(Helper::new(program.clone(), Pace::Waited)));
                 }
             }
             let report = |p| mail.post(Event::Progress(job.id, p));
-            scan(&job.files, &job.needle, job.most, &ticket, &pdfs, pictures, &report);
+            scan(&job.files, &job.needle, job.most, &ticket, &pdfs, extras, &report);
         });
     }
 
@@ -1690,8 +1696,12 @@ impl App {
                     // File đang mở nên bước gỡ ở trên chưa xóa được nó.
                     if let Some(r) = &self.reading {
                         r.background.forget();
-                        settings::remove_empty_folder();
                     }
+                    if let Some(s) = &self.store {
+                        self.scans.begin();
+                        _ = s.forget();
+                    }
+                    settings::remove_empty_folder();
                     self.quit();
                 }
                 Ok(false) => {}

@@ -16,6 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::app::{QUIT, SHOW};
+use crate::content::store::Store;
 use crate::open::{SERVICE_PROGRAM, is_code, run};
 use crate::{bar, pins, settings};
 
@@ -169,8 +170,11 @@ pub fn uninstall() -> io::Result<bool> {
     if let Some(file) = settings::picture_file() {
         // Tạo lại được từ ảnh nên không cần hỏi.
         _ = std::fs::remove_file(file);
-        settings::remove_empty_folder();
     }
+    if let Some(file) = settings::document_file() {
+        _ = Store::new(file).forget();
+    }
+    settings::remove_empty_folder();
     if let Some(file) = settings::history_file() {
         let mut kept = vec![file.clone()];
         kept.extend(pins::files(&settings::pin_file(&file)));

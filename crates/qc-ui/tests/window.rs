@@ -54,6 +54,7 @@ fn the_window_works_from_the_keyboard() {
         apps: || vec![App::new("Khác Biệt".into(), KHAC_BIET.into())],
         history: Some(saved.clone()),
         pictures: None,
+        documents: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
         act: Arc::new(move |a| {
             tell.send(a.clone()).unwrap();

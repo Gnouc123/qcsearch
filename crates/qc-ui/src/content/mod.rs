@@ -12,6 +12,7 @@ pub mod pdf_helper;
 mod program;
 pub mod recognise;
 pub mod scan;
+pub mod store;
 pub mod text;
 pub mod texts;
 mod zip;

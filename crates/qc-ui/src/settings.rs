@@ -233,6 +233,11 @@ pub fn picture_file() -> Option<PathBuf> {
     Some(known_folder(&FOLDERID_LocalAppData)?.join(NAME).join("chu-trong-anh.dat"))
 }
 
+/// Nơi nhớ chữ của tài liệu đã đọc.
+pub fn document_file() -> Option<PathBuf> {
+    Some(known_folder(&FOLDERID_LocalAppData)?.join(NAME).join("chu-tai-lieu.dat"))
+}
+
 /// Bỏ thư mục dữ liệu của người dùng nếu trong đó không còn gì.
 pub fn remove_empty_folder() {
     _ = history_file().as_deref().and_then(Path::parent).map(std::fs::remove_dir);

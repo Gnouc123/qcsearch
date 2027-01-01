@@ -18,6 +18,40 @@ const AFTER: usize = 110;
 const LETTERS_PER_ERROR: usize = 5;
 const MOST_ERRORS: usize = 4;
 
+/// Nối `text` vào `buf`, gộp mọi khoảng trắng liền nhau thành một dấu cách và bỏ các ký tự ẩn.
+pub fn clean(text: &str, buf: &mut String) {
+    for c in text.chars() {
+        if c.is_whitespace() {
+            if !buf.ends_with(' ') {
+                buf.push(' ');
+            }
+        } else if !matches!(c, '\0' | '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{feff}') {
+            buf.push(c);
+        }
+    }
+}
+
+/// Đổi sang dạng NFC, nếu chưa phải.
+fn compose(text: &mut String) {
+    if !is_nfc(text) {
+        *text = text.nfc().collect();
+    }
+}
+
+/// Toàn bộ chữ của một file, ở dạng kho chữ cần: đã qua [`clean`], dạng NFC.
+pub struct Text {
+    pub plain: String,
+    pub folded: String,
+}
+
+impl Text {
+    /// `plain` đã qua [`clean`].
+    pub fn new(mut plain: String) -> Self {
+        compose(&mut plain);
+        Self { folded: fold(&plain), plain }
+    }
+}
+
 pub struct Needle {
     fold: String,
     accent: Option<Accent>,
@@ -31,6 +65,11 @@ impl Needle {
         let exact = accent_form(&text);
         let accent = (exact != plain).then(|| Accent { tone: tone_form(&text), exact });
         (plain.chars().count() >= MIN_CONTENT).then_some(Self { fold: plain, accent })
+    }
+
+    /// Chữ cần tìm, đã bỏ dấu. File không có chữ này khi bỏ dấu thì chắc chắn không khớp.
+    pub fn folded(&self) -> &str {
+        &self.fold
     }
 
     /// Tìm trong chữ nhận dạng từ ảnh: không xét dấu, và cho phép sai vài chữ cái vì ảnh hay bị đọc nhầm
@@ -93,11 +132,31 @@ pub struct Seeker<'n> {
     /// Đã bỏ bớt phần đầu của bộ đệm.
     cut: bool,
     found: Option<Snippet>,
+    /// Phần đã bỏ khỏi bộ đệm, để trả lại toàn bộ chữ của file. `None` nếu không cần hoặc quá dài.
+    past: Option<String>,
+    room: usize,
+    /// Bản bỏ dấu của bộ đệm ở lần tìm cuối.
+    folded: String,
 }
 
 impl<'n> Seeker<'n> {
     pub fn new(needle: &'n Needle) -> Self {
-        Self { needle, buf: String::new(), fresh: 0, cut: false, found: None }
+        Self {
+            needle,
+            buf: String::new(),
+            fresh: 0,
+            cut: false,
+            found: None,
+            past: None,
+            room: 0,
+            folded: String::new(),
+        }
+    }
+
+    /// Giữ lại toàn bộ chữ cho [`Self::finish_with_text`], nếu không dài quá `room`.
+    pub fn keep(mut self, room: usize) -> Self {
+        (self.past, self.room) = (Some(String::new()), room);
+        self
     }
 
     /// `Break` khi đã thấy.
@@ -106,7 +165,7 @@ impl<'n> Seeker<'n> {
         let mut rest = text;
         while !rest.is_empty() {
             let (now, later) = rest.split_at(rest.floor_char_boundary(CHUNK));
-            self.push(now);
+            clean(now, &mut self.buf);
             if self.buf.len() >= CHUNK + TAIL {
                 self.search(false);
                 if self.found.is_some() {
@@ -118,34 +177,41 @@ impl<'n> Seeker<'n> {
         ControlFlow::Continue(())
     }
 
-    pub fn finish(mut self) -> Option<Snippet> {
+    pub fn finish(self) -> Option<Snippet> {
+        self.finish_with_text().0
+    }
+
+    /// Kèm toàn bộ chữ đã đưa vào, ở dạng kho chữ cần.
+    pub fn finish_with_text(mut self) -> (Option<Snippet>, Option<Text>) {
         if self.found.is_none() {
             self.search(true);
         }
-        self.found
-    }
-
-    fn push(&mut self, text: &str) {
-        for c in text.chars() {
-            if c.is_whitespace() {
-                if !self.buf.ends_with(' ') {
-                    self.buf.push(' ');
-                }
-            } else if !matches!(c, '\0' | '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{feff}') {
-                self.buf.push(c);
-            }
-        }
+        let Some(mut text) = self.past.filter(|p| p.len() + self.buf.len() <= self.room) else {
+            return (self.found, None);
+        };
+        // Hầu hết file nằm gọn trong bộ đệm.
+        let text = if text.is_empty() {
+            Text { plain: self.buf, folded: self.folded }
+        } else {
+            text += &self.buf;
+            Text::new(text)
+        };
+        (self.found, Some(text))
     }
 
     fn search(&mut self, last: bool) {
-        if !is_nfc(&self.buf) {
-            // Phần đã xét được giữ ở dạng NFC nên `fresh` vẫn đúng.
-            self.buf = self.buf.nfc().collect();
-        }
+        // Phần đã xét được giữ ở dạng NFC nên `fresh` vẫn đúng.
+        compose(&mut self.buf);
         let end = if last { self.buf.len() } else { self.buf.floor_char_boundary(self.buf.len() - TAIL) };
-        self.found = self.find(end);
+        let folded = fold(&self.buf);
+        self.found = self.find(&folded, end);
+        self.folded = folded;
         if self.found.is_none() && !last {
             let keep = self.buf.floor_char_boundary(end.saturating_sub(CONTEXT));
+            match &mut self.past {
+                Some(past) if past.len() + keep <= self.room => past.push_str(&self.buf[..keep]),
+                past => *past = None,
+            }
             self.buf.drain(..keep);
             self.fresh = end - keep;
             self.cut |= keep > 0;
@@ -153,8 +219,7 @@ impl<'n> Seeker<'n> {
     }
 
     /// Chỗ khớp đầu tiên bắt đầu trong `fresh..end`.
-    fn find(&self, end: usize) -> Option<Snippet> {
-        let folded = fold(&self.buf);
+    fn find(&self, folded: &str, end: usize) -> Option<Snippet> {
         let mut places = Places { rest: self.buf.char_indices(), at: 0, folded: 0 };
         let mut from = 0;
         while let Some(i) = folded[from..].find(&self.needle.fold) {

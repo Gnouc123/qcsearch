@@ -182,6 +182,25 @@ impl Quiet {
     }
 }
 
+/// Trong lúc còn sống, luồng đang ở chế độ nền tạm trở lại mức thường. Chỉ dùng cho việc rất ngắn.
+pub struct Normal(bool);
+
+impl Normal {
+    pub fn start() -> Self {
+        // SAFETY: chỉ đổi luồng hiện tại. Luồng không ở chế độ nền thì lời gọi báo lỗi và không đổi gì.
+        Self(unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) } != 0)
+    }
+}
+
+impl Drop for Normal {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: như trên.
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+        }
+    }
+}
+
 impl Drop for Quiet {
     fn drop(&mut self) {
         // SAFETY: đi cặp với `start`.

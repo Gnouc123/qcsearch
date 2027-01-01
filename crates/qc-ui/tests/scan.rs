@@ -12,7 +12,7 @@ use qc_core::protocol::FileHit;
 use qc_ui::content::needle::Needle;
 use qc_ui::content::pdf_helper::Pdfs;
 use qc_ui::content::recognise::{Partial, Recognise, Stop};
-use qc_ui::content::scan::{MAX_FOUND, MAX_SIZE, Pictures, Progress, Skipped, scan};
+use qc_ui::content::scan::{Extras, MAX_FOUND, MAX_SIZE, Progress, Skipped, scan};
 use qc_ui::content::texts::{Known, Texts};
 
 struct Folder(PathBuf);
@@ -47,10 +47,10 @@ fn pdfs() -> Pdfs {
 }
 
 fn run(files: &[FileHit], text: &str) -> Vec<Progress> {
-    run_with(files, text, Pictures::default())
+    run_with(files, text, Extras::default())
 }
 
-fn run_with(files: &[FileHit], text: &str, pictures: Pictures) -> Vec<Progress> {
+fn run_with(files: &[FileHit], text: &str, pictures: Extras) -> Vec<Progress> {
     let all = Mutex::new(Vec::new());
     let ticket = CancelToken::default().begin();
     let report = |p| all.lock().unwrap().push(p);
@@ -115,7 +115,7 @@ fn a_cancelled_search_reports_nothing_more() {
     let (token, needle) = (CancelToken::default(), Needle::new("abc").unwrap());
     let ticket = token.begin();
     let count = Mutex::new(0);
-    scan(&files, &needle, MAX_FOUND, &ticket, &pdfs(), Pictures::default(), &|_| {
+    scan(&files, &needle, MAX_FOUND, &ticket, &pdfs(), Extras::default(), &|_| {
         *count.lock().unwrap() += 1;
         token.begin();
     });
@@ -160,13 +160,15 @@ fn pictures_are_recognised_once_and_after_other_files() {
     let last = run(&files, "số lô").pop().unwrap();
     assert_eq!((last.checked, last.skipped.unreadable), (4, 3));
     // Tìm mọi thứ: ảnh chưa đọc thì bỏ qua, không bắt người dùng chờ.
-    let all = run_with(&files, "số lô", Pictures { texts: Some(&texts), helper: None });
+    let all = run_with(&files, "số lô", Extras { texts: Some(&texts), helper: None, ..Extras::default() });
     assert_eq!((names(&all), all.last().unwrap().skipped.unreadable), (vec!["d.txt".to_owned()], 0));
     // Không chạy được chương trình nhận dạng: không được ghi nhớ là ảnh hỏng.
-    let last = run_with(&files, "số lô", Pictures { texts: Some(&texts), helper: fake(false) }).pop().unwrap();
+    let last = run_with(&files, "số lô", Extras { texts: Some(&texts), helper: fake(false), ..Extras::default() })
+        .pop()
+        .unwrap();
     assert_eq!((last.checked, last.skipped.unreadable), (4, 3));
 
-    let all = run_with(&files, "số lô", Pictures { texts: Some(&texts), helper: fake(true) });
+    let all = run_with(&files, "số lô", Extras { texts: Some(&texts), helper: fake(true), ..Extras::default() });
     assert_eq!(names(&all), ["a.PNG", "d.txt"]);
     assert_eq!(*seen.lock().unwrap(), ["a.PNG", "b.jpg", "c.webp"]);
     let (first, last) = (all.iter().position(|p| p.pictures).unwrap(), all.last().unwrap());
@@ -175,21 +177,21 @@ fn pictures_are_recognised_once_and_after_other_files() {
 
     // Lần sau có ngay, kể cả khi mở lại chương trình.
     for texts in [texts, Texts::new(f.0.join("chu.dat"))] {
-        let all = run_with(&files, "so lo", Pictures { texts: Some(&texts), helper: None });
+        let all = run_with(&files, "so lo", Extras { texts: Some(&texts), helper: None, ..Extras::default() });
         assert_eq!((names(&all).len(), all.last().unwrap().skipped.unreadable), (2, 1));
         assert_eq!(seen.lock().unwrap().len(), 3);
     }
     // Dấu đọc sai trong ảnh không làm mất kết quả; file chữ thì dấu vẫn phải đúng.
     let wrong = [f.add("e.png", "Sö lỗ 42".as_bytes()), f.add("e.txt", "Sö lỗ 42".as_bytes())];
     let texts = Texts::new(f.0.join("chu.dat"));
-    let all = run_with(&wrong, "số lô 42", Pictures { texts: Some(&texts), helper: fake(true) });
+    let all = run_with(&wrong, "số lô 42", Extras { texts: Some(&texts), helper: fake(true), ..Extras::default() });
     assert_eq!(names(&all), ["e.png"]);
     seen.lock().unwrap().pop();
     drop(texts);
     // Ảnh đổi thì đọc lại.
     f.add("b.jpg", "số lô mới".as_bytes());
     let texts = Texts::new(f.0.join("chu.dat"));
-    let all = run_with(&files, "số lô mới", Pictures { texts: Some(&texts), helper: fake(true) });
+    let all = run_with(&files, "số lô mới", Extras { texts: Some(&texts), helper: fake(true), ..Extras::default() });
     assert_eq!((names(&all), seen.lock().unwrap().len()), (vec!["b.jpg".to_owned()], 4));
 }
 

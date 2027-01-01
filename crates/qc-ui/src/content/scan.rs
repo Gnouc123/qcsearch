@@ -8,16 +8,18 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use memchr::memmem::Finder;
 use qc_core::engine::Ticket;
 use qc_core::protocol::FileHit;
 use qc_core::query::PICTURE_EXTENSIONS;
 
 use super::Sink;
-use super::needle::{Needle, Seeker, Snippet};
+use super::needle::{Needle, Seeker, Snippet, Text, clean};
 use super::office::{self, Office};
 use super::pdf_helper::{Pdfs, Reader};
 use super::program::Pace;
 use super::recognise::{Partial, Recognise, Stop};
+use super::store::{Document, End, MAX_TEXT, Store};
 use super::text::read_text;
 use super::texts::{Known, Stamp, Texts};
 use crate::icon::extension;
@@ -33,10 +35,12 @@ const PACE: Duration = Duration::from_millis(100);
 /// theo số trang.
 const SURELY_TEXT: u32 = 3000;
 
-/// Cách tìm trong ảnh và PDF quét.
+/// Những thứ giúp tìm mà không có thì vẫn tìm được file thường.
 #[derive(Default)]
-pub struct Pictures<'a> {
-    /// Chữ đã nhận dạng từ trước. `None` khi người dùng tắt việc này.
+pub struct Extras<'a> {
+    /// Chữ của tài liệu đã đọc từ trước.
+    pub store: Option<&'a Store>,
+    /// Chữ đã nhận dạng từ ảnh và PDF quét. `None` khi người dùng tắt việc này.
     pub texts: Option<&'a Texts>,
     /// Để nhận dạng ngay những ảnh chưa có chữ. `None` thì bỏ qua chúng.
     pub helper: Option<Box<dyn Recognise>>,
@@ -98,34 +102,50 @@ pub fn scan(
     most: usize,
     ticket: &Ticket,
     pdfs: &Pdfs,
-    mut pictures: Pictures,
+    mut extras: Extras,
     report: &(dyn Fn(Progress) + Sync),
 ) {
     let next = AtomicUsize::new(0);
     let empty = Tally { checked: 0, skipped: Skipped::default(), found: 0, told: Instant::now(), later: Vec::new() };
     let tally = Mutex::new(empty);
     let locked = || tally.lock().unwrap_or_else(|e| e.into_inner());
-    let (texts, patient) = (pictures.texts, pictures.helper.is_some());
+    let (store, texts, patient) = (extras.store, extras.texts, extras.helper.is_some());
+    // File đã thấy chữ nên chưa đọc hết.
+    let unfinished = Mutex::new(Vec::new());
+    let tell = |i: usize, outcome: Outcome| {
+        let mut t = locked();
+        if ticket.is_cancelled() || t.found >= most {
+            return false;
+        }
+        if let (Outcome::Later(letters), true) = (&outcome, patient) {
+            t.later.push((i, *letters));
+            return true;
+        }
+        let found = t.add(&files[i], outcome);
+        if !found.is_empty() || t.told.elapsed() >= PACE {
+            t.told = Instant::now();
+            report(Progress { found, checked: t.checked, skipped: t.skipped, pictures: false, done: false });
+        }
+        true
+    };
     let work = || {
         let _quiet = Quiet::start();
         // Mỗi luồng một tiến trình phụ, chỉ chạy khi gặp PDF đầu tiên và tắt khi luồng xong việc.
         let mut reader = pdfs.reader(Pace::Waited);
+        let mut look = Look { needle, finder: Finder::new(needle.folded()), ticket, store, texts, buf: Vec::new() };
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(file) = files.get(i) else { return };
-            let outcome = look_in(file, needle, ticket, &mut reader, texts);
-            let mut t = locked();
-            if ticket.is_cancelled() || t.found >= most {
+            let (outcome, lesson) = look.look_in(file, &mut reader);
+            let more = tell(i, outcome);
+            // Báo kết quả trước rồi mới ghi vào kho. Lượt tìm vừa bị hủy cũng ghi, vì công đọc đã bỏ ra rồi.
+            match (lesson, store) {
+                (Lesson::Whole(stamp, document), Some(store)) => learn(store, &file.path, stamp, &document),
+                (Lesson::Partial, _) => unfinished.lock().unwrap_or_else(|e| e.into_inner()).push(i),
+                _ => {}
+            }
+            if !more {
                 return;
-            }
-            if let (Outcome::Later(letters), true) = (&outcome, patient) {
-                t.later.push((i, *letters));
-                continue;
-            }
-            let found = t.add(file, outcome);
-            if !found.is_empty() || t.told.elapsed() >= PACE {
-                t.told = Instant::now();
-                report(Progress { found, checked: t.checked, skipped: t.skipped, pictures: false, done: false });
             }
         }
     };
@@ -134,8 +154,11 @@ pub fn scan(
             s.spawn(work);
         }
     });
+    if let Some(store) = store {
+        store.flush();
+    }
     let mut t = tally.into_inner().unwrap_or_else(|e| e.into_inner());
-    if let (Some(texts), Some(helper)) = (texts, &mut pictures.helper) {
+    if let (Some(texts), Some(helper)) = (texts, &mut extras.helper) {
         // File thường xong hết rồi mới tới phần chậm, theo thứ tự ban đầu.
         let mut later = std::mem::take(&mut t.later);
         later.sort_unstable();
@@ -165,6 +188,55 @@ pub fn scan(
     if !ticket.is_cancelled() {
         let (checked, skipped) = (t.checked, t.skipped);
         report(Progress { found: Vec::new(), checked, skipped, pictures: false, done: true });
+    }
+    if let Some(store) = store {
+        // Người dùng đã có đủ kết quả; giờ mới đọc nốt các file khớp, để lần sau cũng có ngay.
+        let _quiet = Quiet::start();
+        let mut reader = pdfs.reader(Pace::Waited);
+        for i in unfinished.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            if !remember(&files[i].path, store, &mut reader, &mut || !ticket.is_cancelled()) {
+                break;
+            }
+        }
+        store.flush();
+    }
+}
+
+/// Đọc hết một file và ghi vào kho. Trả về `false` nếu `go` bảo thôi.
+pub fn remember(path: &[u8], store: &Store, reader: &mut Reader, go: &mut dyn FnMut() -> bool) -> bool {
+    let native = native_path(path);
+    let Ok(meta) = std::fs::symlink_metadata(&native) else { return go() };
+    let stamp = Stamp::of(&meta);
+    if is_cloud_only(&meta) || meta.len() > MAX_SIZE || store.has(path, stamp) {
+        return go();
+    }
+    let extension = extension(path);
+    let (mut text, mut letters, mut stopped) = (String::new(), 0, false);
+    // `go` được hỏi cả giữa các đoạn chữ lẫn trong lúc chờ tiến trình đọc PDF.
+    let go = std::cell::RefCell::new(go);
+    let mut sink = |part: &str| {
+        if extension == "pdf" {
+            letters += count_letters(part);
+        }
+        clean(part, &mut text);
+        stopped = text.len() > MAX_TEXT || !(go.borrow_mut())();
+        if stopped { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+    };
+    let read = if extension == "pdf" {
+        reader.read(path, stamp, &mut sink, &mut || (go.borrow_mut())())
+    } else {
+        read_words(&native, &extension, &mut sink)
+    };
+    if let (false, Some(end)) = (stopped, End::of(&read)) {
+        learn(store, path, stamp, &Document { end, letters, text: Text::new(text) });
+    }
+    (go.borrow_mut())()
+}
+
+/// Ghi vào kho, trừ khi file đổi trong lúc đọc.
+fn learn(store: &Store, path: &[u8], before: Stamp, document: &Document) {
+    if std::fs::symlink_metadata(native_path(path)).is_ok_and(|m| Stamp::of(&m) == before) {
+        store.put(path, before, document);
     }
 }
 
@@ -253,46 +325,102 @@ fn look_at(known: &Known, letters: u32, needle: &Needle) -> Outcome {
     needle.look_in_picture(text).map_or(Outcome::Missing, Outcome::Found)
 }
 
-fn look_in(file: &FileHit, needle: &Needle, ticket: &Ticket, reader: &mut Reader, texts: Option<&Texts>) -> Outcome {
-    let path = native_path(&file.path);
-    // Hỏi lại dung lượng vì chỉ mục có thể chậm hơn thực tế.
-    let stamp = match std::fs::symlink_metadata(&path) {
-        Err(_) => return Outcome::Unreadable,
-        Ok(m) if is_cloud_only(&m) => return Outcome::Cloud,
-        Ok(m) if m.len() > MAX_SIZE => return Outcome::Big,
-        Ok(m) => Stamp::of(&m),
-    };
-    let recognised = |letters| match texts.map(|t| t.get(&file.path, stamp)) {
-        None => Outcome::Unreadable,
-        Some(None) => Outcome::Later(letters),
-        Some(Some(known)) => look_at(&known, letters, needle),
-    };
-    let extension = extension(&file.path);
-    if PICTURE_EXTENSIONS.contains(&extension.as_str()) {
-        return recognised(0);
+/// Điều học được để ghi vào kho.
+enum Lesson {
+    Nothing,
+    Whole(Stamp, Document),
+    /// Thấy chữ cần tìm khi chưa đọc hết file.
+    Partial,
+}
+
+/// Một luồng tìm.
+struct Look<'a> {
+    needle: &'a Needle,
+    finder: Finder<'a>,
+    ticket: &'a Ticket,
+    store: Option<&'a Store>,
+    texts: Option<&'a Texts>,
+    buf: Vec<u8>,
+}
+
+impl Look<'_> {
+    fn look_in(&mut self, file: &FileHit, reader: &mut Reader) -> (Outcome, Lesson) {
+        let path = native_path(&file.path);
+        // Hỏi lại dung lượng vì chỉ mục có thể chậm hơn thực tế.
+        let stamp = match std::fs::symlink_metadata(&path) {
+            Err(_) => return (Outcome::Unreadable, Lesson::Nothing),
+            Ok(m) if is_cloud_only(&m) => return (Outcome::Cloud, Lesson::Nothing),
+            Ok(m) if m.len() > MAX_SIZE => return (Outcome::Big, Lesson::Nothing),
+            Ok(m) => Stamp::of(&m),
+        };
+        let extension = extension(&file.path);
+        if PICTURE_EXTENSIONS.contains(&extension.as_str()) {
+            return (self.recognised(&file.path, stamp, 0), Lesson::Nothing);
+        }
+        let pdf = extension == "pdf";
+        if let Some(saved) = self.store.and_then(|s| s.look(&file.path, stamp, &self.finder, &mut self.buf)) {
+            let found = saved.text.and_then(|text| {
+                let mut seeker = Seeker::new(self.needle);
+                _ = seeker.feed(&text);
+                seeker.finish()
+            });
+            let letters = pdf.then_some(saved.letters);
+            return (self.judge(&file.path, stamp, found, &saved.end.result(), letters), Lesson::Nothing);
+        }
+        let mut seeker = Seeker::new(self.needle);
+        if self.store.is_some() {
+            seeker = seeker.keep(MAX_TEXT);
+        }
+        let (mut letters, mut stopped) = (0, false);
+        let mut sink = |text: &str| {
+            if pdf {
+                letters += count_letters(text);
+            }
+            let next = if self.ticket.is_cancelled() { ControlFlow::Break(()) } else { seeker.feed(text) };
+            stopped = next.is_break();
+            next
+        };
+        let read = if pdf {
+            reader.read(&file.path, stamp, &mut sink, &mut || !self.ticket.is_cancelled())
+        } else {
+            read_words(&path, &extension, &mut sink)
+        };
+        let (found, text) = seeker.finish_with_text();
+        let lesson = match (End::of(&read), text) {
+            _ if stopped && found.is_some() => Lesson::Partial,
+            (Some(end), Some(text)) if !stopped => Lesson::Whole(stamp, Document { end, letters, text }),
+            _ => Lesson::Nothing,
+        };
+        (self.judge(&file.path, stamp, found, &read, pdf.then_some(letters)), lesson)
     }
-    let mut seeker = Seeker::new(needle);
-    let mut letters = 0;
-    let mut sink = |text: &str| {
-        if extension == "pdf" {
-            letters += count_letters(text);
+
+    /// `letters` là số chữ đọc được, chỉ có với PDF.
+    fn judge(
+        &self,
+        path: &[u8],
+        stamp: Stamp,
+        found: Option<Snippet>,
+        read: &io::Result<()>,
+        letters: Option<u32>,
+    ) -> Outcome {
+        // File hỏng giữa chừng vẫn có thể đã cho thấy chữ cần tìm.
+        match (found, read, letters) {
+            (Some(s), ..) => Outcome::Found(s),
+            (None, read, Some(n)) if self.texts.is_some() && n < SURELY_TEXT && maybe_scanned(read) => {
+                self.recognised(path, stamp, n)
+            }
+            (None, Ok(()), _) => Outcome::Missing,
+            (None, Err(e), _) if e.kind() == io::ErrorKind::FileTooLarge => Outcome::Big,
+            (None, Err(_), _) => Outcome::Unreadable,
         }
-        if ticket.is_cancelled() { ControlFlow::Break(()) } else { seeker.feed(text) }
-    };
-    let read = if extension == "pdf" {
-        reader.read(&file.path, stamp, &mut sink, &mut || !ticket.is_cancelled())
-    } else {
-        read_words(&path, &extension, &mut sink)
-    };
-    // File hỏng giữa chừng vẫn có thể đã cho thấy chữ cần tìm.
-    match (seeker.finish(), read) {
-        (Some(s), _) => Outcome::Found(s),
-        (None, read) if extension == "pdf" && texts.is_some() && letters < SURELY_TEXT && maybe_scanned(&read) => {
-            recognised(letters)
+    }
+
+    fn recognised(&self, path: &[u8], stamp: Stamp, letters: u32) -> Outcome {
+        match self.texts.map(|t| t.get(path, stamp)) {
+            None => Outcome::Unreadable,
+            Some(None) => Outcome::Later(letters),
+            Some(Some(known)) => look_at(&known, letters, self.needle),
         }
-        (None, Ok(())) => Outcome::Missing,
-        (None, Err(e)) if e.kind() == io::ErrorKind::FileTooLarge => Outcome::Big,
-        (None, Err(_)) => Outcome::Unreadable,
     }
 }
 

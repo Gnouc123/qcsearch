@@ -42,6 +42,7 @@ fn opening_speed() {
         },
         history: Some(folder.join("history.txt")),
         pictures: None,
+        documents: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),
         act: Arc::new(|_| Ok(())),
     };
