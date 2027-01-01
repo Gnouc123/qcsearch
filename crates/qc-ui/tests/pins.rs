@@ -87,6 +87,21 @@ fn unknown_lines_and_columns_survive() {
     assert_eq!(loose.groups[0].name, FIRST_GROUP);
 }
 
+/// File tạm thời không đọc được lúc mở: lần ghim sau không được làm mất các mục trong đó.
+#[test]
+fn a_file_that_could_not_be_read_is_set_aside() {
+    let folder = folder("cat");
+    let path = folder.join("ghim.txt");
+    set_aside(&path).unwrap();
+    write(&path, &sample().encode()).unwrap();
+    set_aside(&path).unwrap();
+    for _ in 0..2 {
+        write(&path, &Pins::default().encode()).unwrap();
+    }
+    assert_eq!(std::fs::read(folder.join("ghim-hong.txt")).unwrap(), sample().encode());
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 #[test]
 fn a_broken_file_is_kept_and_the_last_copy_is_used() {
     let folder = folder("hong");

@@ -54,7 +54,7 @@ Mỗi ô ghi Đạt, Hỏng hoặc Không áp dụng.
 |---|---|---|---|
 | 1 | Ctrl+Alt+Shift+E | | |
 | 2 | Thanh hỏng 3 lần trong 60 giây; có file `C:\ProgramData\QCsearch\ve-explorer.txt` | | |
-| 3 | Ctrl+Shift+Esc > File > Run new task > `C:\Program Files\QCsearch\Khoi-phuc-Explorer.cmd` | | |
+| 3 | Ctrl+Shift+Esc > File > Run new task (QCTaskManager: Tệp > Chạy tác vụ mới) > `C:\Program Files\QCsearch\Khoi-phuc-Explorer.cmd` | | |
 | 4 | Môi trường cứu hộ, Dấu nhắc lệnh (bên dưới) | | |
 | 5 | Khởi động bằng USB cài Windows, rồi làm như lớp 4 | | |
 

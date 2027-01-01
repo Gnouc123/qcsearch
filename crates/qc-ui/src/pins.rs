@@ -206,6 +206,14 @@ fn broken(path: &Path) -> PathBuf {
     path.with_file_name("ghim-hong.txt")
 }
 
+/// Cất file hiện tại đi, kể cả khi bây giờ đã đọc được.
+pub fn set_aside(path: &Path) -> io::Result<()> {
+    match std::fs::rename(path, broken(path)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// Mọi file bảng ghim có thể đã tạo ra.
 pub fn files(path: &Path) -> [PathBuf; 3] {
     [path.to_owned(), backup(path), broken(path)]
