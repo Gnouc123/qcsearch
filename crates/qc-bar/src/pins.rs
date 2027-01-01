@@ -93,18 +93,62 @@ impl Pins {
     }
 }
 
-/// Xếp tên các lối tắt theo thứ tự trên taskbar Windows. `band` là danh sách ghim mà Windows lưu, chứa tên từng
-/// lối tắt theo đúng thứ tự; tên không thấy trong đó thì đứng cuối.
-pub fn sort_as_taskbar(names: &mut [String], band: &[u8]) {
-    let place = |name: &String| {
+/// Một ứng dụng ghim trên taskbar Windows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Old {
+    /// Tên file lối tắt.
+    Link(String),
+    /// Mã của ứng dụng từ Microsoft Store; loại này không có lối tắt.
+    Store(String),
+}
+
+/// Các ứng dụng ghim, theo thứ tự trên taskbar Windows. `links` là tên các lối tắt đang có; `band` là danh sách ghim
+/// mà Windows lưu, chứa tên từng lối tắt và mã từng ứng dụng Store theo đúng thứ tự. Lối tắt không thấy trong đó thì
+/// đứng cuối.
+pub fn from_taskbar(links: &[String], band: &[u8]) -> Vec<Old> {
+    let place = |name: &str| {
         let name: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        let whole = |at: usize| {
-            // "Word.lnk" không được nhận nhầm là đuôi của "Microsoft Word.lnk".
-            let before = at.checked_sub(2).map_or(0, |b| u16::from_le_bytes([band[b], band[b + 1]]));
-            before < 0x20
-        };
+        // "Word.lnk" không được nhận nhầm là đuôi của "Microsoft Word.lnk".
+        let whole = |at: usize| at.checked_sub(2).is_none_or(|b| unit(band, b).is_some_and(|u| u < 0x20));
         let found = band.windows(name.len().max(1)).enumerate().find(|(at, part)| *part == name && whole(*at));
         found.map_or(usize::MAX, |(at, _)| at)
     };
-    names.sort_by_cached_key(|n| (place(n), n.to_lowercase()));
+    let mut out: Vec<(usize, Old)> = links.iter().map(|n| (place(n), Old::Link(n.clone()))).collect();
+    for (at, id) in store_ids(band) {
+        if !out.iter().any(|(_, o)| *o == Old::Store(id.clone())) {
+            out.push((at, Old::Store(id)));
+        }
+    }
+    out.sort_by_cached_key(|(at, old)| {
+        let (Old::Link(name) | Old::Store(name)) = old;
+        (*at, name.to_lowercase())
+    });
+    out.into_iter().map(|(_, old)| old).collect()
+}
+
+/// Chữ UTF-16 bắt đầu ở byte này.
+fn unit(data: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes([*data.get(at)?, *data.get(at + 1)?]))
+}
+
+/// Các mã dạng `Tên_mãhãng!Ứngdụng` trong `data`, kèm chỗ bắt đầu. Mã của hãng luôn dài 13 chữ.
+fn store_ids(data: &[u8]) -> Vec<(usize, String)> {
+    let letter = |at: usize| {
+        let c = char::from(u8::try_from(unit(data, at)?).ok()?);
+        (c.is_ascii_alphanumeric() || "._-".contains(c)).then_some(c)
+    };
+    let mut out = Vec::new();
+    for mark in (0..data.len()).filter(|at| unit(data, *at) == Some(u16::from(b'!'))) {
+        let mut start = mark;
+        while let Some(before) = start.checked_sub(2).filter(|b| letter(*b).is_some()) {
+            start = before;
+        }
+        let family: String = (start..mark).step_by(2).filter_map(letter).collect();
+        let app: String = (mark + 2..).step_by(2).map_while(letter).collect();
+        let good = family.rsplit_once('_').is_some_and(|(name, maker)| !name.is_empty() && maker.len() == 13);
+        if good && !app.is_empty() {
+            out.push((start, format!("{family}!{app}")));
+        }
+    }
+    out
 }

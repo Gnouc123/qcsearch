@@ -8,13 +8,16 @@ use std::ptr::{null, null_mut};
 
 use qc_look::window::{area_of, class_of, exists, is_visible, owner_of, program_path, wide};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
-use windows::core::BSTR;
-use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+use windows::core::{BSTR, HSTRING};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
-use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-use windows_sys::Win32::UI::Shell::{ILFree, SHParseDisplayName, ShellExecuteW};
+use windows_sys::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows_sys::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::BOOL;
 
@@ -75,14 +78,34 @@ pub fn apps_folder(id: &str) -> String {
     format!(r"shell:AppsFolder\{id}")
 }
 
-fn is_known(name: &str) -> bool {
-    let mut item = null_mut();
-    // SAFETY: chuỗi kết thúc bằng 0; `item` nhận vùng nhớ do Windows cấp, được trả lại đúng một lần.
+/// Tên hiện ra của một mục trong Windows; trống nếu không có mục đó. Cần COM đã sẵn sàng.
+pub fn shown_name(item: &str) -> Option<String> {
+    // SAFETY: chuỗi sống hết lời gọi; tên trả về do Windows cấp, được trả lại đúng một lần.
     unsafe {
-        let good = SHParseDisplayName(wide(name).as_ptr(), null_mut(), &mut item, 0, null_mut()) >= 0;
-        ILFree(item);
-        good
+        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(item), None).ok()?;
+        let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let text = name.to_string().ok();
+        CoTaskMemFree(Some(name.0.cast()));
+        text.filter(|t| !t.is_empty())
     }
+}
+
+/// Mã của ứng dụng cài theo gói (như từ Microsoft Store). Đường dẫn của loại này đổi sau mỗi lần cập nhật.
+fn package_id(process: u32) -> Option<String> {
+    let mut buf = [0u16; 256];
+    let mut len = buf.len() as u32;
+    // SAFETY: `len` là độ dài bộ đệm; handle được đóng đúng một lần.
+    let code = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if handle.is_null() {
+            return None;
+        }
+        let code = GetApplicationUserModelId(handle, &mut len, buf.as_mut_ptr());
+        CloseHandle(handle);
+        code
+    };
+    let end = buf.iter().position(|u| *u == 0)?;
+    (code == 0 && end > 0).then(|| String::from_utf16_lossy(&buf[..end]))
 }
 
 /// Chương trình của một cửa sổ.
@@ -105,7 +128,12 @@ impl Program {
             };
             BSTR::try_from(&value).ok().map(|s| String::from_utf16_lossy(&s))
         };
-        Self { path: program_path(owner_of(window).1), id: id().unwrap_or_default() }
+        let process = owner_of(window).1;
+        let path = program_path(process);
+        // Ứng dụng cài theo gói đều nằm trong thư mục này; các ứng dụng khác thì khỏi hỏi.
+        let package = || path.to_lowercase().contains(r"\windowsapps\").then(|| package_id(process)).flatten();
+        let id = id().filter(|id| !id.is_empty()).or_else(package).unwrap_or_default();
+        Self { path, id }
     }
 
     /// Cửa sổ cùng mã này gộp chung một nút.
@@ -135,7 +163,7 @@ impl Program {
     /// Để ghim ứng dụng này.
     pub fn pin(&self) -> Pin {
         // Mở theo tên thì vẫn đúng khi ứng dụng cập nhật sang thư mục khác.
-        let shell = Some(self.shell_name()).filter(|n| !self.id.is_empty() && is_known(n));
+        let shell = Some(self.shell_name()).filter(|n| !self.id.is_empty() && shown_name(n).is_some());
         Pin {
             program: self.path.clone(),
             id: self.id.clone(),
@@ -146,7 +174,7 @@ impl Program {
 
     /// Mở thêm một cửa sổ.
     pub fn open(&self) {
-        if self.is_store() { run(&self.shell_name(), "") } else { run(&self.path, "") }
+        if self.id.contains('!') { run(&self.shell_name(), "") } else { run(&self.path, "") }
     }
 }
 

@@ -45,13 +45,28 @@ fn pins_can_be_moved_and_removed() {
     assert!(p.remove("b").is_none());
 }
 
+fn utf16(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+}
+
 #[test]
 fn shortcuts_follow_the_order_of_the_taskbar() {
-    let band: Vec<u8> =
-        "\u{1}Microsoft Word.lnk\0\u{2}Zalo.lnk\0Word.lnk\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let mut names = ["Khác.lnk", "Word.lnk", "Zalo.lnk", "Microsoft Word.lnk"].map(String::from);
-    sort_as_taskbar(&mut names, &band);
-    assert_eq!(names, ["Microsoft Word.lnk", "Zalo.lnk", "Word.lnk", "Khác.lnk"]);
-    sort_as_taskbar(&mut names, &[]);
-    assert_eq!(names[0], "Khác.lnk");
+    let band = utf16("\u{1}Microsoft Word.lnk\0\u{2}Zalo.lnk\0Word.lnk\0");
+    let names = ["Khác.lnk", "Word.lnk", "Zalo.lnk", "Microsoft Word.lnk"].map(String::from);
+    let link = |n: &str| Old::Link(n.into());
+    assert_eq!(from_taskbar(&names, &band), ["Microsoft Word.lnk", "Zalo.lnk", "Word.lnk", "Khác.lnk"].map(link));
+    assert_eq!(from_taskbar(&names, &[])[0], link("Khác.lnk"));
+}
+
+#[test]
+fn store_apps_are_found_between_shortcuts() {
+    // Chữ có thể nằm ở byte lẻ, và cùng một mã có thể lặp lại.
+    let mut band = utf16("\u{1}A.lnk\0");
+    band.push(7);
+    band.extend(utf16("\u{1f}May.Tinh_abcdefghjkmnp!App\0May.Tinh_abcdefghjkmnp!App\0"));
+    band.extend(utf16("B.lnk\0xin chào!\0ngắn_abc!App\0!\0_abcdefghjkmnp!App"));
+    let found = from_taskbar(&["B.lnk".into(), "A.lnk".into()], &band);
+    let store = Old::Store("May.Tinh_abcdefghjkmnp!App".into());
+    assert_eq!(found, [Old::Link("A.lnk".into()), store, Old::Link("B.lnk".into())]);
+    assert!(from_taskbar(&[], &[b'!', 0, b'a']).is_empty());
 }

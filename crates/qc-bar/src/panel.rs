@@ -192,7 +192,7 @@ impl App {
                 (SOUND_WIDTH, 2 * EDGE - 8 + (rows + 1) * ROW)
             }
             Some(Spot::Status(Status::Battery)) => {
-                let rows = self.power.borrow().list.len() as i32 + 2;
+                let rows = self.power.borrow().count() as i32 + 2;
                 (260, 2 * EDGE - 8 + rows * ROW)
             }
             Some(Spot::Drawer) => {
@@ -245,7 +245,7 @@ impl App {
                 out
             }
             Some(Spot::Status(Status::Battery)) => {
-                let count = self.power.borrow().list.len();
+                let count = self.power.borrow().count();
                 // Hàng đầu là lượng pin.
                 let row = |i: usize| area(6, EDGE - 4 + (i as i32 + 1) * ROW, w - 12, ROW);
                 let mut out: Vec<_> = (0..count).map(|i| (Part::Mode(i), row(i))).collect();
@@ -375,7 +375,7 @@ impl App {
                 Some(Part::Mode(i)) => {
                     let chosen = self.power.borrow().choose(i);
                     *self.power.borrow_mut() = Modes::read();
-                    self.redraw_panel();
+                    self.refresh_panel(Spot::Status(Status::Battery));
                     if !chosen {
                         let text = "Windows không cho đổi mức hiệu năng trên máy này.".into();
                         self.notify(Words { from: None, title: "Chưa đổi được".into(), text });
@@ -594,7 +594,7 @@ impl App {
         for (part, a) in parts {
             let r = RECT { left: a.left + px(10), right: a.right - px(10), ..rect(a) };
             match part {
-                Part::Mode(i) => text(modes.list.get(*i).map_or("", |m| &m.0), r, colors.text),
+                Part::Mode(i) => text(modes.name(*i), r, colors.text),
                 Part::PowerPage => text("Cài đặt nguồn của Windows", r, colors.dim),
                 _ => {}
             }

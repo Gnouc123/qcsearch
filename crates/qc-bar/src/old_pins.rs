@@ -12,7 +12,8 @@ use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::core::{BSTR, HSTRING, Interface};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
 
-use crate::pins::{Pin, sort_as_taskbar};
+use crate::pins::{Old, Pin, from_taskbar};
+use crate::windows::{apps_folder, shown_name};
 
 /// Danh sách ghim mà Windows lưu, để biết thứ tự.
 fn band() -> Vec<u8> {
@@ -52,33 +53,41 @@ fn target(file: &Path) -> Option<(String, String)> {
     }
 }
 
-/// Cần COM đã sẵn sàng. Các lối tắt được chép vào `keep`, để bỏ ghim ở taskbar cũ không làm hỏng nút của ta.
+/// Lối tắt được chép vào `keep`, để bỏ ghim ở taskbar cũ không làm hỏng nút của ta.
+fn from_link(folder: &Path, keep: &Path, name: &str) -> Option<Pin> {
+    let (mut program, id) = target(&folder.join(name))?;
+    if program.is_empty() && id == "Microsoft.Windows.Explorer" {
+        // Lối tắt của File Explorer không ghi file nào.
+        program = PathBuf::from(std::env::var_os("SystemRoot")?).join("explorer.exe").to_string_lossy().into();
+    }
+    // Ứng dụng đã gỡ thì bỏ qua.
+    if !program.is_empty() && !Path::new(&program).exists() || program.is_empty() && id.is_empty() {
+        return None;
+    }
+    let copy = keep.join(name);
+    std::fs::create_dir_all(keep).ok()?;
+    std::fs::copy(folder.join(name), &copy).ok()?;
+    let name = Path::new(name).file_stem()?.to_string_lossy().into_owned();
+    Some(Pin { program, id, open: copy.to_string_lossy().into(), name })
+}
+
+/// Cần COM đã sẵn sàng. `keep` là chỗ giữ bản chép của các lối tắt.
 pub fn read(keep: &Path) -> Vec<Pin> {
     const FOLDER: &str = r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar";
     let Some(folder) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(FOLDER)) else { return Vec::new() };
-    let Ok(files) = std::fs::read_dir(&folder) else { return Vec::new() };
-    let mut names: Vec<String> = files
+    let links: Vec<String> = std::fs::read_dir(&folder)
+        .into_iter()
+        .flatten()
         .filter_map(|f| f.ok()?.file_name().into_string().ok())
         .filter(|n| n.to_lowercase().ends_with(".lnk"))
         .collect();
-    sort_as_taskbar(&mut names, &band());
-    if !names.is_empty() && std::fs::create_dir_all(keep).is_err() {
-        return Vec::new();
-    }
-    let pin = |name: String| {
-        let (mut program, id) = target(&folder.join(&name))?;
-        if program.is_empty() && id == "Microsoft.Windows.Explorer" {
-            // Lối tắt của File Explorer không ghi file nào.
-            program = PathBuf::from(std::env::var_os("SystemRoot")?).join("explorer.exe").to_string_lossy().into();
+    let pin = |old| match old {
+        Old::Link(name) => from_link(&folder, keep, &name),
+        Old::Store(id) => {
+            // Ứng dụng đã gỡ thì không có tên.
+            let open = apps_folder(&id);
+            Some(Pin { name: shown_name(&open)?, program: String::new(), id, open })
         }
-        // Ứng dụng đã gỡ thì bỏ qua.
-        if !program.is_empty() && !Path::new(&program).exists() || program.is_empty() && id.is_empty() {
-            return None;
-        }
-        let copy = keep.join(&name);
-        std::fs::copy(folder.join(&name), &copy).ok()?;
-        let name = Path::new(&name).file_stem()?.to_string_lossy().into_owned();
-        Some(Pin { program, id, open: copy.to_string_lossy().into(), name })
     };
-    names.into_iter().filter_map(pin).collect()
+    from_taskbar(&links, &band()).into_iter().filter_map(pin).collect()
 }

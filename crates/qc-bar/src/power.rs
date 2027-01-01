@@ -18,13 +18,19 @@ const SAVE: u128 = 0x961cc777_2547_4f9d_8174_7d86181b8a7a;
 const MIDDLE: u128 = 0;
 const BEST: u128 = 0xded574b5_45a0_4f42_8737_46345c09c238;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Một trong ba mức của gói Balanced.
+    Level(u128),
+    /// Một gói nguồn.
+    Plan(u128),
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Modes {
-    /// Tên và mã của từng mức.
-    pub list: Vec<(String, u128)>,
+    /// Tên và cách chọn từng mức.
+    list: Vec<(String, Kind)>,
     pub current: Option<usize>,
-    /// Đây là các gói nguồn, không phải ba mức của gói Balanced.
-    plans: bool,
 }
 
 type Set = unsafe extern "system" fn(GUID) -> u32;
@@ -93,36 +99,59 @@ fn plans() -> Vec<(String, u128)> {
     out
 }
 
+/// Xếp các mức để chọn. `level` là mức đang dùng của gói Balanced, trống nếu Windows không có ba mức đó.
+///
+/// Danh sách không phụ thuộc gói đang dùng, nên từ mức nào cũng quay lại được mức khác.
+fn arrange(plans: Vec<(String, u128)>, plan: Option<u128>, level: Option<u128>) -> Modes {
+    let has_levels = level.is_some() && plans.iter().any(|(_, id)| *id == BALANCED);
+    let mut list = Vec::new();
+    if has_levels {
+        let levels = [("Tiết kiệm pin", SAVE), ("Cân bằng", MIDDLE), ("Hiệu năng cao nhất", BEST)];
+        list.extend(levels.map(|(name, id)| (name.to_owned(), Kind::Level(id))));
+    }
+    let rest = plans.into_iter().filter(|(_, id)| !has_levels || *id != BALANCED);
+    list.extend(rest.map(|(name, id)| (name, Kind::Plan(id))));
+    let find = |kind| list.iter().position(|(_, k)| *k == kind);
+    let current = match (plan, level) {
+        // Hãng máy có thể đặt mã riêng cho mức giữa.
+        (Some(BALANCED), Some(level)) if has_levels => find(Kind::Level(level)).or(Some(1)),
+        (Some(plan), _) => find(Kind::Plan(plan)),
+        _ => None,
+    };
+    Modes { list, current }
+}
+
 impl Modes {
     pub fn read() -> Self {
-        let plan = active_plan();
-        if let Some((_, get)) = slider().filter(|_| plan == Some(BALANCED)) {
+        let level = slider().and_then(|(_, get)| {
             let mut now = GUID::from_u128(0);
             // SAFETY: `now` là nơi nhận.
-            if unsafe { get(&mut now) } == 0 {
-                let list = [("Tiết kiệm pin", SAVE), ("Cân bằng", MIDDLE), ("Hiệu năng cao nhất", BEST)];
-                let list: Vec<_> = list.into_iter().map(|(n, id)| (n.to_owned(), id)).collect();
-                // Hãng máy có thể đặt mã riêng cho mức giữa.
-                let current = list.iter().position(|(_, id)| *id == number(&now)).unwrap_or(1);
-                return Self { list, current: Some(current), plans: false };
-            }
-        }
-        let list = plans();
-        let current = list.iter().position(|(_, id)| Some(*id) == plan);
-        Self { list, current, plans: true }
+            (unsafe { get(&mut now) } == 0).then(|| number(&now))
+        });
+        arrange(plans(), active_plan(), level)
+    }
+
+    pub fn count(&self) -> usize {
+        self.list.len()
+    }
+
+    pub fn name(&self, i: usize) -> &str {
+        self.list.get(i).map_or("", |(name, _)| name)
     }
 
     /// Chọn mức thứ `i`. Trả về sai nếu Windows không cho.
     pub fn choose(&self, i: usize) -> bool {
-        let Some((_, id)) = self.list.get(i) else { return false };
-        let id = GUID::from_u128(*id);
-        // SAFETY: `id` sống hết lời gọi; hàm đã được kiểm tra là có.
-        unsafe {
-            if self.plans {
-                PowerSetActiveScheme(null_mut(), &id) == 0
-            } else {
-                slider().is_some_and(|(set, _)| set(id) == 0)
+        // SAFETY: mã sống hết lời gọi.
+        let set_plan = |id| unsafe { PowerSetActiveScheme(null_mut(), &GUID::from_u128(id)) == 0 };
+        match self.list.get(i) {
+            Some((_, Kind::Plan(id))) => set_plan(*id),
+            Some((_, Kind::Level(id))) => {
+                // SAFETY: hàm đã được kiểm tra là có.
+                let set = |(set, _): (Set, Get)| unsafe { set(GUID::from_u128(*id)) == 0 };
+                // Ba mức chỉ có tác dụng trên gói Balanced.
+                (active_plan() == Some(BALANCED) || set_plan(BALANCED)) && slider().is_some_and(set)
             }
+            None => false,
         }
     }
 }
@@ -136,5 +165,27 @@ mod tests {
         for n in [BALANCED, SAVE, MIDDLE, BEST] {
             assert_eq!(number(&GUID::from_u128(n)), n);
         }
+    }
+
+    #[test]
+    fn every_choice_stays_in_the_list() {
+        const OTHER: u128 = 7;
+        let plans = || vec![("Balanced".to_owned(), BALANCED), ("Ultimate".to_owned(), OTHER)];
+        let names = |m: &Modes| (0..m.count()).map(|i| m.name(i).to_owned()).collect::<Vec<_>>();
+        let on_other = arrange(plans(), Some(OTHER), Some(MIDDLE));
+        let on_balanced = arrange(plans(), Some(BALANCED), Some(BEST));
+        assert_eq!(names(&on_other), ["Tiết kiệm pin", "Cân bằng", "Hiệu năng cao nhất", "Ultimate"]);
+        assert_eq!(names(&on_other), names(&on_balanced));
+        assert_eq!((on_other.current, on_balanced.current), (Some(3), Some(2)));
+        assert_eq!(arrange(plans(), Some(BALANCED), Some(99)).current, Some(1));
+    }
+
+    #[test]
+    fn without_the_levels_only_plans_are_shown() {
+        let plans = || vec![("Balanced".to_owned(), BALANCED), ("Saver".to_owned(), 7)];
+        assert_eq!(arrange(plans(), Some(BALANCED), None).current, Some(0));
+        let no_balanced = arrange(vec![("Saver".to_owned(), 7)], Some(7), Some(MIDDLE));
+        assert_eq!((no_balanced.count(), no_balanced.current), (1, Some(0)));
+        assert_eq!(arrange(Vec::new(), None, None).count(), 0);
     }
 }
