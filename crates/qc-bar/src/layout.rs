@@ -59,7 +59,12 @@ pub enum Spot {
     Tray(usize),
     Status(Status),
     Clock,
+    /// Dải hẹp ở mép phải: hiện màn hình nền.
+    Desktop,
 }
+
+/// Bề rộng của dải đó ở 96 DPI.
+const DESKTOP: i32 = 8;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Layout {
@@ -83,6 +88,7 @@ impl Layout {
             tail.push((spot, area(end - wide, end)));
             end -= wide;
         };
+        take(Spot::Desktop, px(DESKTOP));
         take(Spot::Clock, right.clock);
         for s in right.status.iter().rev() {
             take(Spot::Status(*s), px(sizes.tray));

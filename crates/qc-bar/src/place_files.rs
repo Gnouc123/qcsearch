@@ -15,6 +15,16 @@ pub fn icons() -> Option<PathBuf> {
     Some(folder()?.join("bieu-tuong.txt"))
 }
 
+/// Các ứng dụng đã ghim. Chưa có file này nghĩa là chưa lấy từ taskbar Windows.
+pub fn pins() -> Option<PathBuf> {
+    Some(folder()?.join("ghim.txt"))
+}
+
+/// Bản chép các lối tắt lấy từ taskbar Windows.
+pub fn links() -> Option<PathBuf> {
+    Some(folder()?.join("ghim"))
+}
+
 /// Trạng thái của taskbar Windows trước khi bị ẩn. Còn file này nghĩa là chưa trả lại.
 pub fn stock() -> Option<PathBuf> {
     Some(folder()?.join("taskbar-cu.txt"))

@@ -294,7 +294,7 @@ impl Bar {
         let layout = self.layout.borrow();
         let (colors, px) = (&look.colors, |n| look.px(n));
         let groups = app.tasks.borrow().groups();
-        let icons = app.icons.borrow();
+        let (icons, pinned) = (app.icons.borrow(), app.pin_icons.borrow());
         let shelf = app.shared.shelf();
         let tray = shelf.list(true);
         let hot = self.hot.get();
@@ -321,9 +321,13 @@ impl Bar {
                 }
                 let middle = (a.left + a.right) / 2;
                 if let Some(g) = group {
-                    if let Some(glyph) = g.windows.iter().find_map(|w| icons.get(w)) {
+                    if let Some(glyph) = g.windows.iter().find_map(|w| icons.get(w)).or_else(|| pinned.get(&g.app)) {
                         let side = px(sizes.icon).min(a.width());
                         glyph.resized(side as usize).draw(&mut p, middle - side / 2, (h - side) / 2);
+                    }
+                    // Ghim mà chưa mở thì không có vạch.
+                    if g.windows.is_empty() {
+                        continue;
                     }
                     // Vạch dưới nút: dài là đang dùng, hai vạch là có nhiều cửa sổ.
                     let (half, color) = match () {
@@ -336,6 +340,9 @@ impl Bar {
                     for x in if many { vec![middle - shift, middle + shift] } else { vec![middle] } {
                         p.cover(Area::new(x - half, top, x + half, bottom), px(1), color, 255);
                     }
+                }
+                if *spot == Spot::Desktop {
+                    p.cover(Area::new(a.left, px(8), a.left + px(1), h - px(8)), 0, colors.line, 255);
                 }
                 if let Spot::Tray(i) = spot
                     && let Some(glyph) = tray.get(*i).and_then(|i| i.glyph.as_ref())
@@ -372,7 +379,7 @@ impl Bar {
                             text(&utf16(&clock.1), &bottom, &look.small, colors.text);
                         }
                     }
-                    Spot::Task(_) | Spot::Tray(_) => {}
+                    Spot::Task(_) | Spot::Tray(_) | Spot::Desktop => {}
                 }
             }
         });

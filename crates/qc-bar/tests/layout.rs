@@ -45,7 +45,7 @@ fn points_find_their_spot() {
         assert_eq!(l.at(a.right - 1, 45), Some(*spot));
     }
     assert_eq!(l.at(l.start.left, 5), None, "nút Start là cửa sổ riêng");
-    assert_eq!(l.at(1919, 45), Some(Spot::Clock), "góc màn hình vẫn bấm được");
+    assert_eq!(l.at(1919, 45), Some(Spot::Desktop), "góc màn hình là chỗ dễ bấm nhất");
 }
 
 #[test]

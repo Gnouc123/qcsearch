@@ -47,3 +47,17 @@ fn flashing_stops_once_the_window_is_used() {
     assert!(t.activate(99), "cửa sổ không có nút");
     assert!(t.groups().iter().all(|g| !g.active));
 }
+
+#[test]
+fn pinned_apps_come_first_and_stay_when_closed() {
+    let mut t = Tasks::default();
+    t.pins = vec!["app3".into(), "app1".into()];
+    t.sync(&[20, 10], app);
+    let now: Vec<_> = t.groups().into_iter().map(|g| (g.app, g.windows)).collect();
+    assert_eq!(now, [("app3".into(), vec![]), ("app1".into(), vec![10]), ("app2".into(), vec![20])]);
+    assert_eq!(t.click(&t.groups()[0], |_| false), Act::Open);
+    t.activate(0);
+    assert!(!t.groups()[0].active, "chưa mở thì không thể đang dùng");
+    t.sync(&[], app);
+    assert_eq!(t.groups().len(), 2);
+}
