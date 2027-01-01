@@ -1,5 +1,24 @@
 # Số đo hiệu năng
 
+## Tìm chữ trong file khi có kho chữ (2.2.0)
+
+Máy Windows của GitHub, 3.000 file Word, Excel, chữ; số giữa của 5 lần, commit 2e915f4.
+
+| Cách tìm | Thời gian (ms) |
+|---|---:|
+| Đọc thẳng như 2.1.0 | 2.248 |
+| Kho trống (lần đầu) | 2.493 |
+| Kho đầy, vừa mở app | 64 |
+| Kho đầy, ít file khớp | 54 đến 64 |
+| Kho đầy, 200 file khớp | 123 |
+| Kho đầy, 50 file vừa sửa | 88 |
+
+Ở commit 61081d8 (máy chạy chậm hơn): đọc thẳng 2.932, kho trống 3.152 (+7,5%), kho đầy 76 đến 90.
+
+Riêng hỏi giờ sửa của 3.000 file: 50 ms. Cỡ kho: 95 MB chữ gốc và 76 MB chữ bỏ dấu.
+
+Đo lại: `cargo test -p qc-ui --release --test store -- --ignored --nocapture`
+
 ## Bản 1.8.0 trên máy của người dùng (30/12/2026)
 
 i3-7020U, RAM 8 GB, Windows 10 LTSC. Bản dựng MSVC. p50, hai lượt xen kẽ hai bản với bài `speed`:

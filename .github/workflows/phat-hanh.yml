@@ -7,9 +7,10 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - run: cargo test --locked
       - run: cargo build --release --locked
       - name: Đóng gói và đăng
         shell: pwsh

@@ -320,7 +320,12 @@ pub fn run(options: Options) -> io::Result<()> {
     }
     let pin_saver = pin_file.map(|path| {
         let mail = Arc::clone(&mail);
+        // Lúc mở không đọc được thì bảng đang dùng thiếu các mục trong file đó: cất nó đi trước lần ghi đầu tiên.
+        let unread = Cell::new(pin_problem.is_some());
         Saver::with(path, move |path, data| {
+            if unread.get() && pins::set_aside(path).is_ok() {
+                unread.set(false);
+            }
             if let Err(e) = pins::write_patiently(path, data) {
                 mail.post(Event::PinsNotSaved(e));
             }

@@ -1,6 +1,6 @@
 @echo off
 rem Dung lai Explorer khi QCsearch dang lam giao dien Windows ma bi hong (man hinh den, mat thanh).
-rem Mo bang Ctrl+Shift+Esc > File > Run new task. Chay bang chinh tai khoan dang hong.
+rem Mo bang Ctrl+Shift+Esc > File > Run new task (QCTaskManager: Tep > Chay tac vu moi). Chay bang chinh tai khoan dang hong.
 rem Khong xoa, khong thay file nao cua Windows; sfc chi sua explorer.exe khi no hong hoac mat.
 setlocal
 echo [1] Bo khai bao giao dien rieng cua tai khoan nay...

@@ -121,13 +121,15 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
       QCsearch", bấm Lưu. Nút Start lập tức trở về của Windows.
 
   Thanh QCsearch bị hỏng, hoặc mất cả thanh lẫn taskbar
-    - Nhấn Ctrl+Shift+Esc, chọn File > Run new task, gõ:
+    - Nhấn Ctrl+Shift+Esc, chọn File > Run new task
+      (trong QCTaskManager: Tệp > Chạy tác vụ mới), gõ:
       "C:\Program Files\QCsearch\Tra ve Taskbar.cmd"
       (gõ cả dấu ngoặc kép) rồi bấm Enter.
 
   Màn hình đen sau khi đăng nhập (chỉ có thể xảy ra nếu đã cho QCsearch thay hẳn Explorer)
     - Nhấn Ctrl+Alt+Shift+E.
-    - Không được thì nhấn Ctrl+Shift+Esc, chọn File > Run new task, tích ô "Create this task with
+    - Không được thì nhấn Ctrl+Shift+Esc, chọn File > Run new task
+      (trong QCTaskManager: Tệp > Chạy tác vụ mới), tích ô "Create this task with
       administrative privileges", gõ:
       "C:\Program Files\QCsearch\Khoi-phuc-Explorer.cmd"
       rồi bấm Enter, xong thì đăng xuất và đăng nhập lại.

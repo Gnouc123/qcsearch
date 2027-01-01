@@ -353,7 +353,10 @@ pub fn uninstall() -> io::Result<Vec<String>> {
                 fs::remove_file(path)?;
             }
         }
-        fs::remove_dir(&data)?;
+        // File lạ trong đó không phải của QCsearch nên được để lại, và không cản việc gỡ phần còn lại.
+        if fs::remove_dir(&data).is_err() {
+            left.push(format!("Thư mục {} còn file khác nên được giữ lại.", data.display()));
+        }
     }
     let folder = program_folder()?;
     if folder.exists() {

@@ -1,10 +1,12 @@
 # Nhật ký thay đổi
 
-## Chưa phát hành
+## 2.2.0 (01/01/2027)
 
 - Tìm chữ trong file (`nd:`) nhanh hơn nhiều từ lần thứ hai: QCsearch nhớ chữ của tài liệu đã đọc, lần sau chỉ đọc lại file đã đổi. Kết quả giống hệt như trước. Phần đã nhớ nằm trong `%LOCALAPPDATA%\QCsearch`, tối đa 300 MB, không gửi đi đâu, không mã hóa.
 - Khi máy cắm điện và không ai dùng trong 1 phút, QCsearch đọc trước tài liệu trong Desktop, Documents, Downloads, Pictures.
 - Cài đặt có thêm "Nhớ sẵn chữ trong tài liệu", mặc định bật. Tắt thì phần đã nhớ bị xóa ngay; gỡ QCsearch cũng vậy.
+- Bảng ghim không đọc được lúc mở thì được cất sang `ghim-hong.txt` trước khi ghi bảng mới.
+- Gỡ QCsearch không dừng giữa chừng khi thư mục dữ liệu còn file lạ.
 
 ## 2.1.0 (01/01/2027)
 
