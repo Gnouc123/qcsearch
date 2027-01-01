@@ -32,6 +32,7 @@ const TRAY: &str = "TrayIcon";
 /// nên nay bỏ qua giá trị cũ để mặc định mới có hiệu lực.
 const INSIDE: &str = "SearchInsideAll";
 const PICTURES: &str = "ReadPictures";
+const DOCUMENTS: &str = "RememberDocuments";
 const WIN: &str = "WinKey";
 const WIN_S: &str = "WinS";
 const START_BUTTON: &str = "StartButton";
@@ -94,6 +95,8 @@ pub struct Choices {
     pub inside: bool,
     /// Nhận dạng chữ trong ảnh và PDF quét.
     pub pictures: bool,
+    /// Nhớ chữ của tài liệu đã đọc, và đọc trước lúc máy rảnh.
+    pub documents: bool,
     /// Phím Win bấm riêng mở menu Start của QCsearch.
     pub win: bool,
     /// Win+S mở QCsearch thay cho ô tìm kiếm của Windows.
@@ -121,6 +124,7 @@ impl Default for Choices {
             tray: false,
             inside: false,
             pictures: true,
+            documents: true,
             win: true,
             win_s: true,
             start_button: true,
@@ -141,6 +145,7 @@ pub fn load() -> Choices {
         tray: number(TRAY).map_or(or.tray, |n| n != 0),
         inside: number(INSIDE).map_or(or.inside, |n| n != 0),
         pictures: number(PICTURES).map_or(or.pictures, |n| n != 0),
+        documents: number(DOCUMENTS).map_or(or.documents, |n| n != 0),
         win: number(WIN).map_or(or.win, |n| n != 0),
         win_s: number(WIN_S).map_or(or.win_s, |n| n != 0),
         start_button: number(START_BUTTON).map_or(or.start_button, |n| n != 0),
@@ -156,6 +161,7 @@ pub fn save(c: &Choices) -> io::Result<()> {
     write_number(TRAY, u32::from(c.tray))?;
     write_number(INSIDE, u32::from(c.inside))?;
     write_number(PICTURES, u32::from(c.pictures))?;
+    write_number(DOCUMENTS, u32::from(c.documents))?;
     write_number(WIN, u32::from(c.win))?;
     write_number(WIN_S, u32::from(c.win_s))?;
     write_number(START_BUTTON, u32::from(c.start_button))?;

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::fs::File;
 use std::hash::BuildHasher;
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -22,6 +22,8 @@ use super::texts::{Stamp, open};
 pub const MAX_TEXT: usize = 4 << 20;
 /// Tổng dung lượng hai file.
 const MAX_TOTAL: u64 = 300 << 20;
+/// Viết lại kho khi phần bỏ đi chiếm hơn một phần chừng này.
+const WASTE: u64 = 5;
 /// Ghi ra đĩa mỗi khi có chừng này. Ghi từng mục thì Windows bắt luồng nền chờ vài mili giây mỗi lần.
 const BATCH: usize = 1 << 20;
 const HEADER: &[u8; 16] = b"QCsearch kho 1\r\n";
@@ -163,6 +165,8 @@ struct Inner {
     /// `None` khi chưa mở, hoặc không mở được.
     files: Option<Arc<Files>>,
     tried: bool,
+    /// Phần của file chữ bỏ dấu thuộc về các mục đã bị thay.
+    dead: u64,
     /// Cuối hai file, tính cả phần chưa ghi ra đĩa.
     text_end: u64,
     folded_end: u64,
@@ -188,6 +192,10 @@ impl Inner {
         if written.is_err() {
             *self = Self { tried: true, ..Self::default() };
         }
+    }
+
+    fn insert(&mut self, key: u64, place: Place) {
+        self.dead += self.places.insert(key, place).map_or(0, |old| u64::from(old.len));
     }
 }
 
@@ -234,7 +242,7 @@ impl Store {
                     break;
                 }
                 from.seek_relative(i64::from(head.folded_len))?;
-                inner.places.insert(self.hasher.hash_one(&bytes[FIXED..]), Place { at, len, stamp: head.stamp });
+                inner.insert(self.hasher.hash_one(&bytes[FIXED..]), Place { at, len, stamp: head.stamp });
                 inner.folded_end += u64::from(len);
                 inner.text_end = inner.text_end.max(head.text_at.saturating_add(head.text_len.into()).min(MAX_TOTAL));
             }
@@ -284,11 +292,77 @@ impl Store {
         self.opened().places.get(&self.hasher.hash_one(path)).is_some_and(|p| p.stamp == stamp)
     }
 
-    /// Quên hết, xóa hai file, và không nhớ gì nữa. Chữ của người dùng không được nằm lại sau khi gỡ.
+    /// Kết quả đọc và số chữ của một PDF đã nhớ.
+    pub fn letters(&self, path: &[u8], stamp: Stamp) -> Option<(End, u32)> {
+        // Chữ trong kho không bao giờ có ký tự này.
+        self.look(path, stamp, &Finder::new("\0"), &mut Vec::new()).map(|s| (s.end, s.letters))
+    }
+
+    /// Bỏ các mục mà `keep` từ chối, và các mục đã bị thay nếu chúng chiếm nhiều chỗ. `go` trả về `false` thì thôi,
+    /// kho giữ như cũ.
+    pub fn tidy(&self, keep: impl Fn(&[u8]) -> bool, mut go: impl FnMut() -> bool) -> io::Result<()> {
+        let mut inner = self.opened();
+        inner.flush();
+        let Some(files) = inner.files.clone() else { return Ok(()) };
+        let mut places: Vec<Place> = inner.places.values().copied().collect();
+        places.sort_unstable_by_key(|p| p.at);
+        let (all, mut entry) = (places.len(), Vec::new());
+        let mut kept = Vec::with_capacity(all);
+        for place in places {
+            if !go() {
+                return Ok(());
+            }
+            entry.resize(FIXED, 0);
+            read_at(&files.folded, &mut entry, place.at)?;
+            let path = path_len(&entry).min(MAX_PATH);
+            entry.resize(FIXED + path, 0);
+            read_at(&files.folded, &mut entry[FIXED..], place.at + FIXED as u64)?;
+            if Head::decode(&entry).is_some() && keep(&entry[FIXED..]) {
+                kept.push((place, FIXED + path));
+            }
+        }
+        if kept.len() == all && inner.dead <= inner.folded_end / WASTE {
+            return Ok(());
+        }
+        let new = self.temporary();
+        let written = copy(&files, &kept, &new, &mut go);
+        drop(files);
+        if !matches!(written, Ok(true)) {
+            new.iter().for_each(|p| _ = std::fs::remove_file(p));
+            return written.map(|_| ());
+        }
+        // File phải đóng thì mới thay được; lần dùng sau tự mở lại. Mất điện giữa hai lần đổi tên thì mã kiểm tra
+        // không khớp nữa, và các file được đọc lại.
+        *inner = Inner::default();
+        let [text, folded] = &new;
+        let done = patiently(|| std::fs::rename(text, &self.text));
+        let done = done.and_then(|()| patiently(|| std::fs::rename(folded, &self.folded)));
+        if done.is_err() {
+            new.iter().for_each(|p| _ = std::fs::remove_file(p));
+        }
+        done
+    }
+
+    fn temporary(&self) -> [PathBuf; 2] {
+        [self.text.with_extension("dat.tmp"), self.text.with_extension("idx.tmp")]
+    }
+
+    /// Nhớ trở lại sau [`Self::forget`].
+    pub fn resume(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.files.is_none() {
+            inner.tried = false;
+        }
+    }
+
+    /// Quên hết, xóa mọi file, và không nhớ gì nữa cho đến khi gọi [`Self::resume`].
     pub fn forget(&self) -> io::Result<()> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         *inner = Inner { tried: true, ..Inner::default() };
-        remove(&self.text).and(remove(&self.folded))
+        self.temporary().iter().for_each(|p| _ = std::fs::remove_file(p));
+        // File này không xóa được thì file kia vẫn phải xóa.
+        let done = remove(&self.text);
+        done.and(remove(&self.folded))
     }
 
     /// Chữ quá dài hoặc kho đã đầy thì không nhớ.
@@ -323,7 +397,7 @@ impl Store {
         inner.folded_tail.extend(entry);
         inner.text_end += text_len;
         inner.folded_end += len;
-        inner.places.insert(self.hasher.hash_one(path), Place { at, len: len as u32, stamp });
+        inner.insert(self.hasher.hash_one(path), Place { at, len: len as u32, stamp });
         if inner.text_tail.len() + inner.folded_tail.len() >= BATCH {
             inner.flush();
         }
@@ -350,16 +424,49 @@ fn unhurried<T>(f: impl FnOnce() -> T) -> T {
 }
 
 fn remove(path: &Path) -> io::Result<()> {
-    let mut tries = 5;
-    loop {
-        match std::fs::remove_file(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            // Lượt tìm vừa bị hủy có thể còn đang đọc dở một mục.
-            Err(_) if tries > 0 => std::thread::sleep(Duration::from_millis(20)),
-            done => return done,
+    patiently(|| match std::fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    })
+}
+
+/// Thử lại vài lần, vì lượt tìm đang chạy có thể còn đang đọc dở một mục.
+fn patiently(mut f: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for _ in 0..5 {
+        if f().is_ok() {
+            return Ok(());
         }
-        tries -= 1;
+        std::thread::sleep(Duration::from_millis(20));
     }
+    f()
+}
+
+/// Chép các mục, kèm độ dài phần đầu của chúng, sang hai file mới. `false` nếu `go` bảo thôi.
+fn copy(files: &Files, kept: &[(Place, usize)], to: &[PathBuf; 2], go: &mut dyn FnMut() -> bool) -> io::Result<bool> {
+    let [mut text, mut folded] = [BufWriter::new(File::create(&to[0])?), BufWriter::new(File::create(&to[1])?)];
+    folded.write_all(HEADER)?;
+    let (mut entry, mut bytes, mut text_at) = (Vec::new(), Vec::new(), 0);
+    for (place, head_len) in kept {
+        if !go() {
+            return Ok(false);
+        }
+        entry.resize(place.len as usize, 0);
+        read_at(&files.folded, &mut entry, place.at)?;
+        let (head, rest) = entry.split_at(*head_len);
+        let Some(old) = Head::decode(head) else { continue };
+        bytes.resize(old.text_len as usize, 0);
+        // Mục đã hỏng thì bỏ luôn.
+        if read_at(&files.text, &mut bytes, old.text_at).is_err() || checksum(&bytes) != old.text_sum {
+            continue;
+        }
+        text.write_all(&bytes)?;
+        folded.write_all(&Head { text_at, ..old }.encode(&head[FIXED..]))?;
+        folded.write_all(rest)?;
+        text_at += bytes.len() as u64;
+    }
+    text.flush()?;
+    folded.flush()?;
+    Ok(true)
 }
 
 /// Phần đầu và đường dẫn của mục kế tiếp, để trong `bytes`. `None` nếu hết hoặc hỏng.

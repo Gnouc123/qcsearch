@@ -67,7 +67,14 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
   size:>100mb          theo dung lượng
   ngay:homnay          cũng có homqua, 7ngay, >=01/12/2026
   path:D:\Kho          chỉ tìm trong thư mục này
-  nd:số lô 42          tìm chữ bên trong file (chậm hơn tìm tên)
+  nd:số lô 42          tìm chữ bên trong file (lần đầu chậm hơn tìm tên)
+
+  Nhớ sẵn chữ trong tài liệu:
+  - QCsearch nhớ chữ của file Word, Excel, PowerPoint, PDF và file chữ đã đọc, nên lần sau tìm rất nhanh.
+    File nào đổi thì được đọc lại. Khi máy cắm điện và không ai dùng trong 1 phút, nó đọc trước các tài liệu
+    trong Desktop, Documents, Downloads, Pictures.
+  - Phần đã nhớ nằm trong %LOCALAPPDATA%\QCsearch, tối đa 300 MB, không gửi đi đâu, không mã hóa: ai dùng
+    được tài khoản Windows của bạn thì đọc được. Tắt trong "Cài đặt..." hoặc gỡ QCsearch thì nó bị xóa.
 
   Tìm chữ trong ảnh và PDF quét:
   - Làm như tìm chữ bên trong file, ở mục Tất cả hoặc Trong file. Tìm trong Desktop, Documents,

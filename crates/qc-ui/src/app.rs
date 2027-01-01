@@ -184,7 +184,6 @@ pub struct Options {
 struct Reading {
     texts: Arc<Texts>,
     program: PathBuf,
-    background: Background,
 }
 
 struct Icons {
@@ -252,6 +251,7 @@ struct App {
     pdfs: Arc<Pdfs>,
     store: Option<Arc<Store>>,
     reading: Option<Reading>,
+    background: Background,
     act: Act,
     /// Hủy cùng `App` khi thoát, lúc đó chờ ghi xong.
     saver: Option<Saver>,
@@ -303,19 +303,9 @@ pub fn run(options: Options) -> io::Result<()> {
     let pdfs = Arc::new(Pdfs::new(options.pdf_reader));
     let reading = options.pictures.map(|(file, program)| {
         let texts = Arc::new(Texts::new(file));
-        let background = Background::new(
-            options.pipe.clone(),
-            options.folders.clone(),
-            program.clone(),
-            Arc::clone(&pdfs),
-            Arc::clone(&texts),
-            is_idle,
-        );
-        Reading { texts, program, background }
+        Reading { texts, program }
     });
-    if let Some(r) = reading.as_ref().filter(|_| options.choices.pictures) {
-        r.background.start();
-    }
+    let background = Background::new(options.pipe.clone(), options.folders.clone(), Arc::clone(&pdfs), is_idle);
     let mut view = View::new(utc_offset(), options.folders);
     use_choices(&mut view, &options.choices);
     if let Some(path) = &options.history {
@@ -366,6 +356,7 @@ pub fn run(options: Options) -> io::Result<()> {
         pdfs,
         store: options.documents.map(|f| Arc::new(Store::new(f))),
         reading,
+        background,
         act: options.act,
         saver: options.history.map(Saver::new),
         pin_saver,
@@ -393,6 +384,7 @@ pub fn run(options: Options) -> io::Result<()> {
     });
     // SAFETY: `app` sống đến cuối hàm; con trỏ được xóa khi cửa sổ bị hủy, trước lúc đó.
     unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, (&raw const *app) as isize) };
+    app.read_ahead();
     app.start(options.show);
 
     let mut m = MSG::default();
@@ -1029,13 +1021,23 @@ impl App {
         self.update();
     }
 
+    /// Bắt đầu lại việc đọc trước lúc máy rảnh, theo các lựa chọn hiện tại.
+    fn read_ahead(&self) {
+        let choices = self.choices.get();
+        let reading = self.reading.as_ref().filter(|_| choices.pictures);
+        let store = self.store.as_ref().filter(|_| choices.documents);
+        reading.iter().for_each(|r| r.texts.resume());
+        store.iter().for_each(|s| s.resume());
+        self.background.start(reading.map(|r| (Arc::clone(&r.texts), r.program.clone())), store.cloned());
+    }
+
     /// Bắt đầu đọc file ở luồng nền, nếu danh sách đã đủ.
     fn read_files(&self) {
         let Some(job) = self.view.borrow_mut().take_job() else { return };
         let (ticket, mail, pdfs) = (self.scans.begin(), Arc::clone(&self.mail), Arc::clone(&self.pdfs));
         let reading = self.reading.as_ref().filter(|_| self.choices.get().pictures);
         let reading = reading.map(|r| (Arc::clone(&r.texts), r.program.clone()));
-        let store = self.store.clone();
+        let store = self.store.clone().filter(|_| self.choices.get().documents);
         std::thread::spawn(move || {
             let mut extras = Extras { store: store.as_deref(), ..Extras::default() };
             if let Some((texts, program)) = &reading {
@@ -1694,11 +1696,12 @@ impl App {
             MENU_UNINSTALL => match setup::uninstall() {
                 Ok(true) => {
                     // File đang mở nên bước gỡ ở trên chưa xóa được nó.
+                    self.scans.begin();
+                    self.background.stop();
                     if let Some(r) = &self.reading {
-                        r.background.forget();
+                        _ = r.texts.forget();
                     }
                     if let Some(s) = &self.store {
-                        self.scans.begin();
                         _ = s.forget();
                     }
                     settings::remove_empty_folder();
@@ -1764,6 +1767,8 @@ impl App {
                 }
                 if let Some(scope) = scope {
                     self.send(Some(Request { id: 0, body: Ask::Scope(Some(scope)) }));
+                    // Lượt mới sẽ bỏ chữ của các thư mục vừa bị loại trừ.
+                    self.read_ahead();
                 }
             }
         }
@@ -1788,14 +1793,19 @@ impl App {
         {
             problem = Err(format!("Không bắt được nút Start: {e}"));
         }
-        if let Some(r) = self.reading.as_ref().filter(|_| new.pictures != old.pictures) {
-            if new.pictures {
-                r.background.start();
-            } else {
-                self.scans.begin();
-                // Tắt nghĩa là không muốn giữ chữ của các ảnh nữa.
-                r.background.forget();
+        if (new.pictures, new.documents) != (old.pictures, old.documents) {
+            self.scans.begin();
+            self.background.stop();
+            // Tắt nghĩa là không muốn giữ chữ đã đọc nữa. Không xóa được thì lần sau bật lại vẫn dùng tiếp.
+            if let Some(r) = self.reading.as_ref().filter(|_| !new.pictures) {
+                _ = r.texts.forget();
             }
+            if let Some(s) = self.store.as_ref().filter(|_| !new.documents)
+                && let Err(e) = s.forget()
+            {
+                problem = Err(format!("Chưa xóa được chữ đã nhớ: {e}"));
+            }
+            self.read_ahead();
         }
         use_choices(&mut self.view.borrow_mut(), &new);
         self.set_tray(new.tray);
@@ -1887,9 +1897,7 @@ impl App {
                 Keys::unregister(self.window);
                 drop(self.start_button.take());
                 self.scans.begin();
-                if let Some(r) = &self.reading {
-                    r.background.stop();
-                }
+                self.background.stop();
                 self.dialog.close();
                 // SAFETY: sau bước này không tin nhắn nào còn dùng `self`.
                 unsafe {
