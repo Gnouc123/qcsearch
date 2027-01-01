@@ -115,6 +115,13 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
       "C:\Program Files\QCsearch\Tra ve Taskbar.cmd"
       (gõ cả dấu ngoặc kép) rồi bấm Enter.
 
+  Màn hình đen sau khi đăng nhập (chỉ có thể xảy ra nếu đã cho QCsearch thay hẳn Explorer)
+    - Nhấn Ctrl+Alt+Shift+E.
+    - Không được thì nhấn Ctrl+Shift+Esc, chọn File > Run new task, tích ô "Create this task with
+      administrative privileges", gõ:
+      "C:\Program Files\QCsearch\Khoi-phuc-Explorer.cmd"
+      rồi bấm Enter, xong thì đăng xuất và đăng nhập lại.
+
   Có dòng "Khởi động dịch vụ tìm file"
     - Chọn dòng đó, bấm Enter, rồi bấm Yes. Trong lúc chờ, máy tính và mở ứng dụng vẫn dùng được.
 

@@ -214,6 +214,9 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Thư viện `windows`** (đã có trong `qc-ocr`) thêm vào `qc-bar`, chỉ cho âm lượng, trạng thái Internet và mã nhận dạng ứng dụng: các phần này chỉ có giao diện COM, `windows-sys` không có. `windows-core` là phần của nó, macro `implement` gọi thẳng tên. Phần còn lại vẫn dùng `windows-sys`.
 - **Chọn loa mặc định** dùng `IPolicyConfig`, giao diện Microsoft không ghi tài liệu nhưng giữ nguyên từ Windows 7. Hỏng thì chỉ mất việc đổi loa từ thanh.
 - **Menu tối** dùng hai hàm không có tài liệu của `uxtheme.dll` (số 135, 136), chỉ trong tiến trình của thanh, chỉ từ bản dựng 18362. Không có thì menu sáng.
+- **Mật khẩu Wi-Fi** chỉ đưa cho Windows (`WlanSetProfile`, cho riêng tài khoản này), không lưu, không ghi nhật ký; vùng nhớ của bản khai được xóa ngay. Nối không được trong 20 giây thì xóa mạng vừa lưu, nếu không Windows sẽ thử mãi với mật khẩu sai.
+- **Mạng công ty (802.1X) và WEP** không tự nối: cần hộp đăng nhập riêng của Windows hoặc không an toàn.
+- **Gỡ QCsearch** thì bỏ luôn khai báo `Shell` trỏ tới `qcshell.exe`; để sót là lần đăng nhập sau chỉ thấy màn hình đen. Giao diện do chương trình khác khai thì để yên.
 - **`qc-look`** tách phần vẽ từ `qc-ui` để hai bên dùng chung màu và hình; không đổi cách vẽ của cửa sổ tìm.
 
 ## Đường hỏi cho QCfile

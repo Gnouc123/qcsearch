@@ -47,7 +47,9 @@ const OLD_DICTIONARY: &str = "tu-dien.qcd";
 /// Chương trình nhận dạng chữ trong ảnh. Thiếu nó thì chỉ mất phần tìm trong ảnh.
 pub const PICTURES: &str = "qcsearch-ocr.exe";
 /// Thanh tác vụ, người canh nó, và file trả taskbar Windows khi cả hai đã hỏng.
-const BAR: [&str; 3] = ["qcbar.exe", "qcshell.exe", "Tra ve Taskbar.cmd"];
+const BAR: [&str; 4] = ["qcbar.exe", "qcshell.exe", "Tra ve Taskbar.cmd", "Khoi-phuc-Explorer.cmd"];
+/// File người dùng hoặc `Khoi-phuc-Explorer.cmd` tạo để buộc dùng lại Explorer.
+const RESCUE: &str = "ve-explorer.txt";
 /// Đuôi của file cũ đang chạy, đã được dời đi để chờ xóa.
 const PARKED: &str = "cu";
 
@@ -346,8 +348,8 @@ pub fn uninstall() -> io::Result<Vec<String>> {
     } else if data.exists() {
         for entry in fs::read_dir(&data)? {
             let path = entry?.path();
-            // Chỉ xóa đúng loại file mà dịch vụ tạo ra.
-            if path.extension().is_some_and(|e| e == "qcsnap" || e == "qccfg" || e == "tmp") {
+            // Chỉ xóa đúng loại file mà dịch vụ tạo ra, và dấu cứu máy.
+            if path.ends_with(RESCUE) || path.extension().is_some_and(|e| e == "qcsnap" || e == "qccfg" || e == "tmp") {
                 fs::remove_file(path)?;
             }
         }

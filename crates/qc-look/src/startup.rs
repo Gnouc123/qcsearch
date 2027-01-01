@@ -44,3 +44,26 @@ pub fn set(name: &str, command: Option<&str>) -> io::Result<()> {
     };
     if code == ERROR_SUCCESS { Ok(()) } else { Err(io::Error::from_raw_os_error(code as i32)) }
 }
+
+const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
+
+/// Người canh đang được khai là giao diện của riêng tài khoản này, thay cho Explorer.
+pub fn is_account_shell() -> bool {
+    let (mut text, mut len) = ([0u16; 1024], 2048);
+    // SAFETY: các tên kết thúc bằng 0; độ dài tính bằng byte, khớp với bộ đệm.
+    let code = unsafe {
+        let (key, name) = (wide(WINLOGON), wide("Shell"));
+        let (key, name, data) = (key.as_ptr(), name.as_ptr(), text.as_mut_ptr().cast());
+        RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, null_mut(), data, &mut len)
+    };
+    code == ERROR_SUCCESS && String::from_utf16_lossy(&text).to_lowercase().contains("qcshell.exe")
+}
+
+/// Bỏ thiết lập "không dùng Explorer" của riêng tài khoản này. Giao diện do chương trình khác khai thì để yên.
+/// Explorer chỉ dựng taskbar khi nó là giao diện được khai, nên phải gọi hàm này trước khi mở nó.
+pub fn forget_shell() {
+    if is_account_shell() {
+        // SAFETY: các tên kết thúc bằng 0.
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(WINLOGON).as_ptr(), wide("Shell").as_ptr()) };
+    }
+}

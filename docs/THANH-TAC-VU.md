@@ -1,15 +1,17 @@
 # Thanh tác vụ QCsearch
 
-Thay taskbar Windows bằng `qcbar.exe`. Các giai đoạn: 0 kê máy, 1 nút cửa sổ và đồng hồ, 2 biểu tượng ứng dụng, 3 loa mạng pin lịch, 4 ẩn taskbar Windows. Từ giai đoạn 5 (bỏ Explorer) chỉ làm sau khi đã dùng thật giai đoạn 4 ít nhất hai tuần.
+Thay taskbar Windows bằng `qcbar.exe`. Các giai đoạn: 0 kê máy, 1 nút cửa sổ và đồng hồ, 2 biểu tượng ứng dụng, 3 loa mạng pin lịch, 4 ẩn taskbar Windows. 5 viết phần Explorer đang lo, 6 thử trong máy ảo (`docs/THU-MAY-AO.md`), 7 máy thật ngừng chạy Explorer, 8 bỏ file. Giai đoạn 7 và 8 chỉ làm khi chủ máy đồng ý riêng từng giai đoạn.
 
 ## Các phần
 
 | Phần | Việc |
 |---|---|
 | `qc-look` | Hình khối, màu, chữ, hỏi cửa sổ; dùng chung với cửa sổ tìm |
-| `qc-bar` | Thanh. `--thay`: thay taskbar. `--dong`: đóng. `--tra-taskbar`: trả taskbar. Không tham số: chạy thử, nằm đè lên taskbar |
-| `qc-shell` | `--canh-thanh`: mở thanh, mở lại khi hỏng, trả taskbar khi hỏng 3 lần trong 60 giây |
+| `qc-bar` | Thanh. `--thay`: thay taskbar. `--dong`: đóng. `--tra-taskbar`: trả taskbar. Không tham số: chạy thử, nằm đè lên taskbar. `--mot-minh`: chạy thử với cả bảng Wi-Fi, phím âm lượng, cảnh báo pin |
+| `qc-shell` | `--canh-thanh`: mở thanh, mở lại khi hỏng, trả taskbar khi hỏng 3 lần trong 60 giây. Không tham số: làm giao diện thay Explorer; đang có Explorer thì không làm gì |
 | `scripts/Tra ve Taskbar.cmd` | Trả taskbar khi cả hai đã hỏng |
+| `scripts/Khoi-phuc-Explorer.cmd` | Dùng lại Explorer khi QCsearch làm giao diện mà hỏng |
+| `scripts/may-ao` | Tạo máy ảo, đổi giao diện, ghi ai mở Explorer, đo đăng nhập |
 | `scripts/ke-may.ps1` | Kê máy, chỉ đọc |
 | `scripts/thu-thanh.ps1` | Thử trên máy thật, xong thì trả như cũ |
 
@@ -21,6 +23,28 @@ Phần không gọi Windows (lọc cửa sổ, nhóm nút, chia chỗ, lịch, �
 - **Biểu tượng ứng dụng:** ứng dụng gửi biểu tượng tới cửa sổ tên `Shell_TrayWnd`. Thanh có một cửa sổ cùng tên đứng trên, nhận tin, ghi lại, rồi chuyển nguyên cho Explorer, nên taskbar Windows vẫn đủ biểu tượng khi được trả lại.
 - **Chỗ trên màn hình:** thanh đăng ký làm AppBar ở cạnh dưới, cao bằng taskbar đang dùng. Cửa sổ toàn màn hình thì thanh lùi xuống dưới.
 - **Dữ liệu:** `%LOCALAPPDATA%\QCsearch\thanh`: `bieu-tuong.txt` (chỗ các biểu tượng), `taskbar-cu.txt` (trạng thái taskbar, chỉ có khi đang thay), `nhat-ky.txt` (không ghi tên cửa sổ hay tên mạng).
+
+## Giai đoạn 5: khi không có Explorer
+
+Các phần này ngủ khi Explorer đang chạy. Đã viết, **chưa chạy trên Windows không có Explorer**; chỉ xem được một phần trong Wine.
+
+| Việc | Ở đâu | Đã xem |
+|---|---|---|
+| Phím Win+E, R, D, M, X, I, 1 đến 9, mũi tên; Ctrl+Esc; phím cứu Ctrl+Alt+Shift+E | `qc-shell/shell.rs` | Chưa |
+| Dính mép khi kéo và bằng phím | `qc-shell/snap.rs` | Phần tính toán có bài thử |
+| Ứng dụng tự chạy, mỗi lần đăng nhập một lần | `qc-shell/startup.rs`, `run_apps.rs` | Phần chọn có bài thử |
+| Phím âm lượng, cảnh báo pin 10% và 5% | `qc-bar/app.rs`, `battery.rs` | Mức báo pin có bài thử |
+| Lời báo của ứng dụng | `qc-bar/note.rs` | Wine: hiện, xuống dòng, bấm thì ứng dụng nhận được |
+| Bảng Wi-Fi | `qc-bar/wifi.rs`, `panel.rs` | Wine: bảng trống; chưa thấy mạng thật |
+| Cài, gỡ, mở thư mục | `qc-ui/setup.rs`, `open.rs` | Chưa |
+
+Chỗ mã còn gọi `explorer.exe`: `rescue.rs` (trả Explorer) và `setup.rs` (mở bản vừa cài bằng quyền thường, chỉ khi Explorer đang là giao diện).
+
+Mất khi không có Explorer, chưa có cách thay:
+
+- **Thông báo kiểu mới của Windows** (góc phải, Trung tâm thông báo). Đọc chúng cần ứng dụng có gói cài của Store và được cấp quyền, QCsearch không có.
+- **"Cập nhật rồi tắt máy"**: chưa tìm được cách có tài liệu. Vào Cài đặt > Windows Update.
+- **Chọn sẵn file khi mở thư mục**: chờ QCfile nhận việc này.
 
 ## Giai đoạn 0: kết quả kê máy (01/01/2027, chỉ đọc)
 

@@ -5,13 +5,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
-use qc_service::security::{Sid, wide};
+use qc_service::security::{Sid, is_elevated, wide};
 use qc_service::setup::{program_folder, run_elevated, windows_folder};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HWND};
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, IDYES, MB_ICONERROR, MB_ICONINFORMATION,
-    MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_STYLE, MessageBoxW, PostMessageW, RegisterWindowMessageW,
+    AllowSetForegroundWindow, FindWindowW, GetShellWindow, GetWindowThreadProcessId, IDYES, MB_ICONERROR,
+    MB_ICONINFORMATION, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_STYLE, MessageBoxW, PostMessageW,
+    RegisterWindowMessageW,
 };
 
 use crate::app::{QUIT, SHOW};
@@ -96,8 +97,18 @@ fn same_content(a: &Path, b: &Path) -> bool {
     matches!((std::fs::read(a), std::fs::read(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Mở bản đã cài qua Explorer, để nó không thừa hưởng quyền admin nếu bản này đang có.
+/// Mở bản đã cài, không để nó thừa hưởng quyền admin nếu bản này đang có.
 fn launch_installed() -> io::Result<()> {
+    if !is_elevated()? {
+        std::process::Command::new(installed_program()?).current_dir(program_folder()?).spawn()?;
+        return Ok(());
+    }
+    // SAFETY: không nhận con trỏ.
+    if unsafe { GetShellWindow() }.is_null() {
+        dialog("Đã cài xong. QCsearch sẽ tự mở sau khi bạn đăng xuất rồi đăng nhập lại.", MB_ICONINFORMATION);
+        return Ok(());
+    }
+    // Giữ explorer.exe ở đây: nó chạy bằng quyền thường nên là cách đơn giản để bỏ quyền admin.
     std::process::Command::new(windows_folder()?.join("explorer.exe")).arg(installed_program()?).spawn()?;
     Ok(())
 }
@@ -148,6 +159,8 @@ pub fn uninstall() -> io::Result<bool> {
     }
     // Trả taskbar Windows trước, khi chương trình trả nó vẫn còn.
     bar::close_in(&program_folder()?)?;
+    // Còn khai người canh làm giao diện mà file đã bị gỡ thì lần đăng nhập sau chỉ thấy màn hình đen.
+    qc_look::startup::forget_shell();
     match run_elevated(&program_folder()?.join(SERVICE_PROGRAM), "--uninstall").and_then(run) {
         Err(e) if is_code(&e, ERROR_CANCELLED) => return Ok(false),
         other => other?,

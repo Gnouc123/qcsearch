@@ -6,6 +6,7 @@
 - Trên thanh: nút Start (mở menu Start của QCsearch; chuột phải có Đăng xuất), nút cho từng ứng dụng đang mở, biểu tượng của các ứng dụng chạy ngầm và ngăn ẩn bớt chúng, loa, mạng, pin, đồng hồ và lịch.
 - Trả taskbar Windows: nút trong Cài đặt, chuột phải vào chỗ trống trên thanh, hoặc bấm đúp `Tra ve Taskbar.cmd` trong thư mục cài khi thanh bị hỏng. Gỡ QCsearch thì taskbar tự về như cũ.
 - Thanh hỏng thì tự mở lại; hỏng 3 lần trong một phút thì trả taskbar Windows.
+- Phần để sau này chạy không cần Explorer (phím Windows, dính mép, ứng dụng tự chạy, bảng Wi-Fi, lời báo, cảnh báo pin) đã có trong mã nhưng chưa bật và chưa thử trên Windows thật.
 - Chưa có: ghim ứng dụng lên thanh, xem trước cửa sổ, danh sách thông báo.
 
 ## 1.8.0 (30/12/2026)
