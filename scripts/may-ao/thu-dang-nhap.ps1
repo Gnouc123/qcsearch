@@ -21,8 +21,10 @@ for ($i = 1; $i -le $Times; $i++) {
     } until (($r -and $r.Boot -ne $boot -and $r.Bar) -or (Get-Date) -gt $end)
     $ok = [bool]($r -and $r.Boot -ne $boot -and $r.Bar)
     if ($r) { $boot = $r.Boot }
-    $row = [pscustomobject]@{ Lan = $i; Dat = $ok; Giay = if ($ok -and $r.Logon) { [math]::Round(($r.Bar - $r.Logon).TotalSeconds, 1) }
-        QCsearch = [bool]($r -and $r.Search); Explorer = if ($r) { $r.Explorer } }
+    $seconds = $null; $left = $null
+    if ($ok -and $r.Logon) { $seconds = [math]::Round(($r.Bar - $r.Logon).TotalSeconds, 1) }
+    if ($r) { $left = $r.Explorer }
+    $row = [pscustomobject]@{ Lan = $i; Dat = $ok; Giay = $seconds; QCsearch = [bool]($r -and $r.Search); Explorer = $left }
     $row | Export-Csv $Out -Append -NoTypeInformation -Encoding utf8
     $row
     # Màn hình đen mà thanh vẫn chạy thì cách đo này không biết: nhìn máy ảo ở mỗi lần.
