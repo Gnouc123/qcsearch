@@ -181,17 +181,20 @@ impl Inner {
     /// Ghi phần còn chờ. Không ghi được thì thôi nhớ cho đến lần chạy sau.
     fn flush(&mut self) {
         let Some(files) = &self.files else { return };
-        let (text, folded) = (std::mem::take(&mut self.text_tail), std::mem::take(&mut self.folded_tail));
+        let (text, folded) = (&self.text_tail, &self.folded_tail);
         if folded.is_empty() {
             return;
         }
         let (text_at, at) = (self.text_end - text.len() as u64, self.folded_end - folded.len() as u64);
         // Chữ gốc trước, để mục nào đã ghi xong thì chữ của nó cũng đã có.
         let written =
-            unhurried(|| write_at(&files.text, &text, text_at).and_then(|()| write_at(&files.folded, &folded, at)));
+            unhurried(|| write_at(&files.text, text, text_at).and_then(|()| write_at(&files.folded, folded, at)));
         if written.is_err() {
             *self = Self { tried: true, ..Self::default() };
         }
+        // Giữ lại vùng nhớ cho lần sau, để lần tìm đầu đỡ phải xin mới mỗi 1 MB.
+        self.text_tail.clear();
+        self.folded_tail.clear();
     }
 
     fn insert(&mut self, key: u64, place: Place) {
@@ -386,15 +389,15 @@ impl Store {
             folded_len: folded.len() as u32,
             folded_sum,
         };
-        let mut entry = head.encode(path);
-        entry.extend(folded);
-        let (text_len, len) = (text.len() as u64, entry.len() as u64);
+        let start = head.encode(path);
+        let (text_len, len) = (text.len() as u64, (start.len() + folded.len()) as u64);
         if inner.text_end + text_len + inner.folded_end + len > MAX_TOTAL {
             return;
         }
         let at = inner.folded_end;
         inner.text_tail.extend(text);
-        inner.folded_tail.extend(entry);
+        inner.folded_tail.extend(start);
+        inner.folded_tail.extend(folded);
         inner.text_end += text_len;
         inner.folded_end += len;
         inner.insert(self.hasher.hash_one(path), Place { at, len: len as u32, stamp });
@@ -405,7 +408,9 @@ impl Store {
 
     /// Ghi ngay phần còn chờ ra đĩa và trả lại bộ nhớ.
     pub fn flush(&self) {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).flush();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.flush();
+        (inner.text_tail, inner.folded_tail) = Default::default();
     }
 }
 
