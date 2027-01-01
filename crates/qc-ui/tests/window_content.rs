@@ -52,8 +52,6 @@ fn words_inside_files_are_found_from_the_keyboard() {
         show: false,
         folders: vec![folder.to_str().unwrap().into()],
         apps: Vec::new,
-        dictionary: None,
-        suggest: |_, _| Vec::new(),
         history: None,
         pictures: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),

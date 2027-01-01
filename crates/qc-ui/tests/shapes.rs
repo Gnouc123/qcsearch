@@ -1,6 +1,6 @@
 //! Góc bo và các ô tô màu.
 
-use qc_ui::shapes::{Area, Picture, mix};
+use qc_ui::shapes::{Area, Mark, Picture, mix};
 
 const WHITE: u32 = 0xFF_FFFF;
 
@@ -30,4 +30,24 @@ fn covering_stays_inside_the_picture() {
     let mut p = Picture::new(20, 20, 0);
     p.cover(Area { left: 0, top: 0, right: 20, bottom: 20 }, 8, WHITE, 255);
     assert_eq!((p.pixels[0], p.pixels[10], p.pixels[200]), (0, WHITE, WHITE));
+}
+
+/// Mỗi ký hiệu nằm trọn trong ô của nó, có nét và có chỗ trống; nút nguồn đối xứng hai bên.
+#[test]
+fn marks_are_drawn_inside_their_square() {
+    let all = Area { left: 0, top: 0, right: 60, bottom: 60 };
+    for (mark, side) in [Mark::Moon, Mark::Turn, Mark::Power].into_iter().flat_map(|m| [(m, 18), (m, 36), (m, 54)]) {
+        let mut p = Picture::new(60, 60, 0);
+        p.mark(mark, all, side, 1.9, WHITE);
+        let at = |x: i32, y: i32| p.pixels[(y * 60 + x) as usize];
+        let edge = (60 - side) / 2;
+        let mut full = 0;
+        for (x, y) in (0..60).flat_map(|y| (0..60).map(move |x| (x, y))) {
+            let inside = [x, y].iter().all(|n| (edge..60 - edge).contains(n));
+            assert!(inside || at(x, y) == 0, "{mark:?} {side}: tràn ra {x},{y}");
+            full += i32::from(at(x, y) == WHITE);
+            assert!(mark != Mark::Power || near(at(x, y), at(59 - x, y), 1), "{side}: lệch ở {x},{y}");
+        }
+        assert!((side * side / 20..side * side / 2).contains(&full), "{mark:?} {side}: {full} điểm");
+    }
 }

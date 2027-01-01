@@ -26,6 +26,70 @@ pub struct Area {
     pub bottom: i32,
 }
 
+/// Ký hiệu của các nút nguồn, tự vẽ nên máy nào cũng như nhau.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    Moon,
+    /// Mũi tên vòng.
+    Turn,
+    /// Vòng hở và vạch đứng.
+    Power,
+}
+
+impl Mark {
+    /// Khoảng cách đến mép nét vẽ dày `pen`, trong ô 20 x 20 có gốc ở giữa.
+    fn distance(self, x: f32, y: f32, pen: f32) -> f32 {
+        /// Bán kính vòng của mũi tên và nút nguồn.
+        const RING: f32 = 6.6;
+        /// Hai đầu hở của mũi tên vòng, tính bằng độ từ 12 giờ; bề dài và nửa bề ngang đầu mũi tên.
+        const HEAD: f32 = 18.0;
+        const TAIL: f32 = 82.0;
+        const LONG: f32 = 4.8;
+        const WIDE: f32 = 3.4;
+        let ring = (x.hypot(y) - RING).abs();
+        let stroke = |d: f32| d - pen / 2.0;
+        match self {
+            Self::Moon => {
+                // Hình tròn bị một hình tròn khác khoét góc trên bên phải.
+                let (whole, bite) = ((x + 0.4).hypot(y - 0.4) - 7.4, (x - 3.6).hypot(y + 3.6) - 6.2);
+                stroke((whole.max(-bite) + pen / 2.0).abs())
+            }
+            Self::Turn => {
+                // Vòng hở từ gần 1 giờ đến gần 3 giờ; đầu mũi tên đặc nối vào đầu trên, chỉ theo chiều kim đồng hồ.
+                let hour = x.atan2(-y).to_degrees().rem_euclid(360.0);
+                let at = |degrees: f32| {
+                    let (sin, cos) = degrees.to_radians().sin_cos();
+                    (RING * sin, -RING * cos)
+                };
+                let (from, to) = (at(TAIL), at(HEAD));
+                let open = (HEAD..TAIL).contains(&hour);
+                let arc = if open { (x - from.0).hypot(y - from.1).min((x - to.0).hypot(y - to.1)) } else { ring };
+                // `along` theo hướng mũi tên, `across` ngang ra hai bên.
+                let (sin, cos) = HEAD.to_radians().sin_cos();
+                let (dx, dy) = (x - to.0, y - to.1);
+                let (along, across) = (dx * cos + dy * sin, (dy * cos - dx * sin).abs());
+                let slope = LONG.hypot(WIDE);
+                let head = (-along).max((along * WIDE + (across - WIDE) * LONG) / slope);
+                stroke(arc).min(head)
+            }
+            Self::Power => {
+                let hour = x.atan2(-y).to_degrees().abs();
+                // Hai đầu hở cách vạch đứng 40 độ mỗi bên.
+                let (side, up) = (RING * 0.643, RING * 0.766);
+                let arc = if hour < 40.0 { (x.abs() - side).hypot(y + up) } else { ring };
+                stroke(arc.min(segment(x, y, (0.0, -7.6), (0.0, -0.8))))
+            }
+        }
+    }
+}
+
+/// Khoảng cách từ điểm đến đoạn thẳng `a`, `b`.
+fn segment(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+    (x - a.0 - t * dx).hypot(y - a.1 - t * dy)
+}
+
 impl Picture {
     pub fn new(width: usize, height: usize, color: u32) -> Self {
         Self { width, height, pixels: vec![color; width * height] }
@@ -58,6 +122,23 @@ impl Picture {
                 let part = if full { 255 } else { covered(distance(area, radius, x, y)) };
                 let p = &mut self.pixels[(y * w + x) as usize];
                 *p = mix(*p, color, alpha * part / 255);
+            }
+        }
+    }
+}
+
+impl Picture {
+    /// Vẽ ký hiệu vào giữa `area`, trong ô vuông cạnh `side` điểm ảnh. `pen` tính theo ô 20 x 20.
+    pub fn mark(&mut self, mark: Mark, area: Area, side: i32, pen: f32, color: u32) {
+        let unit = side as f32 / 20.0;
+        let middle = |from: i32, to: i32| (from + to) as f32 / 2.0;
+        let (cx, cy) = (middle(area.left, area.right), middle(area.top, area.bottom));
+        for y in area.top.max(0)..area.bottom.min(self.height as i32) {
+            for x in area.left.max(0)..area.right.min(self.width as i32) {
+                let at = |n: i32, c: f32| (n as f32 + 0.5 - c) / unit;
+                let part = covered(mark.distance(at(x, cx), at(y, cy), pen) * unit);
+                let p = &mut self.pixels[y as usize * self.width + x as usize];
+                *p = mix(*p, color, part);
             }
         }
     }

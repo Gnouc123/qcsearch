@@ -18,7 +18,7 @@ fn tiles_never_overlap_and_stay_inside() {
         for dpi in [96, 120, 144, 168, 192] {
             let px = |n| scale(n, dpi);
             for a in &all {
-                assert!(a.left >= 0 && px(a.right) <= px(680) && a.bottom <= l.height && px(a.top) < px(a.bottom));
+                assert!(a.left >= 0 && px(a.right) <= px(WIDTH) && a.bottom <= l.height && px(a.top) < px(a.bottom));
             }
             for (i, a) in all.iter().enumerate() {
                 for b in &all[i + 1..] {

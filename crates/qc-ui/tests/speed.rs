@@ -40,8 +40,6 @@ fn opening_speed() {
         apps: || {
             (0..200).map(|i| App::new(format!("Ứng dụng {i}"), format!(r"shell:AppsFolder\A{i}").into())).collect()
         },
-        dictionary: None,
-        suggest: |_, _| Vec::new(),
         history: Some(folder.join("history.txt")),
         pictures: None,
         pdf_reader: env!("CARGO_BIN_EXE_qcsearch").into(),

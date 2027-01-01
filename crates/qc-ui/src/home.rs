@@ -5,7 +5,8 @@ use crate::shapes::Area;
 pub const COLUMNS: usize = 7;
 /// Chiều cao một dòng của danh sách, chung cho bảng ghim và danh sách kết quả.
 pub const ROW: i32 = 48;
-pub const WIDTH: i32 = 680;
+/// Bề rộng menu Start, hẹp hơn cửa sổ tìm.
+pub const WIDTH: i32 = 620;
 const MARGIN: i32 = 12;
 const TILE: i32 = 72;
 /// Tên nhóm, và dòng "Mở gần đây".

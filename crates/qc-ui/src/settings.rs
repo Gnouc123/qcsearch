@@ -21,14 +21,11 @@ use windows_sys::core::GUID;
 use crate::com::take_text;
 use crate::hotkey::{Hotkey, Keys};
 use crate::start_button::Way;
-use crate::web::Engine;
 
 const KEY: &str = r"Software\QCsearch";
 const HOTKEY: &str = "Hotkey";
 const HISTORY: &str = "History";
 const RECENT: &str = "ShowRecent";
-const ENGINE: &str = "WebEngine";
-const SUGGEST: &str = "WebSuggest";
 const TRAY: &str = "TrayIcon";
 /// Tên khác bản 1.1 (`SearchInside`): bản đó lưu "bật" mỗi khi bấm Lưu dù người dùng không chọn,
 /// nên nay bỏ qua giá trị cũ để mặc định mới có hiệu lực.
@@ -94,9 +91,6 @@ pub struct Choices {
     pub hotkey: Hotkey,
     /// Tự chạy khi đăng nhập.
     pub startup: bool,
-    pub engine: Engine,
-    /// Gợi ý web cả khi không gõ `g `.
-    pub suggest: bool,
     /// Ghi thêm vào lịch sử.
     pub history: bool,
     /// Chưa gõ gì thì hiện các mục mở gần đây.
@@ -127,8 +121,6 @@ impl Default for Choices {
         Self {
             hotkey: Hotkey::WinSpace,
             startup: true,
-            engine: Engine::Google,
-            suggest: false,
             history: true,
             recent: true,
             tray: false,
@@ -148,8 +140,6 @@ pub fn load() -> Choices {
     Choices {
         hotkey: number(HOTKEY).and_then(Hotkey::from_u32).unwrap_or(or.hotkey),
         startup: starts_with_windows(),
-        engine: number(ENGINE).and_then(Engine::from_u32).unwrap_or(or.engine),
-        suggest: number(SUGGEST).map_or(or.suggest, |n| n != 0),
         history: number(HISTORY).map_or(or.history, |n| n != 0),
         recent: number(RECENT).map_or(or.recent, |n| n != 0),
         tray: number(TRAY).map_or(or.tray, |n| n != 0),
@@ -164,8 +154,6 @@ pub fn load() -> Choices {
 
 pub fn save(c: &Choices) -> io::Result<()> {
     write_number(HOTKEY, c.hotkey as u32)?;
-    write_number(ENGINE, c.engine as u32)?;
-    write_number(SUGGEST, u32::from(c.suggest))?;
     write_number(HISTORY, u32::from(c.history))?;
     write_number(RECENT, u32::from(c.recent))?;
     write_number(TRAY, u32::from(c.tray))?;

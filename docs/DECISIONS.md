@@ -81,9 +81,12 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Luồng nền** chỉ báo "có thư" cho cửa sổ; nội dung nằm trong hàng đợi riêng, vì chương trình khác cũng gửi được tin nhắn cho cửa sổ.
 - **Hỏi lại mỗi giây** chỉ khi cửa sổ đang hiện và dịch vụ chưa chạy hoặc còn đang đọc ổ.
 
-## Nền, góc bo, các nút chọn mục (v0.9.0, sửa ở 1.2.2)
+## Nền, góc bo, các nút chọn mục (v0.9.0, sửa ở 1.2.2 và 1.8.0)
 
-- **Nền trắng hoặc đen** theo chế độ sáng tối của Windows, đọc lại mỗi lần cửa sổ hiện. Bản 0.9.0 đến 1.2.1 có nền mờ tự làm: chụp màn hình rồi làm mờ. Đã bỏ theo yêu cầu của người dùng, vì tốc độ mở là quan trọng nhất: trên máy ảo của GitHub, cửa sổ nhận phím sau 12 ms nhưng 66 ms mới lộ ra (p50).
+- **Nền trắng hoặc xám than** theo chế độ sáng tối của Windows, đọc lại mỗi lần cửa sổ hiện. Bản 0.9.0 đến 1.2.1 có nền mờ tự làm: chụp màn hình rồi làm mờ. Đã bỏ theo yêu cầu của người dùng, vì tốc độ mở là quan trọng nhất: trên máy ảo của GitHub, cửa sổ nhận phím sau 12 ms nhưng 66 ms mới lộ ra (p50).
+- **Nền tối đổi từ đen sang xám than** (#282C31), theo mẫu "Sáng thoáng" chủ dự án chọn ngày 29/12/2026. Mọi màu là màu đặc, không phủ theo độ đậm. Không dùng bo góc, màu tiêu đề hay Mica của DWM vì cần Windows 11.
+- **Dải dưới cùng** tách câu của `view.rs::footer()` lúc vẽ (`format::footer_parts`): phím nằm trong ô bên trái, phần còn lại bên phải và được ưu tiên chỗ. Menu Start giữ chữ thường vì chỗ giữa hai cụm nút hẹp.
+- **Bề rộng nút chọn mục đo bằng chữ đậm**, để đổi mục không làm các nút xê dịch.
 - **Nhận phím trước rồi mới lộ ra và vẽ:** không mất chữ gõ nhanh, và cửa sổ chưa vẽ không nháy lên.
 - **Góc bo** do Windows cắt nên mép cong hơi có răng cưa trên Windows 10. Trước đây mép mịn nhờ ảnh chụp màn hình.
 - **Các nút chọn mục** chỉ thêm bộ lọc có sẵn vào câu tìm, nên dịch vụ không phải đổi. Chữ trong ô nhập giữ nguyên.
@@ -149,18 +152,10 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - `MB`, `mb`, `Mb` đều là megabyte (10^6 byte); `MiB` là 2^20 byte. Bit phải gõ đủ chữ.
 - Gallon và fl oz theo hệ Mỹ. Tháng và năm không có vì độ dài không cố định; sào, công không có vì mỗi vùng một khác.
 
-## Từ điển
+## Đã bỏ: từ điển và tìm trên web
 
-- **Dữ liệu:** FVDP Anh-Việt và FVDP/OVDP Việt-Anh, giấy phép GPL phiên bản 2 ghi ngay trong dữ liệu. SPEC yêu cầu người dùng duyệt nguồn; người dùng đã nhắn cứ làm tiếp không cần hỏi, nên nguồn được chọn theo tiêu chí giấy phép rõ ràng nhất. Không dùng bản 387.000 mục của OVDP vì phần "chuyên ngành" thêm vào không ghi nguồn.
-- **Hệ quả của GPL:** ai nhận file từ điển cũng có quyền nhận dữ liệu gốc (`tu-dien/`). Dùng cá nhân thì không phải làm gì. Nếu sau này phát hành công khai, giữ nguyên `GIAY-PHEP.txt` và kèm dữ liệu gốc.
-- **Repo chỉ chứa hai file chữ**; file nhị phân tạo lúc đóng gói (`tao_tu_dien.rs`), khoảng 19 MB.
-- Tra ở luồng nền: file được ánh xạ vào bộ nhớ nên lần đầu có thể phải chờ ổ đĩa.
-
-## Tìm trên web
-
-- Dòng "Tìm trên web" chỉ có khi câu tìm không có bộ lọc. Enter bấm sớm, trước khi thấy kết quả, không bao giờ mở web hay nhận lời mời khác.
-- Gợi ý không gửi cookie, và không hỏi khi chữ có dấu `\` (đường dẫn).
-- Địa chỉ gợi ý nằm trong `web.rs`, không phải API chính thức nên có thể ngừng hoạt động.
+- 30/12/2026 người dùng yêu cầu bỏ hẳn hai phần này (có từ 0.6.0 đến 1.7.0) cho gọn mã. `g ` và `td ` giờ là chữ thường, kể cả với chương trình khác hỏi qua pipe; trước đó dịch vụ trả về danh sách trống cho các câu này.
+- `qcsearch-svc.exe` vẫn nhớ tên `tu-dien.qcd` để xóa file của bản cũ khi nâng cấp hoặc gỡ.
 
 ## Cài đặt
 
@@ -191,14 +186,14 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Mục đã ghim không nêu lại** ở phần mở gần đây của menu Start.
 - Đã thử trên Windows 10 LTSC 2021 (29/12/2026): nút Start, chuột phải (Win+X), menu của Windows đang mở, toàn màn hình. Chưa thử trên Windows thật: hai màn hình, taskbar tự ẩn, Explorer khởi động lại với cách nghe chuột (cách ô đè thì đạt), ngủ dậy, mở khóa, lúc cửa sổ quyền quản trị đang ở trước.
 
-## Mọi ứng dụng, Khóa, Ngủ, Nguồn (1.6.0)
+## Mọi ứng dụng, Ngủ, Khởi động lại, Tắt máy (1.6.0, sửa ở 1.8.0)
 
 - **Hàng nút cao 40 thay cho dòng chữ 28**, nên menu Start cao thêm 12 (510 thành 522 ở 96 DPI). Dòng chữ nhắc phím và báo lỗi vẫn còn, nằm giữa hàng nút. Cửa tìm không đổi.
-- **Nguồn là một trang trong cửa sổ,** không phải menu bật lên như kế hoạch: menu bật lên đóng ngay sau khi chọn nên không có chỗ để hỏi lại lần hai, và trang thì dùng được bằng phím.
-- **Hỏi lại lần hai** nằm ở `View` để thử được trên Linux. Bấm đúp (trong thời gian bấm đúp của Windows) và giữ phím Enter không được tính là chọn lần hai.
+- **Ba nút nguồn chỉ có ký hiệu** (theo yêu cầu của người dùng), thay cho Khóa, Ngủ và trang Nguồn của 1.6.0. Chuột chỉ vào thì tên hiện ở dòng chữ bên cạnh. Không dùng menu bật lên vì nó đóng ngay sau khi chọn, không có chỗ hỏi lại lần hai.
+- **Menu Start rộng 620** (`home::WIDTH`), cửa sổ tìm vẫn 680. Vẫn 7 ô mỗi hàng nên chỗ của các ô ghim không đổi.
+- **Hỏi lại lần hai** ngay tại nút, cho Khởi động lại và Tắt máy; nằm ở `View` để thử được trên Linux. Bấm đúp (trong thời gian bấm đúp của Windows) không được tính là lần hai. Chuột rời nút là hủy.
 - **Không có cờ buộc tắt nào,** có bài thử quét mã nguồn (`tests/forbidden.rs`). Người khác đang đăng nhập cùng máy thì `InitiateShutdownW` từ chối và QCsearch hiện lời báo của Windows.
 - **Tắt máy** kèm `SHUTDOWN_HYBRID` khi `HiberbootEnabled` khác 0 và máy có file ngủ đông; không có cờ này thì Windows luôn tắt hẳn, lần bật sau chậm hơn. Khởi động lại thì không kèm.
-- **Hộp tắt máy của Windows** mở bằng `IShellDispatch.ShutdownWindows`.
 - Mục "Ứng dụng" khi chưa gõ vẫn để trống như từ 1.2.0.
 
 ## Kéo thả, lấy ghim của Windows (1.7.0)

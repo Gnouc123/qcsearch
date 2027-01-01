@@ -16,15 +16,6 @@ pub struct Clock {
     pub utc_offset: i32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Input {
-    Files(Query),
-    /// `g ...`
-    Web(String),
-    /// `td ...`
-    Dictionary(String),
-}
-
 /// Khớp khi có ít nhất một phương án khớp; trong mỗi phương án mọi điều kiện phải đúng.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Query {
@@ -221,7 +212,7 @@ pub fn content_candidates(query: &Query, folders: &[PathFilter]) -> Query {
 /// `None` nếu không có chữ để tìm hoặc câu quá phức tạp để đổi.
 pub fn as_content_search(input: &str) -> Option<String> {
     match parse(input, &Clock { now: 0, utc_offset: 0 }) {
-        Ok(Input::Files(q)) if q.content.is_none() => {}
+        Ok(q) if q.content.is_none() => {}
         _ => return None,
     }
     let (mut words, mut filters) = (Vec::new(), String::new());
@@ -327,15 +318,9 @@ impl std::fmt::Display for SyntaxError {
 
 impl std::error::Error for SyntaxError {}
 
-pub fn parse(input: &str, clock: &Clock) -> Result<Input, SyntaxError> {
+pub fn parse(input: &str, clock: &Clock) -> Result<Query, SyntaxError> {
     let input: String = input.chars().filter(|c| !c.is_control() || c.is_whitespace()).collect();
     let input = input.trim_start();
-    if let Some(rest) = input.strip_prefix("g ") {
-        return Ok(Input::Web(rest.trim().to_owned()));
-    }
-    if let Some(rest) = input.strip_prefix("td ") {
-        return Ok(Input::Dictionary(rest.trim().to_owned()));
-    }
     let mut query = Query { alternatives: Vec::new(), content: None };
     let mut current = Vec::new();
     let mut tokens = tokenize(input).into_iter().peekable();
@@ -361,7 +346,7 @@ pub fn parse(input: &str, clock: &Clock) -> Result<Input, SyntaxError> {
     }
     query.alternatives.push(current);
     query.alternatives.retain(|a| !a.is_empty());
-    Ok(Input::Files(query))
+    Ok(query)
 }
 
 /// Gộp các chữ không có ngoặc kép đứng ngay sau `nd:` thành một cụm; `nd: "cụm"` cũng được.

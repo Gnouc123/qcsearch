@@ -299,7 +299,7 @@ fn mutate(r: &mut Rng, ix: &mut Index, all: &mut Vec<Entry>) {
 }
 
 fn check(e: &mut LocalEngine, all: &[Entry], text: &str, limit: usize) {
-    let Ok(Input::Files(q)) = parse(text, &CLOCK) else { panic!("{text}") };
+    let Ok(q) = parse(text, &CLOCK) else { panic!("{text}") };
     let got = e.search(&Request::new(&q, limit)).unwrap();
     let hits: Vec<_> = got.hits.iter().map(|h| (h.id, h.score)).collect();
     let (want, total) = Naive(all).search(&q, limit);
@@ -346,7 +346,7 @@ fn typing_letter_by_letter_equals_a_fresh_search() {
         let chars: Vec<char> = text.chars().collect();
         for n in (1..=chars.len()).chain((1..chars.len()).rev()) {
             let s: String = chars[..n].iter().collect();
-            if matches!(parse(&s, &CLOCK), Ok(Input::Files(_))) {
+            if parse(&s, &CLOCK).is_ok() {
                 check(&mut e, &all, &s, 50);
             }
         }
@@ -362,7 +362,7 @@ fn random_garbage_never_panics() {
         "ab đơ\u{301}\"!|*?:;.,<>=/\\0129 kmgbndayextsizengaypathloai\0\n\u{FFFF}😀日".chars().collect();
     for _ in 0..20_000 {
         let s: String = (0..r.below(24)).map(|_| alphabet[r.below(alphabet.len())]).collect();
-        if let Ok(Input::Files(q)) = parse(&s, &CLOCK) {
+        if let Ok(q) = parse(&s, &CLOCK) {
             e.search(&Request::new(&q, 50)).unwrap();
         }
     }
@@ -402,8 +402,7 @@ fn every_single_character_equals_the_naive_scan() {
     for _ in 0..2 {
         for c in ('0'..='9').chain('a'..='z').chain("._- đơảß日".chars().filter(|c| *c != ' ')) {
             for query in [format!("{c}"), format!("{c} a"), format!("*{c}*"), format!("{c} !1")] {
-                // `g a` là tìm trên web.
-                if matches!(parse(&query, &CLOCK), Ok(Input::Files(_))) {
+                if parse(&query, &CLOCK).is_ok() {
                     check(&mut e, &all, &query, 50);
                 }
             }
@@ -421,7 +420,7 @@ fn boosts_reach_exactly_their_entries() {
     mutate(&mut r, e.index_mut(), &mut all);
     let boosts: Vec<(EntryId, u16)> = e.index().ids().filter(|id| id % 7 == 3).map(|id| (id, 1 + id as u16)).collect();
     for text in ["a", "hoa", "1", "hoa | bao"] {
-        let Ok(Input::Files(q)) = parse(text, &CLOCK) else { panic!("{text}") };
+        let Ok(q) = parse(text, &CLOCK) else { panic!("{text}") };
         let scores = |e: &mut LocalEngine, boosts: &[(EntryId, u16)]| {
             let mut hits = e.search(&Request { boosts, ..Request::new(&q, usize::MAX) }).unwrap().hits;
             hits.sort_by_key(|h| h.id);
@@ -446,7 +445,7 @@ fn a_short_list_is_the_top_of_the_full_list_with_boosts() {
     for every in [3, 400, 2000] {
         let boosts: Vec<(EntryId, u16)> = ids.iter().step_by(every).map(|id| (*id, (id * 37 % 1500) as u16)).collect();
         for text in ["a", "o", "1", "ho", "hoa", "á", "-", "a n", "loai:anh a", "hoa | bao"] {
-            let Ok(Input::Files(q)) = parse(text, &CLOCK) else { panic!("{text}") };
+            let Ok(q) = parse(text, &CLOCK) else { panic!("{text}") };
             let mut find = |limit| {
                 e.index_mut();
                 e.search(&Request { boosts: &boosts, ..Request::new(&q, limit) }).unwrap()

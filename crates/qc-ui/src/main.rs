@@ -22,7 +22,7 @@ mod windows {
     use qc_service::pipe::PIPE_NAME;
     use qc_ui::app::{Options, run};
     use qc_ui::content::{pdf, pdf_helper};
-    use qc_ui::{open, settings, setup, start_menu, web};
+    use qc_ui::{open, settings, setup, start_menu};
 
     /// - không tham số: file vừa tải về thì mời cài; bản đã cài thì chạy và hiện cửa sổ
     /// - `--startup`: chạy ẩn khi đăng nhập
@@ -50,8 +50,6 @@ mod windows {
             show: argument != Some("--startup"),
             folders: settings::usual_folders(),
             apps: start_menu::list,
-            dictionary: setup::dictionary(),
-            suggest: web::suggest,
             history: settings::history_file(),
             pictures: settings::picture_file().zip(setup::picture_program()),
             pdf_reader: std::env::current_exe()?,
