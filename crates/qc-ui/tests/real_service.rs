@@ -199,7 +199,7 @@ fn with_real_apps() {
     let options = Options {
         pipe: PIPE_NAME.into(),
         class: class.clone(),
-        choices: Choices { hotkey: Hotkey::WinSpace, ..Choices::default() },
+        choices: Choices { hotkey: Hotkey::WinSpace, recent: false, ..Choices::default() },
         save: Arc::new(|_| Ok(())),
         show: false,
         folders: settings::usual_folders(),
