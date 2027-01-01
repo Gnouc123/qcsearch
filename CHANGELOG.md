@@ -1,6 +1,6 @@
 # Nhật ký thay đổi
 
-## 2.1.0 (chưa phát hành)
+## 2.1.0 (01/01/2027)
 
 - Ghim ứng dụng lên thanh: chuột phải vào nút, chọn "Ghim vào thanh" hoặc "Bỏ ghim khỏi thanh"; kéo nút đã ghim để đổi chỗ. Lần chạy đầu, thanh lấy sẵn các ứng dụng đang ghim trên taskbar Windows (chỉ đọc, không đổi gì của Windows).
 - Bấm biểu tượng mạng mở bảng Wi-Fi của thanh thay cho bảng của Windows; bấm lại hoặc bấm ra ngoài thì bảng đóng. Muốn ngắt mạng đang nối phải bấm hai lần.
