@@ -1,5 +1,13 @@
 # Nhật ký thay đổi
 
+## 2.1.0 (chưa phát hành)
+
+- Ghim ứng dụng lên thanh: chuột phải vào nút, chọn "Ghim vào thanh" hoặc "Bỏ ghim khỏi thanh"; kéo nút đã ghim để đổi chỗ. Lần chạy đầu, thanh lấy sẵn các ứng dụng đang ghim trên taskbar Windows (chỉ đọc, không đổi gì của Windows).
+- Bấm biểu tượng mạng mở bảng Wi-Fi của thanh thay cho bảng của Windows; bấm lại hoặc bấm ra ngoài thì bảng đóng. Muốn ngắt mạng đang nối phải bấm hai lần.
+- Bấm biểu tượng pin thì chọn mức hiệu năng ngay tại chỗ: Tiết kiệm pin, Cân bằng, Hiệu năng cao nhất. Máy dùng gói nguồn khác Balanced thì bảng liệt kê các gói nguồn của máy.
+- Bấm rìa phải của thanh thì hiện màn hình nền, bấm lại thì trả các cửa sổ.
+- Chưa thử trên Windows thật: nối Wi-Fi, đổi mức hiệu năng, lấy ghim từ taskbar Windows.
+
 ## 2.0.0 (01/01/2027)
 
 - Thanh tác vụ của QCsearch thay cho taskbar Windows. Mặc định tắt; bật trong Cài đặt: "Dùng thanh QCsearch thay taskbar Windows".

@@ -14,11 +14,12 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::{ILFree, SHParseDisplayName, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::BOOL;
 
 use crate::filter::{Facts, has_button};
+use crate::pins::Pin;
 use crate::tasks::Window;
 
 pub fn handle(window: Window) -> HWND {
@@ -69,6 +70,21 @@ pub fn all() -> Vec<Window> {
     list
 }
 
+/// Tên trong danh sách ứng dụng của Windows.
+pub fn apps_folder(id: &str) -> String {
+    format!(r"shell:AppsFolder\{id}")
+}
+
+fn is_known(name: &str) -> bool {
+    let mut item = null_mut();
+    // SAFETY: chuỗi kết thúc bằng 0; `item` nhận vùng nhớ do Windows cấp, được trả lại đúng một lần.
+    unsafe {
+        let good = SHParseDisplayName(wide(name).as_ptr(), null_mut(), &mut item, 0, null_mut()) >= 0;
+        ILFree(item);
+        good
+    }
+}
+
 /// Chương trình của một cửa sổ.
 #[derive(Debug, Clone, Default)]
 pub struct Program {
@@ -107,13 +123,25 @@ impl Program {
 
     /// Tên trong danh sách ứng dụng của Windows.
     pub fn shell_name(&self) -> String {
-        format!(r"shell:AppsFolder\{}", self.id)
+        apps_folder(&self.id)
     }
 
     /// Tên ngắn để hiện khi nút gộp nhiều cửa sổ.
     pub fn name(&self) -> String {
         let stem = Path::new(&self.path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         described(&self.path).unwrap_or(stem)
+    }
+
+    /// Để ghim ứng dụng này.
+    pub fn pin(&self) -> Pin {
+        // Mở theo tên thì vẫn đúng khi ứng dụng cập nhật sang thư mục khác.
+        let shell = Some(self.shell_name()).filter(|n| !self.id.is_empty() && is_known(n));
+        Pin {
+            program: self.path.clone(),
+            id: self.id.clone(),
+            open: shell.unwrap_or_else(|| self.path.clone()),
+            name: self.name(),
+        }
     }
 
     /// Mở thêm một cửa sổ.

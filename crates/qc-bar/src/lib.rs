@@ -4,6 +4,7 @@ pub mod calendar;
 pub mod filter;
 pub mod glyph;
 pub mod layout;
+pub mod pins;
 pub mod shelf;
 pub mod tasks;
 pub mod tray_message;
@@ -24,11 +25,15 @@ mod network;
 #[cfg(windows)]
 mod note;
 #[cfg(windows)]
+mod old_pins;
+#[cfg(windows)]
 mod panel;
 #[cfg(windows)]
 mod place_files;
 #[cfg(windows)]
 pub use place_files::log;
+#[cfg(windows)]
+mod power;
 #[cfg(windows)]
 mod sound;
 #[cfg(windows)]

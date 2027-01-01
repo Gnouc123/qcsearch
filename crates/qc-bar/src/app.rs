@@ -35,12 +35,15 @@ use crate::bar::Bar;
 use crate::battery::{self, Battery};
 use crate::filter::has_button;
 use crate::glyph::Glyph;
+use crate::icons::{self, Wanted};
 use crate::layout::{Spot, Status};
 use crate::menu::{Item, choose, follow_dark_mode};
 use crate::network::{self, Ask, Network, ask};
 use crate::note::{self, Note, Words};
 use crate::panel::{HINT_CLASS, Hint, PANEL_CLASS, Panel};
+use crate::pins::Pins;
 use crate::place_files::{self, log};
+use crate::power::Modes;
 use crate::shelf::Shelf;
 use crate::sound::{self, Order, Sound};
 use crate::tasks::{Act, Group, Tasks, Window};
@@ -48,7 +51,7 @@ use crate::tray::{Host, Shared, window_of};
 use crate::tray_message::{Id, Mouse, mouse_messages};
 use crate::wifi::Wave;
 use crate::windows::{self, Com, Program, facts, handle, run, run_as};
-use crate::{icons, stock};
+use crate::{old_pins, stock};
 
 pub const CONTROL_CLASS: &str = "QCsearch.Thanh.DieuKhien";
 /// Tin "hãy tự tắt" gửi tới cửa sổ điều khiển.
@@ -93,6 +96,8 @@ const ICON_AGAIN_MS: u64 = 1000;
 /// Tin từ các luồng khác.
 pub enum Event {
     Icon(Window, Option<Glyph>),
+    /// Hình của ứng dụng ghim có mã này.
+    PinIcon(String, Option<Glyph>),
     /// Biểu tượng cạnh đồng hồ vừa đổi.
     Tray,
     Sound(Option<Sound>),
@@ -144,13 +149,17 @@ pub struct App {
     pub tasks: RefCell<Tasks>,
     programs: RefCell<HashMap<Window, Program>>,
     pub icons: RefCell<HashMap<Window, Glyph>>,
+    pub pins: RefCell<Pins>,
+    pub pin_icons: RefCell<HashMap<String, Glyph>>,
     asked: RefCell<HashMap<Window, u64>>,
-    painter: Sender<(Window, Program)>,
+    painter: Sender<Wanted>,
     pub speaker: Sender<Order>,
     bars: RefCell<Vec<Rc<Bar>>>,
     pub sound: RefCell<Option<Sound>>,
     network: RefCell<Network>,
     pub battery: Cell<Option<Battery>>,
+    /// Các mức hiệu năng, đọc lại mỗi lần mở bảng pin.
+    pub power: RefCell<Modes>,
     /// Giờ và ngày.
     pub clock: RefCell<(String, String)>,
     pub panel: Panel,
@@ -292,6 +301,8 @@ pub fn run_bar(mode: Mode) -> i32 {
         tasks: RefCell::default(),
         programs: RefCell::default(),
         icons: RefCell::default(),
+        pins: RefCell::default(),
+        pin_icons: RefCell::default(),
         asked: RefCell::default(),
         painter: icons::start(Arc::clone(&mail)),
         speaker: sound::start(Arc::clone(&mail)),
@@ -299,6 +310,7 @@ pub fn run_bar(mode: Mode) -> i32 {
         sound: RefCell::new(None),
         network: RefCell::default(),
         battery: Cell::new(battery::read()),
+        power: RefCell::default(),
         clock: RefCell::default(),
         panel: Panel::default(),
         hint: Hint::default(),
@@ -319,6 +331,7 @@ pub fn run_bar(mode: Mode) -> i32 {
     }));
     APP.with(|a| _ = a.set(app));
     follow_dark_mode();
+    app.load_pins();
     app.tick();
     app.scan();
     app.rebuild();
@@ -510,8 +523,11 @@ impl App {
         let found: Vec<_> = unknown.into_iter().map(|w| (w, Program::of(handle(w)))).collect();
         self.programs.borrow_mut().extend(found);
         let (new, changed) = {
-            let programs = self.programs.borrow();
-            self.tasks.borrow_mut().sync(&list, |w| programs.get(&w).map_or_else(String::new, |p| p.key(w)))
+            let (programs, pins) = (self.programs.borrow(), self.pins.borrow());
+            self.tasks.borrow_mut().sync(&list, |w| {
+                let program = programs.get(&w).cloned().unwrap_or_default();
+                pins.owner(&program.path, &program.id).unwrap_or_else(|| program.key(w))
+            })
         };
         for w in new {
             self.ask_icon(w);
@@ -541,7 +557,7 @@ impl App {
         }
         if let Some(p) = self.programs.borrow().get(&w) {
             self.asked.borrow_mut().insert(w, now);
-            _ = self.painter.send((w, p.clone()));
+            _ = self.painter.send(Wanted::Window(w, p.clone()));
         }
     }
 
@@ -586,6 +602,7 @@ impl App {
         self.tasks.borrow_mut().activate(windows::front());
         let act = self.tasks.borrow().click(group, windows::is_minimized);
         match act {
+            Act::Open => self.open_more(group),
             Act::Show(w) => windows::show(w),
             Act::Minimize(w) => windows::minimize(w),
             Act::Choose(list) => self.choose_window(&list, at),
@@ -613,14 +630,113 @@ impl App {
         }
     }
 
+    /// Các nút không đủ chỗ: cửa sổ đang mở, và ứng dụng ghim chưa mở.
+    fn choose_rest(&self, groups: &[Group], at: (i32, i32)) {
+        let windows: Vec<Window> = groups.iter().flat_map(|g| g.windows.iter().copied()).collect();
+        let closed: Vec<&Group> = groups.iter().filter(|g| g.windows.is_empty()).collect();
+        if closed.is_empty() {
+            return self.choose_window(&windows, at);
+        }
+        let mut items: Vec<Item> =
+            windows.iter().map(|w| Item::text(&windows::title(*w).chars().take(80).collect::<String>())).collect();
+        items.push(Item::Line);
+        let name = |g: &&Group| self.pins.borrow().get(&g.app).map_or(String::new(), |p| p.name.clone());
+        items.extend(closed.iter().map(|g| Item::text(&name(g))));
+        match self.choose(at, &items) {
+            Some(i) if i < windows.len() => windows::show(windows[i]),
+            Some(i) if i > windows.len() => self.open_more(closed[i - windows.len() - 1]),
+            _ => {}
+        }
+    }
+
+    // ----- Ứng dụng ghim -----
+
+    /// Lần đầu thì lấy các ứng dụng đang ghim trên taskbar Windows.
+    fn load_pins(&self) {
+        let (Some(file), Some(links)) = (place_files::pins(), place_files::links()) else { return };
+        match std::fs::read_to_string(&file) {
+            Ok(text) => *self.pins.borrow_mut() = Pins::load(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut pins = Pins::default();
+                let taken = old_pins::read(&links).into_iter().filter(|p| pins.add(p.clone())).count();
+                log(&format!("lấy {taken} ứng dụng ghim từ taskbar Windows"));
+                *self.pins.borrow_mut() = pins;
+                self.save_pins();
+            }
+            // Không đọc được thì để nguyên file, không ghi đè.
+            Err(e) => return log(&format!("không đọc được danh sách ghim: {e}")),
+        }
+        self.tasks.borrow_mut().pins = self.pins.borrow().keys();
+        for pin in self.pins.borrow().iter() {
+            _ = self.painter.send(Wanted::Pin(pin.clone()));
+        }
+    }
+
+    fn save_pins(&self) {
+        let Some(file) = place_files::pins() else { return };
+        // Ghi ra file tạm rồi đổi tên, để mất điện giữa chừng không mất danh sách.
+        let new = file.with_extension("moi");
+        let text = self.pins.borrow().save();
+        if let Err(e) = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, &file)) {
+            log(&format!("không lưu được danh sách ghim: {e}"));
+        }
+    }
+
+    fn pins_changed(&self) {
+        self.tasks.borrow_mut().pins = self.pins.borrow().keys();
+        self.save_pins();
+        self.arrange();
+        self.redraw();
+    }
+
+    fn pin(&self, group: &Group) {
+        let program = group.windows.iter().find_map(|w| self.programs.borrow().get(w).cloned());
+        let Some(pin) = program.map(|p| p.pin()) else { return };
+        // Cửa sổ không cho biết chương trình của nó thì không ghim được.
+        if pin.key() == group.app && self.pins.borrow_mut().add(pin.clone()) {
+            _ = self.painter.send(Wanted::Pin(pin));
+            self.pins_changed();
+        }
+    }
+
+    fn unpin(&self, group: &Group) {
+        let Some(pin) = self.pins.borrow_mut().remove(&group.app) else { return };
+        self.pin_icons.borrow_mut().remove(&group.app);
+        // Chỉ xóa bản chép của ta.
+        if let Some(links) = place_files::links().filter(|l| std::path::Path::new(&pin.open).parent() == Some(l)) {
+            _ = std::fs::remove_file(links.join(std::path::Path::new(&pin.open).file_name().unwrap_or_default()));
+        }
+        self.pins_changed();
+    }
+
+    /// Đang giữ chuột trên một nút ghim thì nó là nút thứ mấy.
+    fn held_pin(&self) -> Option<usize> {
+        match self.pressed.get() {
+            Some(Spot::Task(i)) if i < self.tasks.borrow().pins.len() => Some(i),
+            _ => None,
+        }
+    }
+
     fn task_menu(&self, group: &Group, at: (i32, i32)) {
+        let pinned = self.pins.borrow().get(&group.app).map(|p| p.name.clone());
+        if group.windows.is_empty() {
+            let items = [Item::text(&pinned.unwrap_or_default()), Item::Line, Item::text("Bỏ ghim khỏi thanh")];
+            return match self.choose(at, &items) {
+                Some(0) => self.open_more(group),
+                Some(2) => self.unpin(group),
+                _ => {}
+            };
+        }
         let many = group.windows.len();
         let close = if many > 1 { format!("Đóng cả {many} cửa sổ") } else { "Đóng".into() };
-        let items = [Item::text("Mở thêm"), Item::text("Thu nhỏ"), Item::Line, Item::Text(close)];
+        let pin = if pinned.is_some() { "Bỏ ghim khỏi thanh" } else { "Ghim vào thanh" };
+        let items = [Item::text("Mở thêm"), Item::text(pin), Item::text("Thu nhỏ"), Item::Line, Item::Text(close)];
         match self.choose(at, &items) {
             Some(0) => self.open_more(group),
-            Some(1) => group.windows.iter().for_each(|w| windows::minimize(*w)),
-            Some(3) => {
+            Some(1) if pinned.is_some() => self.unpin(group),
+            Some(1) => self.pin(group),
+            Some(2) => group.windows.iter().for_each(|w| windows::minimize(*w)),
+            Some(4) => {
                 let refused = group.windows.iter().filter(|w| !windows::close(**w)).count();
                 if refused > 0 {
                     let text = "Ứng dụng này chạy bằng quyền quản trị nên phải đóng ngay trong cửa sổ của nó.";
@@ -637,6 +753,9 @@ impl App {
     }
 
     fn open_more(&self, group: &Group) {
+        if let Some(open) = self.pins.borrow().get(&group.app).map(|p| p.open.clone()) {
+            return run(&open, "");
+        }
         let program = group.windows.iter().find_map(|w| self.programs.borrow().get(w).cloned());
         if let Some(p) = program {
             p.open();
@@ -927,6 +1046,7 @@ impl App {
             let text = format!("Còn {level}%. Hãy cắm sạc để không mất việc đang làm.");
             self.notify(Words { from: None, title: title.into(), text });
         }
+        self.refresh_panel(Spot::Status(Status::Battery));
         if old.is_some() != new.is_some() {
             self.arrange();
         } else if old != new {
@@ -941,6 +1061,12 @@ impl App {
                 Event::Icon(w, glyph) => {
                     if let Some(g) = glyph.filter(|_| self.tasks.borrow().contains(w)) {
                         draw |= self.icons.borrow_mut().insert(w, g.clone()) != Some(g);
+                    }
+                }
+                Event::PinIcon(key, glyph) => {
+                    if let Some(g) = glyph {
+                        self.pin_icons.borrow_mut().insert(key, g);
+                        draw = true;
                     }
                 }
                 Event::Tray => {
@@ -987,6 +1113,7 @@ impl App {
             Spot::Task(i) => {
                 let Some(g) = self.group(i) else { return String::new() };
                 match g.windows[..] {
+                    [] => self.pins.borrow().get(&g.app).map(|p| p.name.clone()).unwrap_or_default(),
                     [one] => windows::title(one),
                     _ => {
                         let name = self.programs.borrow().get(&g.windows[0]).map(Program::name).unwrap_or_default();
@@ -1003,6 +1130,7 @@ impl App {
             }),
             Spot::Status(Status::Battery) => self.battery.get().map(Battery::words).unwrap_or_default(),
             Spot::Clock => long_date(&now()),
+            Spot::Desktop => "Hiện màn hình nền".into(),
         }
     }
 
@@ -1022,6 +1150,10 @@ impl App {
             return;
         }
         let spot = bar.layout.borrow().at(at.0, at.1);
+        if self.held_pin().is_some() && spot != self.pressed.get() && is_left_down() {
+            // SAFETY: con trỏ chuột có sẵn của Windows.
+            unsafe { SetCursor(LoadCursorW(null_mut(), IDC_SIZEALL)) };
+        }
         if let Some(Spot::Tray(i)) = spot
             && let Some(id) = self.tray_id(i)
         {
@@ -1043,7 +1175,7 @@ impl App {
             (a.left, a.top)
         };
         self.hide_hint();
-        if matches!(spot, Spot::Task(_) | Spot::More) {
+        if matches!(spot, Spot::Task(_) | Spot::More | Spot::Desktop) {
             self.close_panel();
         }
         match spot {
@@ -1054,16 +1186,19 @@ impl App {
             }
             Spot::More => {
                 let shown = bar.layout.borrow().shown;
-                let rest =
-                    self.tasks.borrow().groups().into_iter().skip(shown).flat_map(|g| g.windows).collect::<Vec<_>>();
-                self.choose_window(&rest, above(spot));
+                let rest: Vec<Group> = self.tasks.borrow().groups().into_iter().skip(shown).collect();
+                self.choose_rest(&rest, above(spot));
             }
-            Spot::Status(Status::Network) if self.is_alone() => {
+            // Không mở bảng của Windows: thanh không nhận chỗ đứng trước nên bảng đó không tự đóng khi bấm vào thanh.
+            Spot::Status(Status::Network) => {
                 ask(Ask::Look);
                 self.toggle_panel(bar, spot);
             }
-            Spot::Status(Status::Network) => run("ms-availablenetworks:", ""),
-            Spot::Status(Status::Battery) => run("ms-settings:batterysaver", ""),
+            Spot::Status(Status::Battery) => {
+                *self.power.borrow_mut() = Modes::read();
+                self.toggle_panel(bar, spot);
+            }
+            Spot::Desktop => show_desktop(),
             Spot::Drawer | Spot::Clock | Spot::Status(Status::Volume) => self.toggle_panel(bar, spot),
             Spot::Tray(_) => {}
         }
@@ -1089,14 +1224,28 @@ impl App {
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let spot = spot();
                 self.pressed.set(spot);
+                // Bấm vào thanh không làm bảng đang mở mất chỗ đứng trước, nên phải tự đóng nó.
+                if matches!(spot, None | Some(Spot::Tray(_))) {
+                    self.close_panel();
+                }
                 if let Some(id) = spot.and_then(|s| if let Spot::Tray(i) = s { self.tray_id(i) } else { None }) {
                     self.icon_down(bar.window, id, message == WM_LBUTTONDBLCLK);
                 }
             }
             WM_LBUTTONUP => {
+                let from = self.held_pin();
                 let pressed = self.pressed.take();
                 if self.held.get().is_some() {
                     self.icon_up();
+                } else if let (Some(from), Some(Spot::Task(to))) = (from, spot())
+                    && from != to
+                {
+                    // Kéo nút ghim sang chỗ khác; thả ngoài vùng ghim thì nó đứng cuối vùng đó.
+                    let last = self.pins.borrow().keys().len() - 1;
+                    let moved = self.pins.borrow_mut().shift(from, to.min(last));
+                    if moved {
+                        self.pins_changed();
+                    }
                 } else if let Some(s) = spot().filter(|s| pressed == Some(*s)) {
                     self.click(bar, s);
                 }
@@ -1295,6 +1444,11 @@ fn press(keys: &[u16]) {
     let inputs: Vec<INPUT> = down.chain(up).collect();
     // SAFETY: mảng sống hết lời gọi, cỡ phần tử đúng kiểu.
     unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
+}
+
+fn is_left_down() -> bool {
+    // SAFETY: không nhận con trỏ.
+    unsafe { GetKeyState(i32::from(VK_LBUTTON)) < 0 }
 }
 
 fn show_desktop() {

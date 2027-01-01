@@ -15,13 +15,15 @@ struct Entry {
 pub struct Tasks {
     list: Vec<Entry>,
     active: Window,
+    /// Mã của các ứng dụng đã ghim, theo thứ tự. Nút của chúng đứng đầu và luôn có mặt.
+    pub pins: Vec<String>,
 }
 
 /// Một nút trên thanh.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub app: String,
-    /// Theo thứ tự mở.
+    /// Theo thứ tự mở. Trống nếu là ứng dụng ghim chưa mở.
     pub windows: Vec<Window>,
     pub active: bool,
     /// Ứng dụng đang gọi người dùng.
@@ -30,6 +32,8 @@ pub struct Group {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
+    /// Mở ứng dụng ghim.
+    Open,
     Show(Window),
     Minimize(Window),
     /// Hỏi người dùng muốn cửa sổ nào.
@@ -87,10 +91,11 @@ impl Tasks {
     }
 
     pub fn groups(&self) -> Vec<Group> {
-        let mut out: Vec<Group> = Vec::new();
+        let empty = |app: &String| Group { app: app.clone(), windows: Vec::new(), active: false, flashing: false };
+        let mut out: Vec<Group> = self.pins.iter().map(empty).collect();
         for e in &self.list {
             let at = out.iter().position(|g| g.app == e.app).unwrap_or_else(|| {
-                out.push(Group { app: e.app.clone(), windows: Vec::new(), active: false, flashing: false });
+                out.push(empty(&e.app));
                 out.len() - 1
             });
             out[at].windows.push(e.window);
@@ -103,6 +108,7 @@ impl Tasks {
     /// Bấm chuột trái vào nút. `minimized` cho biết cửa sổ có đang thu nhỏ không.
     pub fn click(&self, group: &Group, minimized: impl Fn(Window) -> bool) -> Act {
         match group.windows[..] {
+            [] => Act::Open,
             [one] if one == self.active && !minimized(one) => Act::Minimize(one),
             [one] => Act::Show(one),
             _ => Act::Choose(group.windows.clone()),

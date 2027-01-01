@@ -219,6 +219,14 @@ Thứ tự: đúng dấu đã gõ, khớp hoàn toàn, khớp đầu tên, khớ
 - **Gỡ QCsearch** thì bỏ luôn khai báo `Shell` trỏ tới `qcshell.exe`; để sót là lần đăng nhập sau chỉ thấy màn hình đen. Giao diện do chương trình khác khai thì để yên.
 - **`qc-look`** tách phần vẽ từ `qc-ui` để hai bên dùng chung màu và hình; không đổi cách vẽ của cửa sổ tìm.
 
+## Ghim, mức hiệu năng, bảng Wi-Fi trên thanh (2.1.0)
+
+- **Bảng Wi-Fi của thanh thay `ms-availablenetworks:`**: bảng của Windows chỉ đóng khi mất chỗ đứng trước, mà thanh không nhận chỗ đó, nên bấm vào thanh không đóng được nó.
+- **Ba mức hiệu năng** dùng `PowerSetActiveOverlayScheme` và `PowerGetActualOverlayScheme` của `powrprof.dll`. Microsoft ghi mã của các mức nhưng không có tài liệu cho hai hàm, nên chỉ nạp khi có; không có, hoặc gói nguồn không phải Balanced, thì đổi gói nguồn bằng hàm chính thức.
+- **Lấy ghim từ taskbar Windows** chỉ một lần, khi chưa có `ghim.txt`. Chép lối tắt sang thư mục của thanh, để bỏ ghim bên kia không làm hỏng nút bên này. Thứ tự đọc từ giá trị `Favorites` của `Taskband`: chỉ tìm tên lối tắt trong đó, không phân tích định dạng; không thấy thì xếp theo tên.
+- **Nhận ra cửa sổ của ứng dụng ghim**: cả hai có tên gộp nút thì so tên đó, nếu không thì so file chương trình. Nhờ vậy ứng dụng cài từ trình duyệt không bị gộp vào trình duyệt.
+- **Rìa phải** dùng Win+D nên lần bấm thứ hai trả lại đúng các cửa sổ cũ.
+
 ## Đường hỏi cho QCfile
 
 - QCfile (từ 1.8.0) hỏi file qua `\\.\pipe\QCsearch`, chỉ dùng gói hỏi loại 1, 2, 5 (byte 0) và gói trả lời loại 1, 2, 3, 5. Không đổi tên pipe, số chỗ nối, quyền nối, `VERSION`, các byte của những gói đó, cú pháp trong ngoặc kép, `path:"..."`, cách bỏ dấu, và nghĩa của `total`. Thêm loại gói mới thì được.

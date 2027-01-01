@@ -20,10 +20,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::app::{App, long_date};
 use crate::bar::{Bar, Look, paint, rect, utf16};
+use crate::battery::Battery;
 use crate::calendar::Month;
 use crate::layout::{Spot, Status};
 use crate::network::{Ask, ask};
 use crate::note::Words;
+use crate::power::Modes;
 use crate::sound::Order;
 use crate::tray::window_of;
 use crate::tray_message::Id;
@@ -61,6 +63,10 @@ enum Part {
     Wave(usize),
     /// Mở trang mạng của Windows.
     NetworkPage,
+    /// Mức hiệu năng.
+    Mode(usize),
+    /// Mở trang nguồn của Windows.
+    PowerPage,
 }
 
 pub struct Panel {
@@ -71,6 +77,8 @@ pub struct Panel {
     month: Cell<Month>,
     hot: Cell<Option<Part>>,
     sliding: Cell<bool>,
+    /// Vừa bấm vào mạng đang nối: bấm lần nữa mới ngắt.
+    leaving: Cell<bool>,
 }
 
 impl Default for Panel {
@@ -82,6 +90,7 @@ impl Default for Panel {
             month: Cell::new(Month { year: 2027, month: 1 }),
             hot: Cell::new(None),
             sliding: Cell::new(false),
+            leaving: Cell::new(false),
         }
     }
 }
@@ -143,6 +152,7 @@ impl App {
     pub fn close_panel(&self) {
         if self.panel.kind.take().is_some() {
             self.panel.sliding.set(false);
+            self.panel.leaving.set(false);
             // SAFETY: như trên.
             unsafe { ShowWindow(self.panel.window.get(), SW_HIDE) };
             self.redraw();
@@ -180,6 +190,10 @@ impl App {
             Some(Spot::Status(Status::Network)) => {
                 let rows = self.waves.borrow().len().clamp(1, WAVES) as i32;
                 (SOUND_WIDTH, 2 * EDGE - 8 + (rows + 1) * ROW)
+            }
+            Some(Spot::Status(Status::Battery)) => {
+                let rows = self.power.borrow().list.len() as i32 + 2;
+                (260, 2 * EDGE - 8 + rows * ROW)
             }
             Some(Spot::Drawer) => {
                 let count = self.shared.shelf().list(false).len();
@@ -228,6 +242,14 @@ impl App {
                 let row = |i: usize| area(6, EDGE - 4 + i as i32 * ROW, w - 12, ROW);
                 let mut out: Vec<_> = (0..count).map(|i| (Part::Wave(i), row(i))).collect();
                 out.push((Part::NetworkPage, row(count.max(1))));
+                out
+            }
+            Some(Spot::Status(Status::Battery)) => {
+                let count = self.power.borrow().list.len();
+                // Hàng đầu là lượng pin.
+                let row = |i: usize| area(6, EDGE - 4 + (i as i32 + 1) * ROW, w - 12, ROW);
+                let mut out: Vec<_> = (0..count).map(|i| (Part::Mode(i), row(i))).collect();
+                out.push((Part::PowerPage, row(count)));
                 out
             }
             Some(Spot::Drawer) => {
@@ -350,6 +372,19 @@ impl App {
                     self.close_panel();
                     run("ms-settings:network", "");
                 }
+                Some(Part::Mode(i)) => {
+                    let chosen = self.power.borrow().choose(i);
+                    *self.power.borrow_mut() = Modes::read();
+                    self.redraw_panel();
+                    if !chosen {
+                        let text = "Windows không cho đổi mức hiệu năng trên máy này.".into();
+                        self.notify(Words { from: None, title: "Chưa đổi được".into(), text });
+                    }
+                }
+                Some(Part::PowerPage) => {
+                    self.close_panel();
+                    run("ms-settings:powersleep", "");
+                }
                 Some(Part::Back) => self.turn(-1),
                 Some(Part::Next) => self.turn(1),
                 Some(Part::Today) => {
@@ -399,13 +434,14 @@ impl App {
 
     fn panel_key(&self, key: u16) {
         let clock = self.panel_spot() == Some(Spot::Clock);
+        let sound = self.panel_spot() == Some(Spot::Status(Status::Volume));
         match key {
             VK_ESCAPE => self.close_panel(),
             VK_LEFT | VK_UP if clock => self.turn(-1),
             VK_RIGHT | VK_DOWN if clock => self.turn(1),
-            VK_LEFT | VK_DOWN => self.nudge_volume(false),
-            VK_RIGHT | VK_UP => self.nudge_volume(true),
-            VK_SPACE if !clock => self.toggle_mute(),
+            VK_LEFT | VK_DOWN if sound => self.nudge_volume(false),
+            VK_RIGHT | VK_UP if sound => self.nudge_volume(true),
+            VK_SPACE if sound => self.toggle_mute(),
             _ => {}
         }
     }
@@ -426,6 +462,7 @@ impl App {
             match self.panel_spot() {
                 Some(Spot::Status(Status::Volume)) => self.paint_sound(sheet, p, look, &parts),
                 Some(Spot::Status(Status::Network)) => self.paint_waves(sheet, p, look, &parts),
+                Some(Spot::Status(Status::Battery)) => self.paint_power(sheet, p, look, &parts),
                 Some(Spot::Drawer) => self.paint_drawer(sheet, p, look, &parts),
                 _ => self.paint_calendar(sheet, p, look, &parts),
             }
@@ -476,6 +513,9 @@ impl App {
     /// Bấm vào một mạng: đang nối thì ngắt, đã biết thì nối, chưa biết thì hỏi mật khẩu.
     fn pick_wave(&self, i: usize) {
         let Some(wave) = self.waves.borrow().get(i).cloned() else { return };
+        if wave.joined && !self.panel.leaving.replace(true) {
+            return self.redraw_panel();
+        }
         self.close_panel();
         let say = |text: &str| {
             self.notify(Words { from: None, title: wave.name(), text: text.into() });
@@ -521,6 +561,7 @@ impl App {
                 Part::Wave(i) => {
                     let Some(w) = waves.get(*i) else { continue };
                     let about = match () {
+                        () if w.joined && self.panel.leaving.get() => "bấm lại để ngắt".into(),
                         () if w.joined => "đang nối".into(),
                         () if !w.profile.is_empty() => format!("đã lưu, {}%", w.quality),
                         () if w.lock == Lock::Open => format!("không khóa, {}%", w.quality),
@@ -530,6 +571,31 @@ impl App {
                     text(&about, RECT { left: r.right - px(100), ..r }, colors.dim, DT_RIGHT);
                 }
                 Part::NetworkPage => text("Cài đặt mạng của Windows", r, colors.dim, DT_LEFT),
+                _ => {}
+            }
+        }
+    }
+
+    fn paint_power(&self, sheet: &Sheet, mut p: Picture, look: &Look, parts: &[(Part, Area)]) {
+        let (colors, px) = (&look.colors, |n| look.px(n));
+        let modes = self.power.borrow();
+        let is_current = |part: &Part| matches!(part, Part::Mode(i) if Some(*i) == modes.current);
+        if let Some((_, a)) = parts.iter().find(|(p, _)| is_current(p)) {
+            p.cover(*a, px(6), colors.selected, 255);
+        }
+        p.outline(px(CORNER), colors.rim, 255);
+        let width = p.width as i32;
+        sheet.put(&p);
+        let text = |t: &str, r: RECT, color| {
+            write(sheet.dc, &utf16(t), r, &look.small, color, DT_LEFT | DT_END_ELLIPSIS);
+        };
+        let top = RECT { left: px(16), top: px(EDGE - 4), right: width - px(16), bottom: px(EDGE - 4 + ROW) };
+        text(&self.battery.get().map(Battery::words).unwrap_or_default(), top, colors.dim);
+        for (part, a) in parts {
+            let r = RECT { left: a.left + px(10), right: a.right - px(10), ..rect(a) };
+            match part {
+                Part::Mode(i) => text(modes.list.get(*i).map_or("", |m| &m.0), r, colors.text),
+                Part::PowerPage => text("Cài đặt nguồn của Windows", r, colors.dim),
                 _ => {}
             }
         }

@@ -35,6 +35,8 @@ Các phần này ngủ khi Explorer đang chạy. Đã viết, **chưa chạy tr
 | Ứng dụng tự chạy, mỗi lần đăng nhập một lần | `qc-shell/startup.rs`, `run_apps.rs` | Wine: mở đúng một lần |
 | Phím âm lượng, cảnh báo pin 10% và 5% | `qc-bar/app.rs`, `battery.rs` | Mức báo pin có bài thử |
 | Lời báo của ứng dụng | `qc-bar/note.rs` | Wine: hiện, xuống dòng, bấm thì ứng dụng nhận được |
+| Ghim ứng dụng (`%LOCALAPPDATA%\QCsearch\thanh\ghim.txt`) | `qc-bar/pins.rs`, `old_pins.rs` | Có bài thử; Wine: lấy ghim, mở, kéo, ghim, bỏ ghim |
+| Mức hiệu năng | `qc-bar/power.rs`, `panel.rs` | Wine: chỉ xem được bảng |
 | Bảng Wi-Fi | `qc-bar/wifi.rs`, `panel.rs` | Wine: bảng trống; chưa thấy mạng thật |
 | Cài, gỡ, mở thư mục | `qc-ui/setup.rs`, `open.rs` | Chưa |
 
@@ -56,7 +58,9 @@ Mất khi không có Explorer, chưa có cách thay:
 
 ## Còn hở
 
-- Chưa có ghim ứng dụng, xem trước cửa sổ, danh sách nhảy, số đếm trên nút.
+- Ứng dụng từ Microsoft Store ghim ở taskbar Windows có thể không lấy sang được, phải ghim lại.
+- 2.1.0 mới thử trong Wine: chưa thấy Wi-Fi thật, chưa đổi mức hiệu năng thật, chưa đọc ghim của taskbar Windows thật.
+- Chưa có xem trước cửa sổ, danh sách nhảy, số đếm trên nút.
 - Cửa sổ chạy bằng quyền quản trị: thanh không đóng được, chỉ đưa lên trước hoặc thu nhỏ.
 
 ## Thử trên máy thật

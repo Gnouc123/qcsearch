@@ -92,6 +92,9 @@ QCsearch chỉ đọc ổ đĩa, không sửa hay xóa file của bạn.
     Muốn có biểu tượng QCsearch cạnh đồng hồ thì chọn trong này.
   - Trong "Cài đặt..." có mục "Dùng thanh QCsearch thay taskbar Windows" (mặc định tắt).
     Trả lại taskbar: bấm nút "Trả taskbar Windows" ngay bên cạnh, hoặc bấm chuột phải vào chỗ trống trên thanh.
+  - Ghim ứng dụng: bấm chuột phải vào nút của nó, chọn "Ghim vào thanh". Kéo nút đã ghim để đổi chỗ.
+  - Bấm biểu tượng pin để chọn mức hiệu năng; bấm biểu tượng mạng để chọn Wi-Fi, bấm lại để đóng.
+  - Bấm rìa phải của thanh để hiện màn hình nền, bấm lại để trả các cửa sổ.
   - "Gỡ QCsearch...": gỡ khỏi máy. File của bạn vẫn còn nguyên.
 
   Cập nhật: tải bản mới và làm lại mục 1. Không cần gỡ bản cũ.
