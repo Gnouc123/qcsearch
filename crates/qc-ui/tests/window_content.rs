@@ -79,7 +79,7 @@ fn words_inside_files_are_found_from_the_keyboard() {
 
         // Mục Tất cả: không có tên file nào khớp, nhưng ba file có chữ này bên trong tự hiện ra.
         write("số lô 42");
-        w.wait_height(|h| h >= empty + 4 * ROW);
+        w.wait_height(|h| h == empty + 3 * ROW);
         save_picture(&w, "tat-ca");
         press(&[VK_RETURN]);
         let Action::Open(path) = next() else { panic!() };
@@ -105,7 +105,7 @@ fn words_inside_files_are_found_from_the_keyboard() {
         open();
         assert_eq!(w.text(), "");
         write("nd:so lo ext:docx");
-        w.wait_height(|h| h > empty);
+        w.wait_height(|h| h == empty + ROW);
         press(&[VK_RETURN]);
         assert_eq!(next(), Action::Open(expected[1].clone()));
         w.wait_visible(false);
